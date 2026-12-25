@@ -161,4 +161,6 @@ object GngIcons {
     @DrawableRes val PhoneCallback = R.drawable.ic_phone_callback
     @DrawableRes val PersonSearch = R.drawable.ic_person_search
     @DrawableRes val BarChart = R.drawable.ic_bar_chart
+    @DrawableRes val PlayArrow = R.drawable.ic_play_arrow
+    @DrawableRes val Pause = R.drawable.ic_pause
 }

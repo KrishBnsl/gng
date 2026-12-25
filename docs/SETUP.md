@@ -60,7 +60,7 @@ every screen with sample data, so you can review the design without a backend or
 adb shell am start -n com.gng.app/.debug.GalleryActivity --es screen chat --ez dark true --ez dynamic false
 ```
 
-`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `chat-pinned`, `chat-poll`, `plans`,
+`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `chat-pinned`, `chat-poll`, `chat-voice`, `chat-recording`, `plans`,
 `squad`, `study`, `timetable`, `settings`, or a sheet: `sheet-plan`, `sheet-lunch`, `sheet-gang`, `sheet-join`, `sheet-pin`,
 `sheet-exam`, `sheet-material`, `sheet-class`, `sheet-poll`, `sheet-group-edit`. Also `map`, `map-selected`, `map-empty`,
 `group-settings`, `group-settings-member` (the read-only view a regular member gets), `chat-locked`,

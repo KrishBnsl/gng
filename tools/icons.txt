@@ -172,3 +172,7 @@ person_search
 
 # polls
 bar_chart
+
+# voice notes
+play_arrow
+pause

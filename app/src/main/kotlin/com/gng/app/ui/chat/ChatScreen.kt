@@ -162,6 +162,8 @@ data class ChatUiState(
     val pinned: List<ChatMessage> = emptyList(),
     /** Poll votes: messageId -> (userId -> the options they picked). */
     val votes: Map<Long, Map<String, List<Int>>> = emptyMap(),
+    /** The voice note being recorded, if any. */
+    val recording: RecordingUi? = null,
 )
 
 /** What the chat can do. Defaults do nothing, for previews. */
@@ -202,6 +204,7 @@ data class ChatActions(
     val onPoll: (PollDraft, Boolean) -> Unit = { _, _ -> },
     /** Tapped an option (its index) of a poll. */
     val onVote: (ChatMessage, Int) -> Unit = { _, _ -> },
+    val voice: VoiceActions = VoiceActions(),
 )
 
 @Composable
@@ -242,10 +245,15 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
         if (ok && id != null) vm.joinCall(id, ::openCallScreen) else if (!ok) vm.error = "Calls need the microphone"
     }
 
+    val askVoice = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.error = if (ok) "Hold the mic to record, or tap it to record hands-free" else "Voice messages need the microphone"
+    }
+
     val media = remember(vm) {
         object : MediaAccess {
             override fun cached(ref: MediaRef) = vm.cachedMedia(ref)
             override suspend fun load(ref: MediaRef) = vm.mediaFile(ref)
+            override val voice = c.voicePlayer
         }
     }
 
@@ -259,6 +267,7 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             initialDraft = vm.initialDraft,
             pinned = vm.pinned,
             votes = vm.votes,
+            recording = vm.recording,
         ),
         media = media,
         stickers = c.stickers,
@@ -301,6 +310,19 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             loadUntil = vm::loadUntil,
             onPoll = vm::sendPoll,
             onVote = vm::vote,
+            voice = VoiceActions(
+                onStart = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        vm.startRecording()
+                    } else {
+                        askVoice.launch(Manifest.permission.RECORD_AUDIO)
+                        false
+                    }
+                },
+                onLock = vm::lockRecording,
+                onCancel = vm::cancelRecording,
+                onSend = vm::sendRecording,
+            ),
         ),
     )
 }
@@ -581,6 +603,8 @@ fun ChatContent(
                 onPhotos = actions.onPhotos,
                 onFile = actions.onFile,
                 onPoll = { writingPoll = true },
+                recording = state.recording,
+                voice = actions.voice,
                 onSend = {
                     actions.onSend(draft.text, tagged.toList())
                     draft = TextFieldValue("")
@@ -812,11 +836,14 @@ private fun Composer(
     focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit = {},
     editing: Boolean = false,
+    recording: RecordingUi? = null,
+    voice: VoiceActions = VoiceActions(),
 ) {
     val scheme = MaterialTheme.colorScheme
     var attach by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-        Box {
+        if (recording != null) RecordingStrip(recording, onDiscard = voice.onCancel, modifier = Modifier.weight(1f))
+        else Box {
             IconButton(onClick = { attach = true }, modifier = Modifier.padding(bottom = 4.dp)) { GngIcon(GngIcons.Add, "Attach") }
             DropdownMenu(attach, onDismissRequest = { attach = false }) {
                 DropdownMenuItem(
@@ -833,7 +860,7 @@ private fun Composer(
                 )
             }
         }
-        Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
+        if (recording == null) Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
             TextField(
                 value = draft,
                 onValueChange = onDraft,
@@ -855,8 +882,14 @@ private fun Composer(
             )
         }
         Spacer(Modifier.width(8.dp))
-        FilledIconButton(onClick = onSend, enabled = draft.text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) {
-            if (editing) GngIcon(GngIcons.Check, "Save edit") else GngIcon(GngIcons.Send, "Send")
+        when {
+            recording != null && (recording.locked || recording.done) ->
+                FilledIconButton(onClick = voice.onSend, modifier = Modifier.padding(bottom = 8.dp)) { GngIcon(GngIcons.Send, "Send voice message") }
+            // Also while it's being held: the button has to stay put for the gesture to go on.
+            recording != null || (draft.text.isBlank() && !editing) -> MicButton(voice, Modifier.padding(bottom = 8.dp))
+            else -> FilledIconButton(onClick = onSend, enabled = draft.text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) {
+                if (editing) GngIcon(GngIcons.Check, "Save edit") else GngIcon(GngIcons.Send, "Send")
+            }
         }
     }
 }

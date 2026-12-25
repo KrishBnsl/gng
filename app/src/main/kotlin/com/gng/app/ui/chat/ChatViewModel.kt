@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
+import com.gng.app.call.CallPhase
 import com.gng.app.data.ChatMessage
 import com.gng.app.data.ExtraEvent
 import com.gng.app.data.LiveEvent
@@ -19,17 +20,23 @@ import com.gng.app.data.PollInfo
 import com.gng.app.data.PollVoteRow
 import com.gng.app.data.ReadState
 import com.gng.app.data.SendState
+import com.gng.app.data.VoiceInfo
 import com.gng.app.data.parseInstant
 import com.gng.app.ui.friendly
 import com.gng.app.ui.group.GroupContext
+import com.gng.app.voice.VoiceClip
+import com.gng.app.voice.VoiceRecorder
 import com.gng.core.PollDraft
 import com.gng.core.Polls
+import com.gng.core.Waveform
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -90,6 +97,12 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     var pinned by mutableStateOf<List<ChatMessage>>(emptyList())
         private set
     private var visible = false
+    /** The voice note being recorded, or finished and not sent yet. */
+    var recording by mutableStateOf<RecordingUi?>(null)
+        private set
+    private val recorder = VoiceRecorder(c.appContext)
+    private var recordedClip: VoiceClip? = null
+    private var recordingLoop: Job? = null
 
     init {
         viewModelScope.launch {
@@ -115,6 +128,15 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
         viewModelScope.launch { listen() }
         viewModelScope.launch { listenExtras() }
+        // A call needs the microphone and the speaker: stop recording (keeping it) and pause playback.
+        viewModelScope.launch {
+            c.calls.state.collect { call ->
+                if (call != null && call.phase != CallPhase.Ended) {
+                    finishRecording()
+                    c.voicePlayer.pause()
+                }
+            }
+        }
         viewModelScope.launch { initialDraft = c.chat.draftText(groupId) }
         viewModelScope.launch {
             runCatching {
@@ -283,6 +305,9 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         if (isVisible) {
             c.notifier.clearConversation(groupId)
             markSeen()
+        } else {
+            // Android mutes the microphone for apps in the background: keep what was said so far.
+            finishRecording()
         }
     }
 
@@ -472,6 +497,86 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         upload { base.copy(media = c.media.uploadSticker(groupId, file.readBytes())) }
     }
 
+    // --- voice notes --------------------------------------------------------------------
+
+    /** False if it couldn't start (a call is on, or the microphone is busy). */
+    fun startRecording(): Boolean {
+        if (recording != null) return false
+        val call = c.calls.state.value
+        if (call != null && call.phase != CallPhase.Ended) {
+            error = "You can't record during a call"
+            return false
+        }
+        c.voicePlayer.pause()
+        runCatching { recorder.start() }.onFailure {
+            error = it.friendly()
+            return false
+        }
+        recording = RecordingUi()
+        recordingLoop = viewModelScope.launch {
+            while (true) {
+                delay(100)
+                val level = recorder.sample() / 32_767f
+                recording = recording?.copy(elapsedMs = recorder.elapsedMs, level = kotlin.math.sqrt(level))
+                if (recorder.elapsedMs >= VoiceRecorder.MAX_MS) {
+                    finishRecording()
+                    break
+                }
+            }
+        }
+        return true
+    }
+
+    fun lockRecording() {
+        recording = recording?.copy(locked = true)
+    }
+
+    /** Stops the microphone but keeps the recording, to be sent or deleted. */
+    private fun finishRecording() {
+        val current = recording ?: return
+        if (current.done) return
+        recordingLoop?.cancel()
+        val clip = recorder.stop()
+        recordedClip = clip
+        recording = clip?.let { current.copy(elapsedMs = it.durationMs, level = 0f, done = true) }
+    }
+
+    fun cancelRecording() {
+        recordingLoop?.cancel()
+        recorder.cancel()
+        recordedClip?.file?.delete()
+        recordedClip = null
+        recording = null
+    }
+
+    fun sendRecording() {
+        if (recording == null) return
+        finishRecording()
+        val clip = recordedClip
+        recordedClip = null
+        recording = null
+        if (clip == null) {
+            error = "Hold to record, or tap once to record hands-free"
+            return
+        }
+        val base = withReply(Payload("file"))
+        upload {
+            try {
+                val bytes = withContext(Dispatchers.IO) { clip.file.readBytes() }
+                val ref = c.media.upload(groupId, bytes, "audio/mp4", "Voice message.m4a")
+                clip.file.delete()
+                base.copy(media = ref, voice = VoiceInfo(clip.durationMs, Waveform.encode(clip.levels)))
+            } catch (e: Exception) {
+                // What you said shouldn't be lost to a bad connection: offer it again, unless you've started another.
+                if (recording == null) {
+                    recordedClip = clip
+                    recording = RecordingUi(elapsedMs = clip.durationMs, done = true)
+                }
+                throw e
+            }
+        }
+    }
+
     private fun upload(build: suspend () -> Payload) {
         uploads++
         viewModelScope.launch {
@@ -641,6 +746,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         // The view model's scope is gone; leave the typing channel from the app's side instead.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { typingRoom.close() } }
         if (c.inbox.openConversation == groupId) c.inbox.openConversation = null
+        cancelRecording()
+        c.voicePlayer.stop()
     }
 
     companion object {

@@ -76,6 +76,7 @@ import com.gng.app.ui.group.GroupContext
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.theme.avatarColors
 import com.gng.app.ui.theme.pickAvatarColor
+import com.gng.app.voice.VoicePlayer
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.format.DateTimeFormatter
@@ -93,6 +94,8 @@ data class RunPosition(val first: Boolean, val last: Boolean)
 interface MediaAccess {
     fun cached(ref: MediaRef): File?
     suspend fun load(ref: MediaRef): File
+    /** Plays voice notes; null where there's nothing to play them with (previews). */
+    val voice: VoicePlayer? get() = null
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -187,7 +190,7 @@ fun MessageBubble(
                             when {
                                 m.state == SendState.Failed -> onRetry()
                                 m.payload.t == "image" -> m.payload.media?.let(onOpenImage)
-                                m.payload.t == "file" -> m.payload.media?.let(onOpenFile)
+                                m.payload.t == "file" && m.payload.voice == null -> m.payload.media?.let(onOpenFile)
                             }
                         },
                         onDoubleClick = onDoubleTap,
@@ -313,7 +316,7 @@ private fun BubbleBody(
                         ContentScale.Crop,
                     )
                 }
-                "file" -> p.media?.let { FileRow(it) }
+                "file" -> p.media?.let { if (p.voice != null) VoiceBody(it, p.voice, media, onLongPress) else FileRow(it) }
                 "locked" -> Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     GngIcon(GngIcons.Lock, null, size = 16.dp)
                     Spacer(Modifier.width(8.dp))

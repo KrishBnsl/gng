@@ -181,8 +181,7 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - Daily birthday post in chat (pg_cron)
 - Lunch board photos
 - Optional: Play Store distribution (internal testing track) for fully automatic background updates
-- Mentions (@name), message delete/edit, block someone in DMs, typing indicators, voice notes
-- Polls ("Domino's or Mic Mac?")
+- Block someone in DMs
 
 **Phase 3: more fun**
 - Streaks ("ate lunch together 5 days in a row 🔥")

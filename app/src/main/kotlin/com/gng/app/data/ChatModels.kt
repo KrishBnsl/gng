@@ -1,5 +1,6 @@
 package com.gng.app.data
 
+import com.gng.core.Waveform
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.time.Instant
@@ -137,6 +138,10 @@ data class MediaRef(
     val thumb: String? = null,
 )
 
+/** What makes an audio attachment a voice note: its length and loudness bars (see core's Waveform). */
+@Serializable
+data class VoiceInfo(@SerialName("ms") val durationMs: Long, val wave: String = "")
+
 @Serializable
 data class PollInfo(val question: String, val options: List<String>, val multiple: Boolean = false)
 
@@ -157,6 +162,8 @@ data class Payload(
     val all: Boolean? = null,
     /** A poll. [t] is still "text", with the poll written out in [text], so older versions show something readable. */
     val poll: PollInfo? = null,
+    /** A voice note. [t] is still "file", so older versions show an audio file they can open. */
+    val voice: VoiceInfo? = null,
 ) {
     val isDeleted get() = t == "deleted"
     fun mentions(userId: String) = mentions?.contains(userId) == true
@@ -164,7 +171,7 @@ data class Payload(
     /** One line for previews, notifications and reply quotes. */
     fun preview(): String = when (t) {
         "image" -> "📷 Photo" + (text?.let { " · $it" } ?: "")
-        "file" -> "📎 ${media?.name ?: "File"}"
+        "file" -> if (voice != null) "🎤 Voice message (${Waveform.clock(voice.durationMs)})" else "📎 ${media?.name ?: "File"}"
         "sticker" -> "Sticker"
         "locked" -> "🔒 Message (waiting to unlock)"
         "deleted" -> "This message was deleted"

@@ -127,13 +127,14 @@ private fun Chat(
     reactions: Map<Long, Map<String, String>>,
     pinned: List<ChatMessage> = emptyList(),
     votes: Map<Long, Map<String, List<Int>>> = emptyMap(),
+    recording: com.gng.app.ui.chat.RecordingUi? = null,
 ) {
     val noMedia = object : MediaAccess {
         override fun cached(ref: MediaRef) = null
         override suspend fun load(ref: MediaRef): File = error("no media in the gallery")
     }
     ChatContent(
-        ctx, ChatUiState(messages, reactions, reachedStart = true, pinned = pinned, votes = votes), noMedia, stickers = null,
+        ctx, ChatUiState(messages, reactions, reachedStart = true, pinned = pinned, votes = votes, recording = recording), noMedia, stickers = null,
         actions = ChatActions(receiptFor = { Receipt(if (ctx.isDm) "Seen 12:38 pm" else "Seen by Diya, Esha +2") }),
         today = SampleData.now.atZone(com.gng.app.data.IST).toLocalDate(),
     )
@@ -157,6 +158,10 @@ private fun Screen(name: String) {
         "chat" -> Group(GroupTab.Chat) { Chat(s.ctx, s.messages, s.reactions) }
         "chat-pinned" -> Group(GroupTab.Chat) { Chat(s.ctx, s.messages, s.reactions, pinned = listOf(s.messages[4], s.messages[1])) }
         "chat-poll" -> Group(GroupTab.Chat) { Chat(s.ctx, s.messages + s.poll, s.reactions, votes = s.pollVotes) }
+        "chat-voice" -> Group(GroupTab.Chat) { Chat(s.ctx, s.messages + s.voiceNotes, s.reactions) }
+        "chat-recording" -> Group(GroupTab.Chat) {
+            Chat(s.ctx, s.messages, s.reactions, recording = com.gng.app.ui.chat.RecordingUi(14_000, 0.6f, locked = true))
+        }
         "sheet-poll" -> com.gng.app.ui.chat.NewPollSheet({}, { _, _ -> })
         "chat-empty" -> Group(GroupTab.Chat) { Chat(s.ctx, emptyList(), emptyMap()) }
         "plans" -> Group(GroupTab.Plans) {
