@@ -48,7 +48,15 @@ From the terminal instead:
 
 ```bash
 ./gradlew :core:test          # unit tests for the logic module
+./gradlew :app:testDebugUnitTest  # unit tests for the app module
 ./gradlew :app:assembleDebug  # APK at app/build/outputs/apk/debug/app-debug.apk
+```
+
+The backend has tests too. They use made-up data and never touch your Supabase project:
+
+```bash
+supabase/tests/run.sh         # migrations, permissions and reminders, on a throwaway Postgres (needs Docker)
+deno test --no-lock --allow-env --allow-read supabase/functions/tests  # the push function (needs Deno)
 ```
 
 ### Run on an emulator, with a design gallery

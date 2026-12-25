@@ -137,4 +137,6 @@ dependencies {
     implementation(libs.osmdroid)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+
+    testImplementation(kotlin("test-junit"))
 }

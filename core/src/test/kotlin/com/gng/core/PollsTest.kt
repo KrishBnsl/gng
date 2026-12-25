@@ -21,6 +21,13 @@ class PollsTest {
         assertEquals(Polls.MAX_OPTIONS, Polls.draft("?", (1..20).map { "option $it" })?.options?.size)
     }
 
+    @Test fun `cuts long text, and options that end up the same count once`() {
+        val long = "x".repeat(500)
+        val d = Polls.draft(long, listOf(long + "1", long + "2", "other"))
+        assertEquals(Polls.MAX_QUESTION, d?.question?.length)
+        assertEquals(listOf("x".repeat(Polls.MAX_OPTION), "other"), d?.options)
+    }
+
     @Test fun `text for older versions lists every option`() {
         assertEquals("📊 Lunch?\n• A\n• B", Polls.asText(PollDraft("Lunch?", listOf("A", "B"))))
     }
@@ -37,6 +44,10 @@ class PollsTest {
         assertEquals(listOf(2, 2, 0), t.counts)
         assertEquals(3, t.voters)
         assertEquals(setOf(0, 1), t.leading)
+    }
+
+    @Test fun `picking an option twice in one vote counts once`() {
+        assertEquals(PollTally(listOf(1, 0), 1, setOf(0)), Polls.tally(2, listOf(listOf(0, 0, -1))))
     }
 
     @Test fun `nobody leads before anyone votes`() {

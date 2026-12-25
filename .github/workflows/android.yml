@@ -37,7 +37,25 @@ jobs:
           TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
         run: ./gradlew :app:assembleDebug
 
+      - name: Unit tests (app)
+        run: ./gradlew :app:testDebugUnitTest
+
       - uses: actions/upload-artifact@v4
         with:
           name: gng-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Database tests (migrations, permissions, reminders)
+        run: supabase/tests/run.sh
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Push function tests
+        run: deno test --no-lock --allow-env --allow-read supabase/functions/tests
