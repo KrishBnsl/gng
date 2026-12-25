@@ -29,6 +29,7 @@
     <div class="code" id="code">······</div>
     <a class="button primary" id="open" href="#">Open in gng</a>
     <a class="button secondary" href="https://github.com/KrishBnsl/gng/releases/latest">Get gng for Android</a>
+    <a class="button secondary" id="web" href="../">Use gng in this browser</a>
     <small>No app yet? Install it, then come back to this link, or enter the code in gng › Join a gang.</small>
   </main>
   <script>
@@ -37,6 +38,7 @@
     var open = document.getElementById("open");
     if (code.length === 6) {
       document.getElementById("code").textContent = code;
+      document.getElementById("web").href = "../?join=" + code;
       var fallback = encodeURIComponent("https://github.com/KrishBnsl/gng/releases/latest");
       var intent = "intent://join/" + code + "#Intent;scheme=gng;package=com.gng.app;S.browser_fallback_url=" + fallback + ";end";
       open.href = /Android/i.test(navigator.userAgent) ? intent : "gng://join/" + code;
