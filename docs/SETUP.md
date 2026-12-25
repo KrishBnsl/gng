@@ -21,9 +21,10 @@ About 15 minutes, all free.
    (one chat entry per call, missed calls, the "typing…" channel).
    Then `0013_chat_features.sql` (pinned messages and polls) and `0014_reminders.sql` (reminders before plans and
    exams; it turns on the `pg_cron` extension, and needs push from §3 to send anything).
+   Then `0015_web_links.sql` (linking a browser, see §3c).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
-   **Invite page** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
+   **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
    or offers the download. If you fork, change `LINK_BASE` in `core/.../InviteCodes.kt` and the host in the manifest.
    All of them from `0003` on can be run again safely if you're unsure whether you did; run them in order.
    ⚠️ After `0005` the server only accepts encrypted chat messages, so everyone needs the new app. Its first run also resets reactions.
@@ -112,6 +113,23 @@ To stop it: `select cron.unschedule('gng-reminders');`
 
 If notifications still arrive late on a phone, open gng's **Settings**: it shows a "Get notifications on time" row
 when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo, Realme and Samsung).
+
+## 3c. gng in the browser
+
+`web/` is a full chat client: plain HTML, CSS and JavaScript with no build step. Merging to `main` publishes it at
+`https://<you>.github.io/gng/` (**Website** workflow; Settings › Pages › Source: GitHub Actions).
+
+1. The workflow fills in `web/js/config.js` from the `SUPABASE_URL` and `SUPABASE_ANON_KEY` repository secrets, the same
+   ones the Android build uses. Without them only the demo works.
+2. Run `0015_web_links.sql`, and release an app version that has **Settings › Link a browser**.
+3. If **Confirm email** is on, add the site's address under **Authentication › URL Configuration › Redirect URLs**.
+
+To try it locally: `python3 -m http.server -d web 8787`, then open `http://localhost:8787/?demo` (made-up friends, nothing
+leaves the browser). Tests: `node --test web/test/*.test.mjs`. After adding icons to the app, run `python3 tools/web_icons.py`.
+
+**Your own domain** (say `gng.example`): add it under Settings › Pages › Custom domain. Every project on
+`<you>.github.io` shares one browser storage area, so a domain of its own also keeps gng's keys apart from your other pages.
+Keep the old address working: the app's invite links point there (`LINK_BASE` in `InviteCodes.kt`).
 
 ## 4. Calls on mobile data (optional)
 
