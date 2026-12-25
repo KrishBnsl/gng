@@ -93,6 +93,23 @@ class E2ee(context: Context, private val client: SupabaseClient, private val cac
         }
     }
 
+    /**
+     * Lets a browser read and send this account's chats: leaves this phone's key on the server,
+     * wrapped for [browserKey] (from the QR code it's showing), where only it can open it.
+     */
+    suspend fun linkBrowser(browserKey: String, userId: String) = withContext(Dispatchers.IO) {
+        publishIdentity(userId)
+        val id = IdentityKeys.keyIdOf(browserKey)
+        val secret = buildJsonObject {
+            put("publicKey", identity.publicKey)
+            put("privateKeyset", identity.exportPrivate())
+        }.toString().toByteArray()
+        client.from("web_links").insert(buildJsonObject {
+            put("id", id)
+            put("sealed", IdentityKeys.wrap(browserKey, secret, "gng-link-v1|$userId|$id"))
+        })
+    }
+
     suspend fun publicKeyOf(userId: String): UserKey? =
         client.from("user_keys").select { filter { eq("user_id", userId) } }.decodeSingleOrNull()
 

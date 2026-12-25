@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Base64
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
+import com.google.crypto.tink.InsecureSecretKeyAccess
 import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.RegistryConfiguration
@@ -25,8 +26,9 @@ private val random = SecureRandom()
 fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
 
 /**
- * This device's X25519 identity key (HPKE). The private half never leaves the device: Tink keeps it
- * in shared preferences, encrypted under a master key in the Android Keystore.
+ * This device's X25519 identity key (HPKE). Tink keeps the private half in shared preferences,
+ * encrypted under a master key in the Android Keystore. It only leaves the device when the user links
+ * a browser, encrypted for that browser.
  */
 class IdentityKeys(context: Context) {
     private val handle: KeysetHandle
@@ -46,6 +48,12 @@ class IdentityKeys(context: Context) {
     val keyId: String = keyIdOf(publicKey)
 
     private val decrypter = handle.getPrimitive(RegistryConfiguration.get(), HybridDecrypt::class.java)
+
+    /**
+     * This key including its private half, to hand to a browser the user is linking. Must only ever
+     * leave the phone wrapped for that browser (see [E2ee.linkBrowser]).
+     */
+    fun exportPrivate(): String = TinkProtoKeysetFormat.serializeKeyset(handle, InsecureSecretKeyAccess.get()).b64()
 
     fun unwrap(wrapped: String, context: String): ByteArray = decrypter.decrypt(wrapped.unb64(), context.toByteArray())
 
