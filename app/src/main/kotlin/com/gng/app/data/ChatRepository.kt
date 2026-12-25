@@ -9,6 +9,7 @@ import com.gng.app.crypto.E2ee
 import com.gng.app.crypto.b64
 import com.gng.app.crypto.unb64
 import com.gng.core.Polls
+import com.gng.core.TextSearch
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -486,6 +487,31 @@ class ChatRepository(
 
     private fun votesKey(groupId: String) = "votes:$groupId"
 
+    // --- search (on this phone: the server can't read messages) --------------------------
+
+    /** Matching message ids, newest first, and the id to go on from ([nextBefore]; null: nothing older). */
+    class SearchPage(val hits: List<Long>, val nextBefore: Long?)
+
+    /** Searches the messages saved on this phone. [SearchPage.nextBefore] is null if there are none. */
+    suspend fun searchSaved(groupId: String, words: List<String>): SearchPage {
+        val saved = cache.latest(groupId, ChatCache.KEEP_PER_GROUP).filter { it.id > 0 }
+        return withContext(Dispatchers.Default) { SearchPage(matching(saved, words), saved.firstOrNull()?.id) }
+    }
+
+    /**
+     * Searches one page of older messages from the server, decrypting them here. They aren't saved:
+     * the cache has to stay an unbroken stretch of the newest messages.
+     */
+    suspend fun searchOlder(groupId: String, beforeId: Long?, words: List<String>, myId: String): SearchPage =
+        withContext(Dispatchers.IO) {
+            val rows = fetch(groupId, beforeId = beforeId, desc = true, limit = SEARCH_PAGE).reversed()
+            SearchPage(matching(rows.map { decrypt(it, myId) }, words), if (rows.size < SEARCH_PAGE) null else rows.first().id)
+        }
+
+    /** [messages] oldest first. */
+    private fun matching(messages: List<ChatMessage>, words: List<String>): List<Long> =
+        messages.asReversed().filter { m -> m.payload.searchText()?.let { TextSearch.matches(words, it) } == true }.map { it.id }
+
     // --- pinned messages --------------------------------------------------------------
 
     /** This chat's pinned messages, newest pin first. */
@@ -646,6 +672,7 @@ class ChatRepository(
 
     private companion object {
         const val PAGE = 60L
+        const val SEARCH_PAGE = 200L
         const val REPAIR_WINDOW = 200L
         const val MAX_CATCH_UP = 500L
         const val KEY_CONVERSATIONS = "conversations"

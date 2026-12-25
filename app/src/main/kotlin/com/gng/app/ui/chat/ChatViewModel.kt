@@ -28,6 +28,7 @@ import com.gng.app.voice.VoiceClip
 import com.gng.app.voice.VoiceRecorder
 import com.gng.core.PollDraft
 import com.gng.core.Polls
+import com.gng.core.TextSearch
 import com.gng.core.Waveform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -103,6 +104,12 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     private val recorder = VoiceRecorder(c.appContext)
     private var recordedClip: VoiceClip? = null
     private var recordingLoop: Job? = null
+    /** Searching this chat; null when the search bar is closed. */
+    var search by mutableStateOf<ChatSearchUi?>(null)
+        private set
+    private var searchJob: Job? = null
+    /** Where "Search older" goes on from (null: from the newest message). */
+    private var searchBefore: Long? = null
 
     init {
         viewModelScope.launch {
@@ -318,6 +325,67 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         viewModelScope.launch {
             val read = if (visible && c.settings.readReceipts.first()) latest else null
             runCatching { c.chat.markSeen(groupId, latest, read) }
+        }
+    }
+
+    // --- search ----------------------------------------------------------------------
+
+    fun openSearch() {
+        if (search == null) search = ChatSearchUi()
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        search = null
+    }
+
+    fun setSearchQuery(query: String) {
+        if (search == null) return
+        searchJob?.cancel()
+        search = ChatSearchUi(query = query)
+        val words = TextSearch.words(query)
+        if (words.isEmpty()) return
+        searchJob = viewModelScope.launch {
+            delay(250) // until you pause typing
+            val page = c.chat.searchSaved(groupId, words)
+            searchBefore = page.nextBefore
+            search = search?.copy(hits = page.hits.filter { it !in hidden }, index = 0)
+        }
+    }
+
+    /** +1: the next older match, -1: the next newer one. */
+    fun stepSearch(by: Int) {
+        search = search?.let { it.copy(index = (it.index + by).coerceIn(0, maxOf(0, it.hits.lastIndex))) }
+    }
+
+    /** Goes further back than this phone has saved, until something turns up (or for a while). */
+    fun searchOlder() {
+        val start = search ?: return
+        val words = TextSearch.words(start.query)
+        if (start.busy || start.complete || words.isEmpty()) return
+        val previous = searchJob
+        searchJob = viewModelScope.launch {
+            previous?.join() // the saved messages come first
+            search = search?.copy(busy = true)
+            try {
+                for (i in 1..MAX_SEARCH_PAGES) {
+                    val page = c.chat.searchOlder(groupId, searchBefore, words, myId)
+                    searchBefore = page.nextBefore
+                    val now = search ?: break
+                    val found = page.hits.filter { it !in hidden && it !in now.hits }
+                    search = now.copy(
+                        hits = now.hits + found,
+                        // Move on to the first new match.
+                        index = if (found.isNotEmpty()) now.hits.size else now.index,
+                        complete = page.nextBefore == null,
+                    )
+                    if (found.isNotEmpty() || page.nextBefore == null) break
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                error = e.friendly()
+            }
+            search = search?.copy(busy = false)
         }
     }
 
@@ -758,6 +826,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         const val EDIT_WINDOW_S = 15 * 60L
         /** How far back a jump goes looking (60 messages a page). */
         private const val MAX_JUMP_PAGES = 60
+        /** How many pages (200 messages each) one tap on "Search older" goes through at most. */
+        private const val MAX_SEARCH_PAGES = 10
         private const val TYPING_PING_MS = 3_000L
         private const val TYPING_TIMEOUT_MS = 6_000L
         /** Marks "@all" among the picked tags. */

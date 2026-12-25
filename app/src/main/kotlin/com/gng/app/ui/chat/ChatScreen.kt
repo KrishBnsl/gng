@@ -164,6 +164,8 @@ data class ChatUiState(
     val votes: Map<Long, Map<String, List<Int>>> = emptyMap(),
     /** The voice note being recorded, if any. */
     val recording: RecordingUi? = null,
+    /** The search in this chat, while its bar is open. */
+    val search: ChatSearchUi? = null,
 )
 
 /** What the chat can do. Defaults do nothing, for previews. */
@@ -205,14 +207,23 @@ data class ChatActions(
     /** Tapped an option (its index) of a poll. */
     val onVote: (ChatMessage, Int) -> Unit = { _, _ -> },
     val voice: VoiceActions = VoiceActions(),
+    val search: SearchActions = SearchActions(),
 )
 
 @Composable
-fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: () -> Unit = {}) {
+fun ChatScreen(
+    ctx: GroupContext,
+    onOpenEvent: (ChatMessage) -> Unit,
+    onClosed: () -> Unit = {},
+    /** Whether the search bar is open; the menu that opens it is outside the chat. */
+    searching: Boolean = false,
+    onSearchClosed: () -> Unit = {},
+) {
     val c = LocalContext.current.container
     val vm = gngViewModel(key = "chat-${ctx.group.id}") { ChatViewModel(it, ctx) }
     val context = LocalContext.current
     MessageEffect(vm.error, vm::dismissError)
+    LaunchedEffect(searching) { if (searching) vm.openSearch() else vm.closeSearch() }
 
     // Read receipts follow whether you can actually see the chat.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -268,6 +279,7 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             pinned = vm.pinned,
             votes = vm.votes,
             recording = vm.recording,
+            search = vm.search,
         ),
         media = media,
         stickers = c.stickers,
@@ -322,6 +334,9 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
                 onLock = vm::lockRecording,
                 onCancel = vm::cancelRecording,
                 onSend = vm::sendRecording,
+            ),
+            search = SearchActions(
+                onQuery = vm::setSearchQuery, onStep = vm::stepSearch, onOlder = vm::searchOlder, onClose = onSearchClosed,
             ),
         ),
     )
@@ -474,10 +489,14 @@ fun ChatContent(
             highlighted = null
         }
     }
+    BackHandler(enabled = state.search != null) { actions.search.onClose() }
+    // Go to the match the arrows are on.
+    LaunchedEffect(state.search?.current) { state.search?.current?.let { jumpTo(it) } }
     val canPin = ctx.canSendMessages && !state.incomingRequest
 
     Column(Modifier.fillMaxSize().imePadding()) {
-        PinnedBar(state.pinned, ctx, canUnpin = canPin, onJump = ::jumpTo, onUnpin = { actions.onPin(it, false) })
+        if (state.search != null) ChatSearchBar(state.search, actions.search)
+        else PinnedBar(state.pinned, ctx, canUnpin = canPin, onJump = ::jumpTo, onUnpin = { actions.onPin(it, false) })
         if (jumping) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             if (state.loaded && state.messages.isEmpty()) {

@@ -168,6 +168,13 @@ data class Payload(
     val isDeleted get() = t == "deleted"
     fun mentions(userId: String) = mentions?.contains(userId) == true
 
+    /** What searching a chat looks through; null if there's nothing readable here. */
+    fun searchText(): String? = when (t) {
+        "locked", "deleted", "sticker" -> null
+        "file" -> if (voice != null) null else media?.name
+        else -> text // captions, and for polls the question and every option
+    }
+
     /** One line for previews, notifications and reply quotes. */
     fun preview(): String = when (t) {
         "image" -> "📷 Photo" + (text?.let { " · $it" } ?: "")

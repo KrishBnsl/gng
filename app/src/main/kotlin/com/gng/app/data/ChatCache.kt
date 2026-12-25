@@ -176,7 +176,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "gng_cache.db", nu
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private companion object {
+    companion object {
         const val KEEP_PER_GROUP = 1500
     }
 }

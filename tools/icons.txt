@@ -176,3 +176,6 @@ bar_chart
 # voice notes
 play_arrow
 pause
+
+# chat search
+expand_less

@@ -163,4 +163,5 @@ object GngIcons {
     @DrawableRes val BarChart = R.drawable.ic_bar_chart
     @DrawableRes val PlayArrow = R.drawable.ic_play_arrow
     @DrawableRes val Pause = R.drawable.ic_pause
+    @DrawableRes val ExpandLess = R.drawable.ic_expand_less
 }
