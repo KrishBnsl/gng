@@ -2,6 +2,7 @@
 //
 // Triggered by the database (migrations 0006 and 0008, via pg_net) on:
 //   messages INSERT, reactions INSERT/UPDATE, calls INSERT/UPDATE, group_members INSERT, user_keys INSERT/UPDATE
+// and every 5 minutes, for plans and exams that are due a reminder (migration 0014).
 // Message text is end-to-end encrypted, so the push carries the ciphertext (when it fits) and the
 // phone decrypts it itself. Names and unread counts ride along so the phone can show the
 // notification without waiting on any other request.
@@ -146,6 +147,30 @@ Deno.serve(async (req) => {
     const unique = [...new Map(lists.flat().map((x) => [x.token, x])).values()];
     await send(token, unique, { type: "share_keys" },
       { respectMute: false, normalPriority: true, collapseKey: "share_keys", ttlSeconds: 86400 });
+  } else if (payload.table === "reminders") {
+    // Not a real table: send_due_reminders() posts these. Who's coming is looked up now, so it's current.
+    const groupId = r.group_id as string;
+    const plan = r.kind === "plan";
+    let only: string[] | undefined;
+    if (plan) {
+      const { data: coming, error } = await supabase.from("plan_rsvps").select("user_id")
+        .eq("plan_id", r.ref_id).in("answer", ["in", "maybe"]);
+      if (error) console.error("plan_rsvps", error.message);
+      only = (coming ?? []).map((c) => c.user_id as string);
+    }
+    const [names, recipients] = await Promise.all([names_(groupId, null), recipients_(groupId, null)]);
+    await send(token, recipients, {
+      type: "reminder",
+      reminder: String(r.kind),
+      ref_id: String(r.ref_id),
+      group_id: groupId,
+      event_type: String(r.type ?? "other"),
+      title: String(r.title ?? ""),
+      ...(r.place ? { place: String(r.place) } : {}),
+      at: String(r.at),
+      ...names,
+      // You said you'd come, so a plan's reminder gets through even if the chat is muted.
+    }, { respectMute: !plan, only, ttlSeconds: plan ? 30 * 60 : 12 * 3600 });
   }
   return new Response("ok");
 });

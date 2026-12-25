@@ -16,6 +16,8 @@ import com.gng.app.data.ChatMessage
 import com.gng.app.data.MessageRow
 import com.gng.app.data.Payload
 import com.gng.app.data.ReactionRow
+import com.gng.app.data.parseInstant
+import com.gng.core.Reminders
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -199,6 +201,22 @@ class Inbox(private val c: AppContainer) {
         c.notifier.showMissedCall(groupId, callId, caller, if (isDm) null else data["group_name"], data["video"] == "true")
     }
 
+    /** A plan you're in on starts soon, or there's an exam tomorrow. */
+    suspend fun onReminder(data: Map<String, String>) {
+        val groupId = data["group_id"] ?: return
+        val refId = data["ref_id"] ?: return
+        val title = data["title"] ?: return
+        if (c.auth.awaitUserId() == null || !c.settings.push.first() || !c.settings.reminders.first()) return
+        val type = data["event_type"].orEmpty()
+        val reminder = if (data["reminder"] == "plan") {
+            val at = data["at"]?.let { runCatching { parseInstant(it) }.getOrNull() } ?: return
+            Reminders.plan(type, title, data["place"], at, Instant.now()) ?: return
+        } else {
+            Reminders.exam(type, title)
+        }
+        c.notifier.showReminder(groupId, refId, reminder.title, reminder.text, data["group_name"])
+    }
+
     /** Someone joined a chat or got a new phone: wrap the older keys for them so they can read the history. */
     suspend fun onShareKeys() {
         val me = c.auth.awaitUserId() ?: return
@@ -251,6 +269,7 @@ class PushService : FirebaseMessagingService() {
                     when (data["type"]) {
                         "message" -> c.inbox.onMessage(data)
                         "reaction" -> c.inbox.onReaction(data)
+                        "reminder" -> c.inbox.onReminder(data)
                         "share_keys" -> c.inbox.onShareKeys()
                         // A new version was just released: fetch and install it in the background.
                         "update" -> AutoUpdate.runNow(applicationContext)
