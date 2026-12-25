@@ -1,0 +1,24 @@
+name: Web tests
+
+# On pull requests that touch the site or the database it talks to, and before publishing (pages.yml).
+on:
+  pull_request:
+    paths: ["web/**", "supabase/migrations/**", ".github/workflows/pages.yml", ".github/workflows/web-tests.yml"]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Encryption, data layer and files
+        run: node --test web/test/*.test.mjs
+      - name: The site in Chrome
+        run: node --test web/test/browser/*.test.mjs

@@ -125,7 +125,14 @@ when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo
 3. If **Confirm email** is on, add the site's address under **Authentication › URL Configuration › Redirect URLs**.
 
 To try it locally: `python3 -m http.server -d web 8787`, then open `http://localhost:8787/?demo` (made-up friends, nothing
-leaves the browser). Tests: `node --test web/test/*.test.mjs`. After adding icons to the app, run `python3 tools/web_icons.py`.
+leaves the browser). After adding icons to the app, run `python3 tools/web_icons.py`.
+
+Tests need Node 24 and no packages. They run on pull requests, and a failure stops the site from being published:
+
+```bash
+node --test web/test/*.test.mjs          # encryption, data layer, and every request checked against supabase/migrations
+node --test web/test/browser/*.test.mjs  # the site itself, in headless Chrome with a made-up server
+```
 
 **Your own domain** (say `gng.example`): add it under Settings › Pages › Custom domain. Every project on
 `<you>.github.io` shares one browser storage area, so a domain of its own also keeps gng's keys apart from your other pages.

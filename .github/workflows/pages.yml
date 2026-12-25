@@ -17,7 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    uses: ./.github/workflows/web-tests.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     environment:
       name: github-pages
@@ -27,8 +31,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Test
-        run: node --test web/test/*.test.mjs
       # The same two secrets the Android build uses. Both are public by design: they end up in the app too.
       - name: Connect it to Supabase
         env:

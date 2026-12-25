@@ -1,7 +1,8 @@
-// Run with: node --test web/test/*.test.mjs
+// Run with: node --test web/test/*.test.mjs (and web/test/browser/*.test.mjs for the site in Chrome)
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as c from "../js/crypto.js";
+import { privateKeyset } from "./people.mjs";
 
 const un = (h) => Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
 
@@ -55,4 +56,48 @@ test("messages are bound to their context", async () => {
 test("safety codes match on both sides", async () => {
   assert.equal(await c.safetyCode("a", "b"), await c.safetyCode("b", "a"));
   assert.match(await c.safetyCode("a", "b"), /^(\d{5} ){11}\d{5}$/);
+});
+
+test("encodings, including more bytes than fit in one call", () => {
+  const big = new Uint8Array(200_000).map((_, i) => i * 7);
+  assert.deepEqual(c.unb64(c.b64(big)), big);
+  assert.equal(c.b64url(new Uint8Array([251, 255, 254, 1])), "-__-AQ");
+  assert.equal(c.hex(new Uint8Array([0, 15, 255])), "000fff");
+  assert.equal(c.text(c.utf8("चाय ☕")), "चाय ☕");
+});
+
+test("the same message never looks the same twice, and any change is noticed", async () => {
+  const key = c.randomBytes(32);
+  const [a, b] = await Promise.all([c.seal(key, c.utf8("ok"), "x"), c.seal(key, c.utf8("ok"), "x")]);
+  assert.notDeepEqual(a, b);
+  for (const at of [0, 12, a.length - 1]) { const bad = a.slice(); bad[at] ^= 1; await assert.rejects(c.open(key, bad, "x")); }
+  await assert.rejects(c.open(c.randomBytes(32), a, "x"));
+  await assert.rejects(c.open(key, a.slice(0, 10), "x"));
+});
+
+test("made and imported private keys can't be read back out", async () => {
+  for (const key of [(await c.generatePair()).privateKey, await c.importPrivate(un(V.skRm))]) {
+    assert.equal(key.extractable, false);
+    await assert.rejects(crypto.subtle.exportKey("pkcs8", key));
+  }
+});
+
+test("a rigged public key that gives everyone the same secret is refused", async () => {
+  await assert.rejects(c.hpkeSeal(new Uint8Array(32), c.utf8("x"), c.utf8("")));
+});
+
+test("private keysets from the phone: read, or refused when they aren't one", () => {
+  const priv = un(V.skRm), pub = un(V.pkRm);
+  const set = privateKeyset(priv, pub);
+  assert.deepEqual(c.parsePrivateKeyset(set), { privateRaw: priv, publicRaw: pub });
+  assert.throws(() => c.parsePublicKeyset(set));
+  assert.throws(() => c.parsePrivateKeyset(privateKeyset(priv, pub, "AesGcmKey")), /unsupported/);
+  assert.throws(() => c.parsePrivateKeyset(c.b64(c.unb64(set).slice(0, -5))));
+  assert.throws(() => c.parsePublicKeyset(c.buildPublicKeyset(pub.slice(1))), /unsupported/);
+});
+
+test("key ids are 16 hex characters that depend on the key", async () => {
+  const [a, b] = [c.buildPublicKeyset(un(V.pkRm), 1), c.buildPublicKeyset(un(V.pkRm), 2)];
+  assert.match(await c.keyIdOf(a), /^[0-9a-f]{16}$/);
+  assert.notEqual(await c.keyIdOf(a), await c.keyIdOf(b));
 });
