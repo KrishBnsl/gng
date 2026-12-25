@@ -50,6 +50,16 @@ data class ReactionRow(
     val ciphertext: String? = null,
 )
 
+/** One person's encrypted vote in a poll; no ciphertext means they took it back. */
+@Serializable
+data class PollVoteRow(
+    @SerialName("message_id") val messageId: Long,
+    @SerialName("user_id") val userId: String,
+    @SerialName("group_id") val groupId: String,
+    val epoch: Int? = null,
+    val ciphertext: String? = null,
+)
+
 /** A pinned message (just its id; the message itself is fetched and decrypted like any other). */
 @Serializable
 data class PinRow(
@@ -128,6 +138,9 @@ data class MediaRef(
 )
 
 @Serializable
+data class PollInfo(val question: String, val options: List<String>, val multiple: Boolean = false)
+
+@Serializable
 data class Payload(
     /** text | image | file | sticker | reaction, or locally: event | locked | legacy */
     val t: String,
@@ -142,6 +155,8 @@ data class Payload(
     val edited: Boolean? = null,
     /** The message tags everyone (@all). */
     val all: Boolean? = null,
+    /** A poll. [t] is still "text", with the poll written out in [text], so older versions show something readable. */
+    val poll: PollInfo? = null,
 ) {
     val isDeleted get() = t == "deleted"
     fun mentions(userId: String) = mentions?.contains(userId) == true
@@ -153,7 +168,7 @@ data class Payload(
         "sticker" -> "Sticker"
         "locked" -> "🔒 Message (waiting to unlock)"
         "deleted" -> "This message was deleted"
-        else -> text.orEmpty()
+        else -> poll?.let { "📊 ${it.question}" } ?: text.orEmpty()
     }
 }
 

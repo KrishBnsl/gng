@@ -15,11 +15,15 @@ import com.gng.app.data.ExtraEvent
 import com.gng.app.data.LiveEvent
 import com.gng.app.data.MediaRef
 import com.gng.app.data.Payload
+import com.gng.app.data.PollInfo
+import com.gng.app.data.PollVoteRow
 import com.gng.app.data.ReadState
 import com.gng.app.data.SendState
 import com.gng.app.data.parseInstant
 import com.gng.app.ui.friendly
 import com.gng.app.ui.group.GroupContext
+import com.gng.core.PollDraft
+import com.gng.core.Polls
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -77,6 +81,11 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     private var draftSave: Job? = null
     private var loadingOlder = false
     private val historyLock = Mutex()
+    /** Poll votes: messageId -> (userId -> the options they picked). */
+    var votes by mutableStateOf<Map<Long, Map<String, List<Int>>>>(emptyMap())
+        private set
+    private val voteLock = Mutex()
+    private var votesInFlight = 0
     /** Pinned messages, newest pin first. */
     var pinned by mutableStateOf<List<ChatMessage>>(emptyList())
         private set
@@ -88,6 +97,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             hidden = c.chat.hiddenIds(groupId)
             messages = sorted(c.chat.cached(groupId))
             reactions = c.chat.cachedReactions(groupId)
+            votes = c.chat.cachedVotes(groupId)
             if (messages.isNotEmpty()) loaded = true
             // 2. Catch up with the server.
             runCatching {
@@ -101,6 +111,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             }.onFailure { if (messages.isEmpty()) error = it.friendly() }
             loaded = true
             markSeen()
+            refreshVotes()
         }
         viewModelScope.launch { listen() }
         viewModelScope.launch { listenExtras() }
@@ -134,6 +145,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             delay(2_500)
             runCatching { merge(c.chat.syncNewer(groupId, myId)) }
             markSeen()
+            refreshVotes()
+            refreshPins()
         }
     }
 
@@ -179,6 +192,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                                     val oldest = messages.firstOrNull { it.id > 0 }?.id ?: 0
                                     reactions = c.chat.syncReactions(groupId, oldest, myId)
                                 }
+                                refreshVotes()
                             }
                         }
                     }
@@ -190,7 +204,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
-    /** Pins: refreshed whenever the channel (re)connects, then on every change. */
+    /** Pins and votes: refreshed whenever the channel (re)connects, then on every change. */
     private suspend fun listenExtras() {
         while (true) {
             refreshPins()
@@ -198,12 +212,58 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                 c.chat.liveExtras(groupId).collect { event ->
                     when (event) {
                         ExtraEvent.PinsChanged -> refreshPins()
+                        is ExtraEvent.VoteChanged -> onVote(event.row)
                     }
                 }
             }
             delay(5_000)
+            refreshVotes()
         }
     }
+
+    // --- polls ------------------------------------------------------------------------
+
+    private suspend fun refreshVotes(since: Long = messages.firstOrNull { it.id > 0 }?.id ?: 0) {
+        // Separate from the main sync: a server without polls yet must not hold up messages.
+        runCatching { c.chat.syncVotes(groupId, since, myId) }.onSuccess { if (votesInFlight == 0) votes = it }
+    }
+
+    private suspend fun onVote(row: PollVoteRow) {
+        // An echo of my own vote while I'm still tapping would undo the newer tap.
+        if (row.userId == myId && votesInFlight > 0) return
+        val picks = c.chat.applyVote(row, myId) ?: return
+        showVote(row.messageId, row.userId, picks)
+    }
+
+    private fun showVote(messageId: Long, userId: String, picks: List<Int>) {
+        val forMessage = votes[messageId].orEmpty()
+        votes = votes + (messageId to if (picks.isEmpty()) forMessage - userId else forMessage + (userId to picks))
+    }
+
+    fun sendPoll(draft: PollDraft, multiple: Boolean) {
+        send(withReply(Payload("text", text = Polls.asText(draft), poll = PollInfo(draft.question, draft.options, multiple))))
+    }
+
+    /** Shown straight away; quick taps are sent one after another, each with the latest picks. */
+    fun vote(m: ChatMessage, option: Int) {
+        val poll = m.payload.poll ?: return
+        if (m.isPending) return
+        showVote(m.id, myId, Polls.toggle(votes[m.id]?.get(myId).orEmpty(), option, poll.multiple))
+        votesInFlight++
+        viewModelScope.launch {
+            val result = voteLock.withLock {
+                runCatching { c.chat.vote(groupId, m.id, myId, votes[m.id]?.get(myId).orEmpty()) }
+            }
+            votesInFlight--
+            result.onFailure {
+                error = it.friendly()
+                // Back to the last vote the server accepted.
+                if (votesInFlight == 0) showVote(m.id, myId, c.chat.cachedVotes(groupId)[m.id]?.get(myId).orEmpty())
+            }
+        }
+    }
+
+    // --- pinned messages ---------------------------------------------------------------
 
     private suspend fun refreshPins() {
         // Offline (or a server without pins yet): keep showing what we have.
@@ -255,7 +315,10 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                 val older = c.chat.older(groupId, first, myId)
                 if (older.isEmpty()) reachedStart = true
                 merge(older)
-                older.firstOrNull()?.let { reactions = c.chat.syncReactions(groupId, it.id, myId) }
+                older.firstOrNull()?.let {
+                    reactions = c.chat.syncReactions(groupId, it.id, myId)
+                    if (older.any { m -> m.payload.poll != null }) refreshVotes(it.id)
+                }
             }
         }
     }
@@ -341,7 +404,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     // --- edit & delete ----------------------------------------------------------------
 
     /** Your own text messages, for 15 minutes (the server enforces this too). */
-    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" &&
+    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" && m.payload.poll == null &&
         m.createdAt.isAfter(Instant.now().minusSeconds(EDIT_WINDOW_S - 15))
 
     /** Your own messages, for 2 days. */

@@ -114,6 +114,8 @@ fun MessageBubble(
     onOpenFile: (MediaRef) -> Unit,
     onRetry: () -> Unit,
     onShowReactions: () -> Unit = {},
+    /** The votes, if this message is a poll. */
+    poll: PollUi? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -194,7 +196,7 @@ fun MessageBubble(
                             onLongPress()
                         },
                     )
-                    BubbleBody(m, ctx, mine, run, media, clicks, onQuoteTap)
+                    BubbleBody(m, ctx, mine, run, media, clicks, onQuoteTap, poll, onLongPress)
                     if (reactions.isNotEmpty()) {
                         TapbackBadge(
                             reactions, ctx.me.id,
@@ -240,6 +242,8 @@ private fun BubbleBody(
     media: MediaAccess,
     modifier: Modifier,
     onQuoteTap: (Long) -> Unit,
+    poll: PollUi?,
+    onLongPress: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val p = m.payload
@@ -319,7 +323,8 @@ private fun BubbleBody(
                     )
                 }
             }
-            val text = p.text?.takeIf { p.t == "text" || p.t == "legacy" || p.t == "image" }
+            p.poll?.let { PollBody(it, poll ?: PollUi(), ctx.me.id, onLongPress) }
+            val text = p.text?.takeIf { p.poll == null }?.takeIf { p.t == "text" || p.t == "legacy" || p.t == "image" }
             if (text != null) {
                 Text(
                     withMentions(text, p.mentions, ctx, mine, everyone = p.all == true),

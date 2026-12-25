@@ -82,6 +82,11 @@ object SampleData {
         },
         msg(13, esha.id, "wait it's today?? HBD", minutesAgo = 4),
     )
+    val poll = msg(14, esha.id, "Where's the birthday dinner?", minutesAgo = 2).let {
+        it.copy(payload = it.payload.copy(poll = com.gng.app.data.PollInfo("Where's the birthday dinner?", listOf("Domino's", "Mic Mac", "Haldiram's"))))
+    }
+    val pollVotes: Map<Long, Map<String, List<Int>>> =
+        mapOf(14L to mapOf(aarav.id to listOf(0), diya.id to listOf(2), me.id to listOf(2), chirag.id to listOf(2)))
     /** messageId -> (userId -> tapback) */
     val reactions: Map<Long, Map<String, String>> = mapOf(
         10L to mapOf(aarav.id to "😂", bhavya.id to "😂", me.id to "🔥"),

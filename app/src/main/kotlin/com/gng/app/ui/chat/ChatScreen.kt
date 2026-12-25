@@ -129,6 +129,7 @@ import com.gng.app.ui.gngViewModel
 import com.gng.app.ui.group.GroupContext
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.stickers.StickerMakerDialog
+import com.gng.core.PollDraft
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -159,6 +160,8 @@ data class ChatUiState(
     val initialDraft: String? = null,
     /** Pinned messages, newest pin first. */
     val pinned: List<ChatMessage> = emptyList(),
+    /** Poll votes: messageId -> (userId -> the options they picked). */
+    val votes: Map<Long, Map<String, List<Int>>> = emptyMap(),
 )
 
 /** What the chat can do. Defaults do nothing, for previews. */
@@ -196,6 +199,9 @@ data class ChatActions(
     val onPin: (ChatMessage, Boolean) -> Unit = { _, _ -> },
     /** Loads history back to a message id; false if it isn't there any more. */
     val loadUntil: suspend (Long) -> Boolean = { false },
+    val onPoll: (PollDraft, Boolean) -> Unit = { _, _ -> },
+    /** Tapped an option (its index) of a poll. */
+    val onVote: (ChatMessage, Int) -> Unit = { _, _ -> },
 )
 
 @Composable
@@ -252,6 +258,7 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             typing = vm.typing,
             initialDraft = vm.initialDraft,
             pinned = vm.pinned,
+            votes = vm.votes,
         ),
         media = media,
         stickers = c.stickers,
@@ -292,6 +299,8 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             onDraftChanged = vm::onDraftChanged,
             onPin = { m, pin -> vm.setPinned(m, pin) },
             loadUntil = vm::loadUntil,
+            onPoll = vm::sendPoll,
+            onVote = vm::vote,
         ),
     )
 }
@@ -395,6 +404,8 @@ fun ChatContent(
         keyboard?.show()
     }
     var deleting by remember { mutableStateOf<ChatMessage?>(null) }
+    var writingPoll by rememberSaveable { mutableStateOf(false) }
+    var votesFor by remember { mutableStateOf<ChatMessage?>(null) }
     // Pick up where you left off: last time's unsent text comes back into the box.
     var draftRestored by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.initialDraft) {
@@ -485,6 +496,9 @@ fun ChatContent(
                                     onOpenFile = actions.onOpenFile,
                                     onRetry = { actions.onRetry(m) },
                                     onShowReactions = { reactionsFor = m },
+                                    poll = m.payload.poll?.let {
+                                        PollUi(state.votes[m.id].orEmpty(), onVote = { i -> actions.onVote(m, i) }, onShowVotes = { votesFor = m })
+                                    },
                                 )
                             }
                         }
@@ -566,6 +580,7 @@ fun ChatContent(
                 onFocused = { stickersOpen = false },
                 onPhotos = actions.onPhotos,
                 onFile = actions.onFile,
+                onPoll = { writingPoll = true },
                 onSend = {
                     actions.onSend(draft.text, tagged.toList())
                     draft = TextFieldValue("")
@@ -623,6 +638,15 @@ fun ChatContent(
                 onDismiss = { reactionsFor = null },
             )
         }
+    }
+    if (writingPoll) {
+        NewPollSheet(onDismiss = { writingPoll = false }) { draft, multiple ->
+            writingPoll = false
+            actions.onPoll(draft, multiple)
+        }
+    }
+    votesFor?.let { m ->
+        m.payload.poll?.let { PollVotesSheet(it, state.votes[m.id].orEmpty(), ctx, onDismiss = { votesFor = null }) }
     }
     infoFor?.let { m ->
         // Rough statuses straight away, exact times once the server answers.
@@ -783,6 +807,7 @@ private fun Composer(
     onToggleStickers: () -> Unit,
     onPhotos: () -> Unit,
     onFile: () -> Unit,
+    onPoll: () -> Unit,
     onSend: () -> Unit,
     focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit = {},
@@ -801,6 +826,10 @@ private fun Composer(
                 DropdownMenuItem(
                     text = { Text("File") }, leadingIcon = { GngIcon(GngIcons.AttachFile, null) },
                     onClick = { attach = false; onFile() },
+                )
+                DropdownMenuItem(
+                    text = { Text("Poll") }, leadingIcon = { GngIcon(GngIcons.BarChart, null) },
+                    onClick = { attach = false; onPoll() },
                 )
             }
         }

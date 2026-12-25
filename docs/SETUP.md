@@ -19,7 +19,7 @@ About 15 minutes, all free.
    `0010_gang_preview.sql` (see a gang before joining it from a QR code or invite link),
    `0011_edit_delete_receipts.sql` (edit / delete for everyone, exact "Seen" times) and `0012_calls_tidy.sql`
    (one chat entry per call, missed calls, the "typing…" channel).
-   Then `0013_chat_features.sql` (pinned messages).
+   Then `0013_chat_features.sql` (pinned messages and polls).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Invite page** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
@@ -60,9 +60,9 @@ every screen with sample data, so you can review the design without a backend or
 adb shell am start -n com.gng.app/.debug.GalleryActivity --es screen chat --ez dark true --ez dynamic false
 ```
 
-`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `chat-pinned`, `plans`,
+`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `chat-pinned`, `chat-poll`, `plans`,
 `squad`, `study`, `timetable`, `settings`, or a sheet: `sheet-plan`, `sheet-lunch`, `sheet-gang`, `sheet-join`, `sheet-pin`,
-`sheet-exam`, `sheet-material`, `sheet-class`, `sheet-group-edit`. Also `map`, `map-selected`, `map-empty`,
+`sheet-exam`, `sheet-material`, `sheet-class`, `sheet-poll`, `sheet-group-edit`. Also `map`, `map-selected`, `map-empty`,
 `group-settings`, `group-settings-member` (the read-only view a regular member gets), `chat-locked`,
 `dm-chat`, `sheet-new-message`, and the update cards `update-available`,
 `update-downloading`, `update-permission` and `update-failed`. `--ez dark` switches to dark theme and `--ez dynamic` to wallpaper colours.

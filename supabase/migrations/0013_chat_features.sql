@@ -1,4 +1,4 @@
--- gng 0013: pinned messages.
+-- gng 0013: pinned messages and polls.
 -- Run after 0012. Safe to run more than once.
 
 ------------------------------------------------------------------------------
@@ -64,7 +64,68 @@ begin
 end;
 $$;
 
--- From 0011, now also taking the message off the pinned bar.
+------------------------------------------------------------------------------
+-- Poll votes. A poll is an ordinary encrypted message (the question and options are inside it);
+-- a vote is one encrypted row per person, like a reaction. The server sees who voted and when,
+-- not what for. Taking a vote back sets ciphertext to null (an UPDATE), as with reactions.
+------------------------------------------------------------------------------
+
+create table if not exists public.poll_votes (
+  message_id bigint not null references public.messages (id) on delete cascade,
+  user_id    uuid   not null default auth.uid() references public.profiles (id) on delete cascade,
+  group_id   uuid   not null references public.groups (id) on delete cascade,
+  epoch      int,
+  ciphertext text check (char_length(ciphertext) <= 512),
+  updated_at timestamptz not null default now(),
+  primary key (message_id, user_id)
+);
+create index if not exists poll_votes_group on public.poll_votes (group_id, message_id);
+create index if not exists poll_votes_epoch on public.poll_votes (group_id, epoch);
+alter table public.poll_votes enable row level security;
+
+drop policy if exists "members read votes" on public.poll_votes;
+create policy "members read votes" on public.poll_votes for select
+  using (message_id >= public.my_history_from(group_id));
+drop policy if exists "vote in poll" on public.poll_votes;
+create policy "vote in poll" on public.poll_votes for insert with check (
+  user_id = auth.uid() and public.is_member(group_id)
+  and exists (select 1 from public.messages m
+              where m.id = message_id and m.group_id = poll_votes.group_id and m.kind = 'text' and m.deleted_at is null));
+drop policy if exists "change vote" on public.poll_votes;
+create policy "change vote" on public.poll_votes for update
+  using (user_id = auth.uid())
+  with check (
+    user_id = auth.uid() and public.is_member(group_id)
+    and exists (select 1 from public.messages m
+                where m.id = message_id and m.group_id = poll_votes.group_id and m.kind = 'text' and m.deleted_at is null));
+
+-- From 0008, now also counting votes: a vote can be the only thing written with an epoch's key,
+-- and people who join later (or get a new phone) need that key to read it.
+create or replace function public.key_shares_needed()
+returns table (group_id uuid, epoch int, recipient_id uuid, recipient_key_id text, public_key text)
+language sql stable security definer set search_path = public as $$
+  select mine.group_id, mine.epoch, gm.user_id, uk.key_id, uk.public_key
+  from conversation_keys mine
+  join user_keys me on me.user_id = auth.uid() and me.key_id = mine.recipient_key_id
+  join group_members gm on gm.group_id = mine.group_id and gm.user_id <> auth.uid()
+  join user_keys uk on uk.user_id = gm.user_id
+  where mine.recipient_id = auth.uid()
+    and exists (select 1 from group_members self where self.group_id = mine.group_id and self.user_id = auth.uid())
+    and (exists (select 1 from messages x where x.group_id = mine.group_id and x.epoch = mine.epoch and x.id >= gm.history_from)
+         or exists (select 1 from reactions r where r.group_id = mine.group_id and r.epoch = mine.epoch and r.message_id >= gm.history_from)
+         or exists (select 1 from poll_votes v where v.group_id = mine.group_id and v.epoch = mine.epoch and v.message_id >= gm.history_from))
+    and not exists (
+      select 1 from conversation_keys theirs
+      where theirs.group_id = mine.group_id and theirs.epoch = mine.epoch
+        and theirs.recipient_id = gm.user_id and theirs.recipient_key_id = uk.key_id)
+  order by mine.epoch desc
+  limit 1000;
+$$;
+
+------------------------------------------------------------------------------
+-- Delete for everyone: from 0011, now also unpinning the message and clearing its votes.
+------------------------------------------------------------------------------
+
 create or replace function public.delete_message_for_everyone(p_id bigint) returns void
 language plpgsql security definer set search_path = public as $$
 declare
@@ -78,6 +139,7 @@ begin
   if m.created_at < now() - interval '2 days' then raise exception 'Messages can only be deleted for everyone for 2 days'; end if;
   update messages set ciphertext = null, epoch = null, mentions = null, deleted_at = now() where id = p_id;
   delete from reactions where message_id = p_id;
+  delete from poll_votes where message_id = p_id;
   update message_pins set unpinned_at = now() where message_id = p_id and unpinned_at is null;
 end;
 $$;
@@ -90,7 +152,7 @@ do $$
 declare
   tbl text;
 begin
-  foreach tbl in array array['message_pins'] loop
+  foreach tbl in array array['message_pins', 'poll_votes'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = tbl) then
