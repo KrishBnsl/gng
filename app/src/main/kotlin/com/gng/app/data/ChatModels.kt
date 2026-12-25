@@ -50,6 +50,14 @@ data class ReactionRow(
     val ciphertext: String? = null,
 )
 
+/** A pinned message (just its id; the message itself is fetched and decrypted like any other). */
+@Serializable
+data class PinRow(
+    @SerialName("message_id") val messageId: Long,
+    @SerialName("group_id") val groupId: String,
+    @SerialName("pinned_at") val pinnedAt: String,
+)
+
 @Serializable
 data class ReadState(
     @SerialName("group_id") val groupId: String,

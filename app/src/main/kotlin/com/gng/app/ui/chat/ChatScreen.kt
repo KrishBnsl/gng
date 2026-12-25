@@ -54,6 +54,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
@@ -127,8 +129,11 @@ import com.gng.app.ui.gngViewModel
 import com.gng.app.ui.group.GroupContext
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.stickers.StickerMakerDialog
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -152,6 +157,8 @@ data class ChatUiState(
     val typing: List<String> = emptyList(),
     /** What you'd typed here last time and didn't send (null while loading). */
     val initialDraft: String? = null,
+    /** Pinned messages, newest pin first. */
+    val pinned: List<ChatMessage> = emptyList(),
 )
 
 /** What the chat can do. Defaults do nothing, for previews. */
@@ -185,6 +192,10 @@ data class ChatActions(
     val onDraftChanged: (String) -> Unit = {},
     /** Exact delivered/seen times per person, for the Info sheet. */
     val loadReceipts: suspend (ChatMessage) -> List<Pair<String, String>> = { emptyList() },
+    /** Pin (true) or unpin a message for everyone in the chat. */
+    val onPin: (ChatMessage, Boolean) -> Unit = { _, _ -> },
+    /** Loads history back to a message id; false if it isn't there any more. */
+    val loadUntil: suspend (Long) -> Boolean = { false },
 )
 
 @Composable
@@ -240,6 +251,7 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             editing = vm.editing,
             typing = vm.typing,
             initialDraft = vm.initialDraft,
+            pinned = vm.pinned,
         ),
         media = media,
         stickers = c.stickers,
@@ -278,6 +290,8 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             onDeleteForMe = { vm.deleteForMe(it) },
             loadReceipts = vm::exactReceipts,
             onDraftChanged = vm::onDraftChanged,
+            onPin = { m, pin -> vm.setPinned(m, pin) },
+            loadUntil = vm::loadUntil,
         ),
     )
 }
@@ -397,21 +411,41 @@ fun ChatContent(
     LaunchedEffect(nearTop, rows.size) { if (nearTop) actions.onLoadOlder() }
     val scrolledUp by remember { derivedStateOf { listState.firstVisibleItemIndex > 4 } }
 
+    // Jumping to a message (a quote, a pin): loads older history first if it isn't on screen yet.
+    val latestRows by rememberUpdatedState(reversed)
+    var jump by remember { mutableStateOf<Job?>(null) }
+    var jumping by remember { mutableStateOf(false) }
     fun jumpTo(id: Long) {
-        val index = reversed.indexOfFirst { it is ChatRow.Msg && it.m.id == id }
-        if (index < 0) {
-            actions.onNotice("That message is further back, scroll up to load it")
-            return
-        }
-        scope.launch {
-            listState.animateScrollToItem(index)
+        jump?.cancel()
+        highlighted = null
+        jump = scope.launch {
+            fun indexOf() = latestRows.indexOfFirst { it is ChatRow.Msg && it.m.id == id }
+            if (indexOf() < 0) {
+                jumping = true
+                val found = try {
+                    actions.loadUntil(id)
+                } finally {
+                    jumping = false
+                }
+                // The rows are rebuilt on the next frame after the messages arrive.
+                if (found) withTimeoutOrNull(2_000) { snapshotFlow { indexOf() }.first { it >= 0 } }
+                if (indexOf() < 0) {
+                    actions.onNotice("Couldn't find that message")
+                    return@launch
+                }
+                delay(50) // let the list measure the new rows before scrolling to one
+            }
+            listState.animateScrollToItem(indexOf())
             highlighted = id
             delay(1500)
             highlighted = null
         }
     }
+    val canPin = ctx.canSendMessages && !state.incomingRequest
 
     Column(Modifier.fillMaxSize().imePadding()) {
+        PinnedBar(state.pinned, ctx, canUnpin = canPin, onJump = ::jumpTo, onUnpin = { actions.onPin(it, false) })
+        if (jumping) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             if (state.loaded && state.messages.isEmpty()) {
                 EmptyState(
@@ -565,6 +599,8 @@ fun ChatContent(
             canEdit = actions.canEdit(m),
             onEdit = { actions.onEdit(m); actionsFor = null },
             onDelete = { deleting = m; actionsFor = null },
+            pinned = if (canPin) state.pinned.any { it.id == m.id } else null,
+            onPin = { actions.onPin(m, it); actionsFor = null },
         )
     }
     deleting?.let { m ->
@@ -996,6 +1032,9 @@ private fun MessageActionsSheet(
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
+    /** Whether it's pinned now, or null if you can't pin here. */
+    pinned: Boolean? = null,
+    onPin: (Boolean) -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     val deleted = m.payload.isDeleted
@@ -1029,6 +1068,9 @@ private fun MessageActionsSheet(
         }
         if (!m.isPending && !deleted) SheetAction(GngIcons.Reply, "Reply", onReply)
         if (canEdit) SheetAction(GngIcons.Edit, "Edit", onEdit)
+        if (pinned != null && !m.isPending && !deleted) {
+            SheetAction(if (pinned) GngIcons.PushPinFill else GngIcons.PushPin, if (pinned) "Unpin" else "Pin") { onPin(!pinned) }
+        }
         if (reactionCount > 0 && !deleted) SheetAction(GngIcons.AddReaction, "Reactions ($reactionCount)", onShowReactions)
         m.payload.text?.takeIf { it.isNotBlank() && !deleted }?.let { text ->
             SheetAction(GngIcons.ContentCopy, "Copy") { clipboard.setText(AnnotatedString(text)); onDismiss() }

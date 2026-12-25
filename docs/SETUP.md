@@ -19,11 +19,12 @@ About 15 minutes, all free.
    `0010_gang_preview.sql` (see a gang before joining it from a QR code or invite link),
    `0011_edit_delete_receipts.sql` (edit / delete for everyone, exact "Seen" times) and `0012_calls_tidy.sql`
    (one chat entry per call, missed calls, the "typing…" channel).
+   Then `0013_chat_features.sql` (pinned messages).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Invite page** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
    or offers the download. If you fork, change `LINK_BASE` in `core/.../InviteCodes.kt` and the host in the manifest.
-   All six can be run again safely if you're unsure whether you did; run them in order.
+   All of them from `0003` on can be run again safely if you're unsure whether you did; run them in order.
    ⚠️ After `0005` the server only accepts encrypted chat messages, so everyone needs the new app. Its first run also resets reactions.
 3. **Authentication → Providers → Email**: keep it enabled.
    For a friends-only app it's easiest to turn **Confirm email** *off*. Otherwise everyone has to click a link in their inbox before logging in.
@@ -59,7 +60,7 @@ every screen with sample data, so you can review the design without a backend or
 adb shell am start -n com.gng.app/.debug.GalleryActivity --es screen chat --ez dark true --ez dynamic false
 ```
 
-`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `plans`,
+`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `chat-pinned`, `plans`,
 `squad`, `study`, `timetable`, `settings`, or a sheet: `sheet-plan`, `sheet-lunch`, `sheet-gang`, `sheet-join`, `sheet-pin`,
 `sheet-exam`, `sheet-material`, `sheet-class`, `sheet-group-edit`. Also `map`, `map-selected`, `map-empty`,
 `group-settings`, `group-settings-member` (the read-only view a regular member gets), `chat-locked`,

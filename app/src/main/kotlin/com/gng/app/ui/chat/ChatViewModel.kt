@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
 import com.gng.app.data.ChatMessage
+import com.gng.app.data.ExtraEvent
 import com.gng.app.data.LiveEvent
 import com.gng.app.data.MediaRef
 import com.gng.app.data.Payload
@@ -23,6 +24,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -73,6 +76,10 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         private set
     private var draftSave: Job? = null
     private var loadingOlder = false
+    private val historyLock = Mutex()
+    /** Pinned messages, newest pin first. */
+    var pinned by mutableStateOf<List<ChatMessage>>(emptyList())
+        private set
     private var visible = false
 
     init {
@@ -96,6 +103,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             markSeen()
         }
         viewModelScope.launch { listen() }
+        viewModelScope.launch { listenExtras() }
         viewModelScope.launch { initialDraft = c.chat.draftText(groupId) }
         viewModelScope.launch {
             runCatching {
@@ -182,6 +190,33 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
+    /** Pins: refreshed whenever the channel (re)connects, then on every change. */
+    private suspend fun listenExtras() {
+        while (true) {
+            refreshPins()
+            runCatching {
+                c.chat.liveExtras(groupId).collect { event ->
+                    when (event) {
+                        ExtraEvent.PinsChanged -> refreshPins()
+                    }
+                }
+            }
+            delay(5_000)
+        }
+    }
+
+    private suspend fun refreshPins() {
+        // Offline (or a server without pins yet): keep showing what we have.
+        runCatching { c.chat.pins(groupId, myId) }
+            .onSuccess { list -> pinned = list.filter { !it.payload.isDeleted && it.id !in hidden } }
+    }
+
+    fun setPinned(m: ChatMessage, pin: Boolean) = viewModelScope.launch {
+        runCatching { c.chat.setMessagePinned(m.id, pin) }
+            .onSuccess { refreshPins() }
+            .onFailure { error = it.friendly() }
+    }
+
     fun onVisible(isVisible: Boolean) {
         visible = isVisible
         c.inbox.openConversation = if (isVisible) groupId else null
@@ -205,23 +240,48 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
     fun loadOlder() {
         if (loadingOlder || reachedStart || !loaded) return
-        val first = messages.firstOrNull { it.id > 0 }?.id ?: return
         loadingOlder = true
         viewModelScope.launch {
-            runCatching {
+            runCatching { loadPage() }
+            loadingOlder = false
+        }
+    }
+
+    /** One more page of history. The lock keeps scrolling and jumping from fetching the same page twice. */
+    private suspend fun loadPage() {
+        historyLock.withLock {
+            val first = messages.firstOrNull { it.id > 0 }?.id
+            if (first != null) {
                 val older = c.chat.older(groupId, first, myId)
                 if (older.isEmpty()) reachedStart = true
                 merge(older)
                 older.firstOrNull()?.let { reactions = c.chat.syncReactions(groupId, it.id, myId) }
             }
-            loadingOlder = false
         }
+    }
+
+    /** Loads history back to message [id], so the chat can jump to it. False if it can't be shown. */
+    suspend fun loadUntil(id: Long): Boolean {
+        repeat(MAX_JUMP_PAGES) {
+            if (messages.any { it.id == id }) return true
+            val first = messages.firstOrNull { it.id > 0 }?.id ?: return false
+            // Already loaded past where it would be: it was removed or hidden.
+            if (reachedStart || first <= id) return false
+            runCatching { loadPage() }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                return false
+            }
+        }
+        return messages.any { it.id == id }
     }
 
     private fun merge(incoming: List<ChatMessage>) {
         if (incoming.isEmpty()) return
         val byId = incoming.associateBy { it.id }
         val clientIds = incoming.mapNotNull { it.clientId }.toSet()
+        if (pinned.any { it.id in byId }) {
+            pinned = pinned.map { byId[it.id] ?: it }.filterNot { it.payload.isDeleted }
+        }
         messages = sorted(
             messages.filterNot { it.id in byId || (it.isPending && it.clientId in clientIds && incoming.any { n -> n.clientId == it.clientId && !n.isPending }) } +
                 incoming.filterNot { n -> n.isPending && messages.any { it.clientId == n.clientId && !it.isPending } },
@@ -315,6 +375,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         c.chat.deleteForMe(m)
         hidden = hidden + m.id
         messages = messages.filterNot { it.id == m.id }
+        pinned = pinned.filterNot { it.id == m.id }
     }
 
     // Uploads take a while, so each of these takes the reply target when you hit send, not when the upload finishes.
@@ -525,6 +586,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
         private val DAY_TIME = DateTimeFormatter.ofPattern("d MMM, h:mm a")
         const val EDIT_WINDOW_S = 15 * 60L
+        /** How far back a jump goes looking (60 messages a page). */
+        private const val MAX_JUMP_PAGES = 60
         private const val TYPING_PING_MS = 3_000L
         private const val TYPING_TIMEOUT_MS = 6_000L
         /** Marks "@all" among the picked tags. */

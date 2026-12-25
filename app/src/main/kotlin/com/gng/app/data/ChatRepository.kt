@@ -45,6 +45,11 @@ sealed interface LiveEvent {
     data object KeysChanged : LiveEvent
 }
 
+/** Changes from the newer tables, on their own channel (see [ChatRepository.liveExtras]). */
+sealed interface ExtraEvent {
+    data object PinsChanged : ExtraEvent
+}
+
 /**
  * Messages, reactions and read receipts for gangs and DMs. Everything a person types is encrypted
  * on this phone before it's sent (see [E2ee]); decrypted copies are kept in [ChatCache].
@@ -372,6 +377,41 @@ class ChatRepository(
         } finally {
             withContext(NonCancellable) { client.realtime.removeChannel(channel) }
         }
+    }
+
+    /**
+     * Changes to things that came with migration 0013. On a channel of their own: if a server doesn't
+     * have those tables yet, only this channel fails, and messages keep arriving on [live].
+     */
+    fun liveExtras(groupId: String): Flow<ExtraEvent> = flow {
+        val channel = client.channel("chat-extras-$groupId-${UUID.randomUUID()}")
+        val pins = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+            table = "message_pins"
+            filter("group_id", FilterOperator.EQ, groupId)
+        }
+        channel.subscribe()
+        try {
+            emitAll(pins.map { ExtraEvent.PinsChanged })
+        } finally {
+            withContext(NonCancellable) { client.realtime.removeChannel(channel) }
+        }
+    }
+
+    // --- pinned messages --------------------------------------------------------------
+
+    /** This chat's pinned messages, newest pin first. */
+    suspend fun pins(groupId: String, myId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
+        client.from("message_pins").select {
+            filter {
+                eq("group_id", groupId)
+                exact("unpinned_at", null)
+            }
+            order("pinned_at", Order.DESCENDING)
+        }.decodeList<PinRow>().mapNotNull { fetchOne(it.messageId, myId) }
+    }
+
+    suspend fun setMessagePinned(messageId: Long, pinned: Boolean) {
+        client.postgrest.rpc(if (pinned) "pin_message" else "unpin_message", buildJsonObject { put("p_id", messageId) })
     }
 
     // --- typing… --------------------------------------------------------------------
