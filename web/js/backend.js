@@ -37,6 +37,7 @@ export class Backend extends EventTarget {
     this.sendKeys = new Map(); // group -> {at, key}
     this.media = new Map(); // sha256 -> promise of an object URL
     this.channels = [];
+    this.addEventListener("keys", (e) => this.wraps.delete(e.detail.group_id));
   }
 
   emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail })); }
@@ -134,6 +135,9 @@ export class Backend extends EventTarget {
       publicKey, publicRaw, keyId: await c.keyIdOf(publicKey), privateKey: await c.importPrivate(privateRaw),
     });
     if (!await this.unlock()) throw new Error("Your phone sent an old key. Open gng on it, then try again.");
+    // Anything remembered was fetched for the key this browser had before.
+    this.wraps.clear();
+    this.sendKeys.clear();
     return true;
   }
 
@@ -413,7 +417,6 @@ export class Backend extends EventTarget {
       channel.subscribe((status) => this.emit("status", { name, status }));
       this.channels.push(channel);
     };
-    this.addEventListener("keys", (e) => this.wraps.delete(e.detail.group_id));
     listen("chat", [
       ["messages", "INSERT", "message"], ["messages", "UPDATE", "changed"], ["reactions", "*", "reaction"],
       ["read_states", "*", "receipt"], ["conversation_keys", "*", "keys"],

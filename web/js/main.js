@@ -174,6 +174,7 @@ class App {
     this.last = new Map(); // conversation -> its newest message, decrypted
     this.chat = null;
     this.panel = null;
+    this.stopped = new AbortController(); // ends every listener below: linking again starts a new App
   }
 
   async start() {
@@ -194,7 +195,7 @@ class App {
     this.listen();
     this.be.start();
     await this.refreshChats();
-    addEventListener("hashchange", () => this.route());
+    addEventListener("hashchange", () => this.route(), { signal: this.stopped.signal });
     this.route();
     if (!this.isDemo) attempt(() => this.be.shareHistory());
     if (invite) { const code = invite; invite = null; history.replaceState(null, "", location.pathname + location.hash); this.previewGang(code); }
@@ -319,7 +320,7 @@ class App {
   // --- live updates ---------------------------------------------------------------------------------------------------------
 
   listen() {
-    const on = (type, fn) => this.be.addEventListener(type, (e) => Promise.resolve(fn(e.detail)).catch((x) => console.warn(type, x.message)));
+    const on = (type, fn) => this.be.addEventListener(type, (e) => Promise.resolve(fn(e.detail)).catch((x) => console.warn(type, x.message)), { signal: this.stopped.signal });
     on("message", async (row) => {
       const m = await this.be.decrypt(row);
       this.last.set(m.groupId, m);
@@ -366,8 +367,8 @@ class App {
       connected = now;
     });
     this.onVisible = () => { if (!document.hidden) { this.catchUp(); this.chat?.markSeen(); } };
-    document.addEventListener("visibilitychange", this.onVisible);
-    addEventListener("online", this.onVisible);
+    document.addEventListener("visibilitychange", this.onVisible, { signal: this.stopped.signal });
+    addEventListener("online", this.onVisible, { signal: this.stopped.signal });
   }
   /** After being away: anything realtime may have missed, and whether this browser is still linked. */
   async catchUp() {
@@ -392,8 +393,9 @@ class App {
     this.chat?.close();
     this.chat = null;
     this.be.stop();
-    document.removeEventListener("visibilitychange", this.onVisible);
-    removeEventListener("online", this.onVisible);
+    this.stopped.abort();
+    clearTimeout(this.soon);
+    clearTimeout(this.keyTimer);
     location.hash = "";
   }
 

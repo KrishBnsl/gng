@@ -105,6 +105,7 @@ export function voicePlayer(ref, voice, load) {
       audio.playbackRate = speed;
       await audio.play();
     } catch (e) {
+      if (e.name === "AbortError") return; // paused, or another one started, before this one had
       console.error(e);
       label.textContent = "Couldn't play it, try again";
     } finally {
