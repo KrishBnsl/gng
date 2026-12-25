@@ -47,17 +47,18 @@ Spots ("zones") are pinned by the gang itself: stand at the Library, tap **📌 
 
 ## 3b. Privacy model (messages and calls)
 
-* **Everything people write is end-to-end encrypted**: text, photos, files, stickers, replies and reactions.
+* **Everything people write is end-to-end encrypted**: text, photos, files, voice notes, stickers, replies, reactions, polls and votes.
   The server stores ciphertext; it can't read any of it.
 * Each phone has an X25519 identity key (Tink HPKE). The private key stays in the phone's keystore-protected storage.
 * Each conversation has **key epochs**: a random AES-256-GCM key, wrapped for every member's public key
   (`conversation_keys`). Before sending, a phone checks the newest epoch was wrapped for exactly the current members'
   current keys; if not (someone joined, left or got a new phone) it publishes a new epoch (`publish_epoch()`).
-  So people who leave can't read what comes next, and new members can't read the history from before they joined.
+  So people who leave can't read what comes next. Older keys are re-wrapped by other members' phones for people who
+  join later or get a new phone: new gang members can read the last 100 messages from before they joined (migration `0008`).
 * Attachments get their own random key, are encrypted before upload to the private `chat-media` bucket,
   and the key travels inside the encrypted message. The phone checks a SHA-256 before showing a download.
 * **What the server does see** (metadata): who is in which conversation, who sent a message and when, its size,
-  that a reaction changed, delivered/read cursors, and call start/end times. Plans, exams, the notes stack, lunch board,
+  that a reaction changed, who voted in a poll (not for what), which messages are pinned, delivered/read cursors, and call start/end times. Plans, exams, the notes stack, lunch board,
   timetables and locations are *not* end-to-end encrypted (they're protected by row-level security, as before).
 * **Verify encryption** (DM ⋮ menu) shows a 60-digit safety code. If it matches on both phones, nobody swapped a key.
 * **Calls** are WebRTC: audio/video is encrypted phone-to-phone (DTLS-SRTP), even through a TURN relay.
@@ -108,6 +109,8 @@ Spots ("zones") are pinned by the gang itself: stand at the Library, tap **📌 
 | `groups`, `group_members` | gangs and who's in them (admin/member) |
 | `groups.kind` | `gang` or `dm` (a DM is a two-person group with a unique `dm_key`) |
 | `messages`, `reactions` | chat; user text is ciphertext; non-text kinds (plan/exam/call…) are posted by the server |
+| `message_pins`, `poll_votes` | up to 3 pinned messages per chat; one encrypted vote per person per poll |
+| `reminders_sent` | which plan and exam reminders have gone out |
 | `user_keys`, `conversation_keys` | public identity keys; per-epoch conversation keys wrapped per member |
 | `read_states` | delivered/read cursor per person per conversation (powers Sent → Delivered → Read) |
 | `device_tokens` | FCM tokens for push |
@@ -173,11 +176,15 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - [x] Local message cache, optimistic sending, infinite scroll, catch-up after reconnecting
 - [x] Push notifications with inline reply and mark-as-read; global switch, per-chat mute, preview toggle, read-receipt toggle
 - [x] Voice and video calls: 1:1 and small group (mesh), incoming-call screen over the lock screen
+- [x] Voice notes: hold or tap to record, waveform, 1x / 1.5x / 2x
+- [x] Polls with one or several answers; votes are encrypted
+- [x] Pinned messages (up to 3 per chat) and search inside a chat (on the phone, since the server can't read messages)
+- [x] Reminders 30 minutes before plans and the evening before exams (`pg_cron`)
 
 ## 6. Roadmap
 
 **Phase 2: make it sticky**
-- More push types: someone RSVP'd to your plan, birthday morning, exam tomorrow
+- More push types: someone RSVP'd to your plan, birthday morning
 - Daily birthday post in chat (pg_cron)
 - Lunch board photos
 - Optional: Play Store distribution (internal testing track) for fully automatic background updates
@@ -206,8 +213,9 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - Realtime can't filter DELETE events, so un-reacting and un-RSVPing by *other* people show up on the next refresh rather than instantly.
 - A zone pinned in one gang can appear by name to another gang you're in, if you're standing in it.
 - Lunch board is per-person per-day and visible to all your gangs.
-- **One phone per account** for encryption. Logging in on a new phone creates a new key: chats continue,
-  but older messages can't be decrypted there (shown as 🔒). Same after reinstalling.
+- **One phone per account** for encryption. Logging in on a new phone (or reinstalling) creates a new key: chats continue,
+  and older messages show as 🔒 until another member's phone has shared the old keys, which it does in the background.
+- Versions from before polls and voice notes show a poll as text (without voting) and a voice note as an audio file.
 - In a gang, any member holds the conversation key, so a malicious *member* could forge a message that looks like it's
   from someone else. (Sender signatures would fix this; Signal-style sender keys are the long-term option.)
 - Safety codes are only offered in DMs. In gangs you'd verify each person via your DM with them.

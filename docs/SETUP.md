@@ -19,7 +19,8 @@ About 15 minutes, all free.
    `0010_gang_preview.sql` (see a gang before joining it from a QR code or invite link),
    `0011_edit_delete_receipts.sql` (edit / delete for everyone, exact "Seen" times) and `0012_calls_tidy.sql`
    (one chat entry per call, missed calls, the "typing…" channel).
-   Then `0013_chat_features.sql` (pinned messages and polls).
+   Then `0013_chat_features.sql` (pinned messages and polls) and `0014_reminders.sql` (reminders before plans and
+   exams; it turns on the `pg_cron` extension, and needs push from §3 to send anything).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Invite page** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
@@ -101,6 +102,13 @@ Without this the app still works; you just only get notified while gng is open.
 Pushes never contain readable message text: they carry the still-encrypted message (when it fits in a push), plus
 names and unread counts, and the phone decrypts it itself. After pulling a new version of `supabase/functions/push`,
 deploy it again (`supabase functions deploy push --no-verify-jwt`).
+
+**Reminders** come from the server: `0014_reminders.sql` checks every 5 minutes for plans starting within half an hour
+and, from 7 pm IST, for exams tomorrow. Deploy the current `push` function *before* running it: an older one ignores
+reminders, and each is only sent once. Unlike messages, reminder pushes do contain the plan's title and place or the
+exam's subject, which aren't end-to-end encrypted in the database either. To check that it's running:
+`select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;`
+To stop it: `select cron.unschedule('gng-reminders');`
 
 If notifications still arrive late on a phone, open gng's **Settings**: it shows a "Get notifications on time" row
 when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo, Realme and Samsung).
