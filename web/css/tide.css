@@ -29,9 +29,9 @@
 .filters { padding: 0 14px 10px; } .filters button { min-height: 32px; padding: 0 14px; border-radius: 99px; background: none; } .filters [aria-pressed="true"] { background: var(--ink); color: var(--canvas); }
 .today { margin: 0 14px 10px; border: 0; border-radius: 22px; padding: 12px 16px; } .free-now { display: flex; align-items: center; gap: 8px; margin: -2px 22px 10px; font-size: 13px; color: var(--muted); }
 .faces { display: flex; } .faces .avatar { width: 28px; height: 28px; font-size: 11px; box-shadow: 0 0 0 2px var(--canvas); } .faces .avatar + .avatar { margin-inline-start: -8px; }
-.chat-list { padding: 12px 10px 108px; gap: 0; } .chat-list h2 { padding: 14px 12px 8px; } .ghost { height: 110px; border-radius: 32px 32px 0 0; margin-bottom: -6px; }
+.chat-list { padding: 12px 0 108px; gap: 0; overflow-x: clip; scrollbar-width: none; } .chat-list h2 { padding: 14px 22px 8px; } .ghost { height: 110px; border-radius: 32px 32px 0 0; margin-bottom: -6px; }
 .chat-item { --lap: 30px; margin-top: calc(-1 * var(--lap)); } .chat-list > :first-child, .chat-list > :not(.chat-item) + .chat-item { margin-top: 0; }
-.chat-item .chat-row { align-items: flex-start; gap: 14px; height: 108px; padding: 11px 20px 0; border-radius: 32px; background: var(--bg); transition: background-color 0.2s, padding 0.4s var(--spring); }
+.chat-item .chat-row { align-items: flex-start; gap: 14px; height: 108px; padding: 11px 22px 0; border-radius: 32px; background: var(--bg); transition: background-color 0.2s, padding 0.4s var(--spring); }
 .chat-item .avatar { width: 46px; height: 46px; background: var(--g); color: var(--gi); } .chat-item .chat-text { gap: 2px; padding-top: 2px; }
 .chat-item strong { font: 800 22px/1.25 var(--title); letter-spacing: -0.02em; } .chat-item .last-line { font-size: 14.5px; } .chat-item .unread .last-line { color: var(--ink); font-weight: 600; }
 .chat-item .badge { background: var(--g); color: var(--gi); min-width: 24px; height: 24px; border-radius: 12px; font-size: 13px; } .chat-item .badge.quiet { background: var(--well); color: var(--muted); }
@@ -42,11 +42,11 @@
 .chat-row.open { background: var(--bg); } .chat-item.card .chat-row.open { background: var(--g); }
 /* Always a stack: each card lies on the one before it, with a soft edge. */
 .chat-item .chat-row { box-shadow: 0 -5px 16px -4px light-dark(rgb(18 13 10 / 0.2), rgb(0 0 0 / 0.75)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.28), rgb(255 255 255 / 0.1)); }
-/* The open chat is pulled a little way out of the stack; the next card still lies on it. */
+/* The open chat is pulled a little way out of the stack, at a slight tilt; the next card still lies on it. However wide
+   the list is, its ends only move 5px, so it never covers what the card above says. */
 @media (min-width: 761px) {
-  .chat-item { transition: scale 0.4s var(--spring), translate 0.4s var(--spring); }
-  .chat-list:has(.lifted) .chat-item:not(.lifted) { scale: 0.96 1; }
-  .chat-item.lifted { translate: 0 -9px; } .chat-item.lifted .chat-row { box-shadow: 0 -9px 20px -5px light-dark(rgb(18 13 10 / 0.34), rgb(0 0 0 / 0.9)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.16)); }
+  .chat-item { transition: translate 0.4s var(--spring), rotate 0.4s var(--spring); }
+  .chat-item.lifted { translate: 0 -6px; rotate: atan2(10px, var(--list)); } .chat-item.lifted .chat-row { box-shadow: 0 -9px 20px -5px light-dark(rgb(18 13 10 / 0.34), rgb(0 0 0 / 0.9)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.16)); }
   .chat-item.pop { animation: pop-out 0.4s var(--spring); }
 }
 .chat-item .chat-row:focus-visible { outline-offset: -5px; outline-color: currentColor; }
@@ -93,7 +93,7 @@
 .pad-say { text-align: center; color: var(--muted); } .pad-dots { display: flex; justify-content: center; gap: 16px; padding: 4px 0 10px; } .pad-dots i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink); } .pad-dots .on { background: var(--ink); } .shake { animation: shake 0.4s ease-out; }
 .actions .primary:has(.icon) { display: inline-flex; align-items: center; gap: 8px; }
 
-@keyframes pop-out { from { scale: 0.96 1; translate: none; } }
+@keyframes pop-out { from { translate: none; rotate: 0deg; } }
 @keyframes rise-up { from { transform: translateY(40px); opacity: 0; } }
 @keyframes shake { 20% { transform: translateX(-12px); } 45% { transform: translateX(10px); } 70% { transform: translateX(-6px); } }
 @media (hover: hover) {

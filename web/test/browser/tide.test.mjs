@@ -99,12 +99,12 @@ inBrowser("cards are one stack, all the same size; the open one is pulled a litt
   const look = () => p.run(() => {
     const all = [...document.querySelectorAll(".chat-item")], box = (e) => e.getBoundingClientRect();
     return { heights: new Set(all.map((e) => e.offsetHeight)).size, stacked: all.slice(1).every((e, i) => { const b = box(e); return b.top < box(all[i]).bottom - 10 && document.elementFromPoint(b.x + b.width / 2, b.top + 6).closest(".chat-item") === e; }),
-      out: all.filter((e) => e.matches(".lifted")).map((e) => [e.querySelector("strong").textContent, getComputedStyle(e).translate, box(e).width > Math.max(0, ...all.filter((x) => x !== e).map((x) => box(x).width))]) };
+      out: all.filter((e) => e.matches(".lifted")).map((e) => [e.querySelector("strong").textContent, getComputedStyle(e).translate, parseFloat(getComputedStyle(e).rotate) > 1, e.offsetWidth === e.closest(".sidebar").offsetWidth]), full: all.every((e) => e.offsetWidth === document.querySelector(".sidebar").offsetWidth) };
   });
-  assert.deepEqual(await look(), { heights: 1, stacked: true, out: [] });
-  await p.open(C); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, out: [[C, "0px -9px", true]] });
+  assert.deepEqual(await look(), { heights: 1, stacked: true, full: true, out: [] });
+  await p.open(C); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, full: true, out: [[C, "0px -6px", true, true]] });
   await new Promise((r) => setTimeout(r, 500)); await p.says("Asha", "again"); await p.see(".chat-item.lifted", "again"); assert.equal(await p.run(() => document.querySelectorAll(".pop").length), 0);
-  await p.open("Bilal Khan"); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, out: [["Bilal Khan", "0px -9px", true]] });
+  await p.open("Bilal Khan"); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, full: true, out: [["Bilal Khan", "0px -6px", true, true]] });
 });
 
 inBrowser("the chat list is as wide as you drag it, within reason, and stays so", async (p) => {
