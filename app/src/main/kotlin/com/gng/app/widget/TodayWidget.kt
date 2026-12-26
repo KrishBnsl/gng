@@ -92,6 +92,7 @@ class TodayWidget : GlanceAppWidget() {
         val c = context.container
         c.auth.awaitUserId()
         c.today.load()
+        c.hidden.load()
         clock.value = Instant.now()
         val accent = Accent.from(c.settings.accent.first())
         val mode = c.settings.theme.first()
@@ -102,7 +103,8 @@ class TodayWidget : GlanceAppWidget() {
         provideContent {
             val data by c.today.state.collectAsState()
             val now by clock.collectAsState()
-            GlanceTheme(colors) { Content(data, now) }
+            val hidden by c.hidden.state.collectAsState()
+            GlanceTheme(colors) { Content(data?.without(hidden?.ids.orEmpty()), now) }
         }
     }
 

@@ -123,7 +123,10 @@ class CallService : Service() {
         runCatching {
             ServiceCompat.startForeground(
                 this, NOTIFICATION_ID,
-                container.notifier.ongoingCall(call?.title ?: "gng", call?.callId ?: ""),
+                container.notifier.ongoingCall(call?.title?.takeIf {
+                    // If that can't be told in time, no name.
+                    kotlinx.coroutines.runBlocking { kotlinx.coroutines.withTimeoutOrNull(300) { container.hidden.covers(call.groupId) } } == false
+                } ?: "gng", call?.callId ?: ""),
                 type,
             )
         }

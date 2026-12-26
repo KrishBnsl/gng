@@ -14,6 +14,7 @@ import com.gng.app.widget.TodayWidgetUpdate
 import com.gng.app.data.ChatRepository
 import com.gng.app.data.Giphy
 import com.gng.app.data.GroupRepository
+import com.gng.app.data.HiddenChats
 import com.gng.app.data.LinkPreviewer
 import com.gng.app.data.LocationRepository
 import com.gng.app.data.Outbox
@@ -49,6 +50,9 @@ class AppContainer(context: Context) {
     val e2ee by lazy { E2ee(context, client, cache) }
     val backup by lazy { KeyBackup(client, e2ee) }
     val chat by lazy { ChatRepository(client, cache, e2ee) }
+    val hidden: HiddenChats by lazy {
+        HiddenChats(settings, client, gangOf = { chat.gangAndChannel(it).first }) { auth.userId }.also { it.onChanged = { TodayWidgetUpdate.redraw(appContext) } }
+    }
     val media by lazy { MediaRepository(context, client, cache) }
     val stickers: StickerStore by lazy { StickerStore(context, media).also { it.onChanged = { stickerSync.soon() } } }
     private val stickerSync: StickerSync by lazy { StickerSync(client, e2ee, stickers) { auth.userId } }

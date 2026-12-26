@@ -128,7 +128,7 @@ fun ExpensesCard(expenses: List<Expense>, myId: String, onOpen: () -> Unit) {
 private val DAY = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
-fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, onBack: () -> Unit) {
+fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, titled: Boolean = true, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     MessageEffect(vm.error, vm::dismissError)
     val scheme = MaterialTheme.colorScheme
@@ -141,12 +141,12 @@ fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, onBack: () -> Unit)
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
-            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) { GngIcon(GngIcons.ArrowBack, "Back to plans") }
+            if (titled) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { GngIcon(GngIcons.ArrowBack, "Back") }
                 Text("Split expenses", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 4.dp))
                 Button(onClick = { adding = true }) { Text("Add") }
             }
-            SectionHeader("Settle up")
+            SectionHeader("Settle up", action = if (titled) null else ({ Button(onClick = { adding = true }) { Text("Add") } }))
             if (transfers.isEmpty()) {
                 Text(if (expenses.isEmpty()) "Add the first one: who paid, and who it was for." else "Everyone's square.", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
             }
@@ -198,7 +198,7 @@ fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, onBack: () -> Unit)
         AlertDialog(
             onDismissRequest = { settling = null },
             title = { Text(if (t.from == ctx.me.id) "You paid ${name(t.to)} $amount?" else "${name(t.from)} paid you $amount?") },
-            text = { Text("gng doesn't move any money. This only marks it as settled, and tells the gang.") },
+            text = { Text("gng doesn't move any money. This only marks it as settled, and says so in the chat.") },
             confirmButton = { TextButton(onClick = { settling = null; vm.add("Settled up", t.amount, t.from, mapOf(t.to to t.amount), payment = true) }) { Text("Mark as paid") } },
             dismissButton = { TextButton(onClick = { settling = null }) { Text("Cancel") } },
         )

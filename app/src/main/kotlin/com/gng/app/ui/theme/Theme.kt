@@ -13,10 +13,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.WindowCompat
 import com.gng.app.data.ThemeMode
 
@@ -53,32 +51,17 @@ fun GngTheme(mode: ThemeMode, accent: Accent, content: @Composable () -> Unit) {
         }
     }
 
-    CompositionLocalProvider(LocalIsDark provides dark) {
+    CompositionLocalProvider(LocalIsDark provides dark, LocalTide provides if (dark) TideDark else TideLight) {
         MaterialTheme(colorScheme = colors, typography = GngTypography, shapes = GngShapes, content = content)
     }
 }
 
-/**
- * Stable per-person colours for avatars and chat names. Derived by rotating the hue of the
- * current scheme's container colours, so they stay in harmony with whatever palette is active,
- * wallpaper-derived or brand.
- */
+/** Stable per-person colours for avatars and chat names. */
 data class AvatarColor(val container: Color, val content: Color)
 
-fun avatarColors(scheme: ColorScheme): List<AvatarColor> {
-    fun rotate(color: Color, degrees: Float): Color {
-        val hsl = FloatArray(3)
-        ColorUtils.colorToHSL(color.toArgb(), hsl)
-        hsl[0] = (hsl[0] + degrees) % 360f
-        // Keep rotated hues from going muddy or neon.
-        hsl[1] = hsl[1].coerceIn(0.3f, 0.6f)
-        return Color(ColorUtils.HSLToColor(hsl))
-    }
-    return (0 until 8).map { i ->
-        val shift = i * 45f
-        AvatarColor(rotate(scheme.primaryContainer, shift), rotate(scheme.onPrimaryContainer, shift))
-    }
-}
+private val AvatarColors = ChatColors.map { AvatarColor(it.color, it.ink) }
+
+fun avatarColors(@Suppress("UNUSED_PARAMETER") scheme: ColorScheme): List<AvatarColor> = AvatarColors
 
 fun pickAvatarColor(palette: List<AvatarColor>, key: String): AvatarColor =
     palette[Math.floorMod(key.hashCode(), palette.size)]

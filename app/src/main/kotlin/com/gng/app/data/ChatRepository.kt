@@ -576,8 +576,38 @@ class ChatRepository(
 
     // --- conversations ---------------------------------------------------------------
 
-    suspend fun cachedConversations(): List<Conversation>? =
+    suspend fun cachedConversations(): List<Conversation>? = savedConversations()?.withLocalReads(localReads())?.first
+
+    /** As the server sent them. */
+    private suspend fun savedConversations(): List<Conversation>? =
         cache.getRaw(KEY_CONVERSATIONS)?.let { runCatching { json.decodeFromString<List<Conversation>>(it) }.getOrNull() }
+
+    private val readsLock = Mutex()
+    private suspend fun localReads(): Map<String, LocalRead> =
+        cache.getRaw(KEY_READS)?.let { runCatching { json.decodeFromString<Map<String, LocalRead>>(it) }.getOrNull() }.orEmpty()
+
+    /** You've seen everything up to [latest]. The sender only hears about it if read [receipts] are on. */
+    suspend fun markRead(groupId: String, latest: Long, receipts: Boolean) {
+        if (latest <= 0) return
+        readsLock.withLock {
+            val reads = localReads()
+            val was = reads[groupId]
+            if (receipts) { if (was != null) cache.putRaw(KEY_READS, json.encodeToString(reads - groupId)) }
+            else if (was == null || was.upto < latest) {
+                val server = savedConversations()?.firstOrNull { it.id == groupId }
+                cache.putRaw(KEY_READS, json.encodeToString(reads + (groupId to LocalRead(latest, server?.unreadCount ?: 0, server?.unreadMentions ?: 0))))
+            }
+        }
+        markSeen(groupId, latest, if (receipts) latest else null)
+    }
+
+    /** Each chat's colour on this phone, as a place in the palette. */
+    suspend fun chatColors(ids: List<String>): Map<String, Int> {
+        val given = cache.getRaw(KEY_COLORS)?.let { runCatching { json.decodeFromString<Map<String, Int>>(it) }.getOrNull() }.orEmpty()
+        val all = com.gng.app.ui.theme.assignColors(given, ids)
+        if (all != given) cache.putRaw(KEY_COLORS, json.encodeToString(all))
+        return all
+    }
 
     suspend fun conversations(): List<Conversation> {
         val list = coroutineScope {
@@ -589,7 +619,12 @@ class ChatRepository(
             client.postgrest.rpc("my_conversations").decodeList<Conversation>() + channels.await()
         }
         cache.putRaw(KEY_CONVERSATIONS, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(Conversation.serializer()), list))
-        return list
+        return readsLock.withLock {
+            val reads = localReads()
+            val (shown, now) = list.withLocalReads(reads)
+            if (now != reads) cache.putRaw(KEY_READS, json.encodeToString(now))
+            shown
+        }
     }
 
     // --- channels ---
@@ -716,6 +751,8 @@ class ChatRepository(
         const val REPAIR_WINDOW = 200L
         const val MAX_CATCH_UP = 500L
         const val KEY_CONVERSATIONS = "conversations"
+        const val KEY_READS = "local_reads"
+        const val KEY_COLORS = "chat_colors"
     }
 }
 

@@ -1,5 +1,5 @@
--- gng 0019: logging in to a browser by scanning its QR code, without a password.
--- Run after 0018. Safe to run more than once. The phone also needs the web-login function.
+-- gng 0021: logging in to a browser by scanning its QR code, without a password.
+-- Run after 0020. Safe to run more than once. The phone also needs the web-login function.
 --
 -- Like web_links (0015), but the browser isn't logged in yet, so it can't be asked who it is. The phone leaves its key
 -- and a one-time login token here, encrypted so that only the browser showing the code can open them. The browser

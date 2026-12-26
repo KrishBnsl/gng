@@ -81,7 +81,7 @@ function welcome(be) {
     error.before(mine);
     const done = await waitForPhone(box, () => be.startLink("login"), (link) => be.finishLogin(link), () => scan !== mine || !mine.isConnected, (e) => {
       if (!/take_web_login/.test(e.message)) return false;
-      mine.remove(); scan = null; show(); // the database hasn't got migration 0019 yet
+      mine.remove(); scan = null; show(); // the database hasn't got migration 0021 yet
       error.textContent = "QR login isn't switched on yet. Use your email and password.";
       return true;
     });

@@ -9,7 +9,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Something shared to gng from another app. */
-data class SharedContent(val text: String? = null, val files: List<Uri> = emptyList()) {
+data class SharedContent(
+    val text: String? = null, val files: List<Uri> = emptyList(),
+    /** A photo from gng's camera: [text] is its caption, and it can be for looking at once. */
+    val photo: Boolean = false, val once: Boolean = false,
+) {
     val isEmpty get() = text.isNullOrBlank() && files.isEmpty()
 }
 
@@ -36,6 +40,7 @@ class Outbox(
     fun forward(m: ChatMessage, to: List<String>, onDone: (String) -> Unit) = each(to, onDone) { group -> listOf(m.payload.toForward().uploadedTo(group)) }
 
     fun share(content: SharedContent, to: List<String>, onDone: (String) -> Unit) = each(to, onDone) { group ->
+        if (content.photo) return@each content.files.take(1).map { photo(group, it, content.text?.trim().orEmpty(), content.once) }
         content.files.take(10).map { attachment(group, it) } +
             listOfNotNull(content.text?.trim()?.take(MAX_TEXT)?.ifEmpty { null }?.let { Payload("text", text = it) })
     }
@@ -63,6 +68,15 @@ class Outbox(
         val again = if (t == "sticker") this@Outbox.media.uploadSticker(group, bytes) else this@Outbox.media.upload(group, bytes, ref.mime, ref.name, ref.w, ref.h, ref.thumb)
         val poster = video?.poster?.let { p -> this@Outbox.media.upload(group, this@Outbox.media.file(p).readBytes(), p.mime, p.name, p.w, p.h, p.thumb) }
         return copy(media = again, video = video?.copy(poster = poster))
+    }
+
+    /** One photo with a caption. One to be seen once is never kept here, and has no thumbnail that could be. */
+    suspend fun photo(group: String, uri: Uri, caption: String, once: Boolean, base: Payload = Payload("image")): Payload {
+        val image = media.prepareImage(media.read(uri).bytes)
+        val ref = media.upload(group, image.bytes, "image/jpeg", "photo.jpg", image.width, image.height, image.thumb.takeUnless { once })
+        if (!once) return base.copy(media = ref, text = caption.ifBlank { null })
+        media.forget(ref)
+        return base.copy(t = "text", text = OnceInfo.FALLBACK, once = OnceInfo(ref, caption.ifBlank { null }))
     }
 
     /** A photo, a video or any other file, uploaded and ready to send. */

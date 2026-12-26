@@ -1,5 +1,7 @@
 package com.gng.app.ui.chat
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -53,19 +55,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-private enum class PanelTab(val label: String) { Mine("My stickers"), Gifs("GIFs"), Stickers("More stickers") }
+private enum class PanelTab(val label: String) { Emoji("Emoji"), Mine("My stickers"), Gifs("GIFs"), Stickers("More stickers") }
 
-/** Under the message box: your own stickers, and GIPHY's GIFs and stickers when there's a key for it. */
+/** Under the message box: emoji, your own stickers, and GIPHY's GIFs and stickers when there's a key for it. */
 @Composable
-fun StickersAndGifs(giphy: Giphy, onSend: (Payload) -> Unit, mine: @Composable () -> Unit) {
-    if (!giphy.available) return mine()
-    var tab by rememberSaveable { mutableStateOf(PanelTab.Mine) }
+fun StickersAndGifs(giphy: Giphy, onSend: (Payload) -> Unit, onEmoji: (String) -> Unit, mine: @Composable () -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(PanelTab.Emoji) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
         Column {
-            Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PanelTab.entries.forEach { t -> FilterChip(tab == t, onClick = { tab = t }, label = { Text(t.label) }) }
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PanelTab.entries.filter { giphy.available || it == PanelTab.Emoji || it == PanelTab.Mine }.forEach { t -> FilterChip(tab == t, onClick = { tab = t }, label = { Text(t.label) }) }
             }
             when (tab) {
+                PanelTab.Emoji -> EmojiGrid(Modifier.fillMaxWidth().height(300.dp), onEmoji)
                 PanelTab.Mine -> mine()
                 else -> GiphySearch(giphy, stickers = tab == PanelTab.Stickers, onSend)
             }

@@ -1,5 +1,11 @@
 package com.gng.app.ui.group
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -64,6 +70,7 @@ import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.components.InfoChip
 import com.gng.app.ui.components.LocalSnackbar
 import com.gng.app.ui.components.MessageEffect
+import com.gng.app.ui.friendly
 import com.gng.app.ui.gngViewModel
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.map.GngMapState
@@ -83,7 +90,7 @@ private val RING = 3.dp
 private val MARKER_WIDTH = 84.dp
 
 @Composable
-fun MapTab(ctx: GroupContext, onOpenSquad: () -> Unit, onMessage: (String) -> Unit) {
+fun MapTab(ctx: GroupContext, sharesGang: Boolean, onOpenSquad: () -> Unit, onMessage: (String) -> Unit) {
     val pv = gngViewModel(key = "presence-${ctx.group.id}") { PresenceViewModel(it, ctx.group.id) }
     PresencePolling(pv)
     MessageEffect(pv.error, pv::dismissError)
@@ -92,6 +99,8 @@ fun MapTab(ctx: GroupContext, onOpenSquad: () -> Unit, onMessage: (String) -> Un
     var selected by remember { mutableStateOf<String?>(null) }
     val pins = remember(pv.presence) { MapRules.pins(pv.presence.values.map { it.toMapSource() }, Instant.now()) }
 
+    Column(Modifier.fillMaxSize()) {
+    if (ctx.isDm) SpotSwitch(ctx, sharesGang, onChanged = pv::refreshNow)
     MapContent(
         ctx = ctx, pins = pins, selected = selected, loaded = pv.loaded,
         onSelect = { selected = it },
@@ -103,6 +112,50 @@ fun MapTab(ctx: GroupContext, onOpenSquad: () -> Unit, onMessage: (String) -> Un
             context.startActivity(Intent(Intent.ACTION_VIEW, uri))
         },
     )
+    }
+}
+
+/** In a DM: whether this one person sees which spot you're at, whatever your gangs see. */
+@Composable
+private fun SpotSwitch(ctx: GroupContext, sharesGang: Boolean, onChanged: () -> Unit) {
+    val c = LocalContext.current.container
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbar.current
+    val name = ctx.title.substringBefore(' ')
+    val dm = ctx.group.id
+    val mine by c.settings.dmSpots.collectAsStateWithLifecycle(emptySet())
+    val sharing by c.settings.sharing.collectAsStateWithLifecycle(null)
+    var busy by remember { mutableStateOf(false) }
+    val on = dm in mine
+    // The gang already shows it, so there's nothing to switch.
+    val already = !on && sharesGang && sharing?.effective()?.let { it != com.gng.app.data.SharingMode.Off } == true
+    fun set(to: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            runCatching { c.checkIn.shareInDm(dm, ctx.me.id, to) }.onFailure { snackbar.showSnackbar(it.friendly()) }
+            busy = false
+            onChanged()
+        }
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+        if (granted.values.any { it }) set(true) else scope.launch { snackbar.showSnackbar("Without location permission there's no spot to share") }
+    }
+    Row(
+        Modifier.fillMaxWidth().toggleable(on || already, enabled = !already && !busy, role = Role.Switch) { to ->
+            if (!to || c.checkIn.hasPermission()) set(to) else ask.launch(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION, android.Manifest.permission.ACCESS_FINE_LOCATION))
+        }.padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text("Share my spot", style = MaterialTheme.typography.titleMedium)
+            Text(
+                if (already) "$name sees it already: you're in a gang together" else if (on) "$name sees which place you're at, not exactly where" else "Only $name would see it",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(on || already, null, enabled = !already && !busy)
+    }
 }
 
 @Composable

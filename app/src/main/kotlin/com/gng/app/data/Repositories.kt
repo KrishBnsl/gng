@@ -26,6 +26,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
@@ -92,6 +93,9 @@ class AuthRepository(private val client: SupabaseClient) {
             this.password = password
         }
     }
+
+    /** Throws if [password] isn't the one of whoever is logged in. */
+    suspend fun confirm(password: String) = signIn(client.auth.currentUserOrNull()?.email ?: error("Not logged in"), password)
 
     suspend fun signOut() = client.auth.signOut()
 }
@@ -287,7 +291,19 @@ class LocationRepository(private val client: SupabaseClient) {
     suspend fun presence(groupId: String): List<Presence> =
         client.postgrest.rpc("group_presence", buildJsonObject { put("gid", groupId) }).decodeList()
 
-    suspend fun upload(mode: String, zoneId: String?, lat: Double?, lng: Double?, liveUntil: Instant?) {
+    /** Who shares their spot in this DM whether or not you're in a gang together. */
+    suspend fun spots(dmId: String): Set<String> = client.from("dm_spots").select { filter { eq("group_id", dmId) } }.decodeList<Spot>().map { it.userId }.toSet()
+
+    suspend fun shareSpot(dmId: String, myId: String, on: Boolean) {
+        if (on) client.from("dm_spots").upsert(buildJsonObject { put("group_id", dmId) }) { onConflict = "group_id,user_id"; ignoreDuplicates = true }
+        else client.from("dm_spots").delete { filter { eq("group_id", dmId); eq("user_id", myId) } }
+    }
+
+    @Serializable
+    private data class Spot(@kotlinx.serialization.SerialName("user_id") val userId: String)
+
+    /** [dmOnly]: only for the DMs you share your spot in, not your gangs. Null: this server may not know about that. */
+    suspend fun upload(mode: String, zoneId: String?, lat: Double?, lng: Double?, liveUntil: Instant?, dmOnly: Boolean? = null) {
         // Built by hand so nulls are sent explicitly: dropping from live to zone must wipe lat/lng.
         val row = buildJsonObject {
             put("mode", mode)
@@ -295,13 +311,14 @@ class LocationRepository(private val client: SupabaseClient) {
             put("lat", lat)
             put("lng", lng)
             put("live_until", liveUntil?.toString())
+            dmOnly?.let { put("dm_only", it) }
             put("updated_at", Instant.now().toString())
         }
         client.from("locations").upsert(row) { onConflict = "user_id" }
     }
 
     /** Clears any stored coordinates; group-mates see you as off the map. */
-    suspend fun goDark() = upload("off", null, null, null, null)
+    suspend fun goDark(dmOnly: Boolean? = null) = upload("off", null, null, null, null, dmOnly)
 }
 
 class StudyRepository(private val client: SupabaseClient) {

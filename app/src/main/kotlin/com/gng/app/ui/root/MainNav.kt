@@ -1,9 +1,12 @@
 package com.gng.app.ui.root
 
+import com.gng.app.ui.tide.rememberStage
 import com.gng.app.ui.invite.JoinGangDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -17,7 +20,9 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.navigation.compose.NavHost
@@ -53,6 +58,44 @@ fun MainNav(
 ) {
     val nav = rememberNavController()
     val context = LocalContext.current
+    // The open chat lives on top of home, not on a page of its own, so it can grow out of its card.
+    val stage = rememberStage()
+    val scope = rememberCoroutineScope()
+    var photo by remember { mutableStateOf<SharedContent?>(null) }
+    fun openChat(id: String, call: String? = null) {
+        scope.launch {
+            val hidden = context.container.hidden
+            if (hidden.covers(id) != hidden.unlocked.value) {
+                // Among your hidden chats and off to another one: they lock behind you.
+                if (hidden.unlocked.value) hidden.close()
+                else {
+                    // From a profile, a link or an old notification. Nothing here says it's hidden.
+                    nav.popBackStack("groups", inclusive = false)
+                    Toast.makeText(context, "Couldn't open that chat", Toast.LENGTH_SHORT).show()
+                    return@launch
+                }
+            }
+            val (gang, _) = context.container.chat.gangAndChannel(id)
+            nav.popBackStack("groups", inclusive = false)
+            stage.open(id, card = gang, call = call)
+        }
+    }
+    // While hidden chats are open: no picture of them among the recent apps, and no page of theirs left open after.
+    val hiddenOpen by context.container.hidden.unlocked.collectAsStateWithLifecycle()
+    val activity = androidx.activity.compose.LocalActivity.current
+    DisposableEffect(hiddenOpen) {
+        if (hiddenOpen) {
+            if (Build.VERSION.SDK_INT >= 33) activity?.setRecentsScreenshotEnabled(false)
+            else activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (hiddenOpen) {
+                if (Build.VERSION.SDK_INT >= 33) activity?.setRecentsScreenshotEnabled(true)
+                else activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                runCatching { nav.popBackStack("groups", inclusive = false) }
+            }
+        }
+    }
     // Joining from a QR code, an invite link, or a typed code: show the gang, then join.
     var joinCode by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(inviteCode) {
@@ -65,32 +108,33 @@ fun MainNav(
         JoinGangDialog(
             code,
             onDismiss = { joinCode = null },
-            onJoined = { g -> joinCode = null; nav.navigate("group/${g.id}") { launchSingleTop = true } },
-            onOpenExisting = { id -> joinCode = null; nav.navigate("group/$id") { launchSingleTop = true } },
+            onJoined = { g -> joinCode = null; openChat(g.id) },
+            onOpenExisting = { id -> joinCode = null; openChat(id) },
         )
     }
     // Tapped a notification: jump into that chat.
     LaunchedEffect(openGroup) {
         if (openGroup != null) {
-            nav.navigate("group/$openGroup") { launchSingleTop = true }
+            openChat(openGroup.substringBefore("?call="), openGroup.substringAfter("?call=", "").ifEmpty { null })
             onOpened()
         }
     }
     // Shared from another app: pick a chat.
-    shared?.let { content ->
+    (shared ?: photo)?.let { content ->
         val files = content.files.size
-        val what = listOfNotNull(content.text?.trim()?.ifEmpty { null }, if (files == 1) "1 file" else if (files > 1) "${files.coerceAtMost(10)} files" else null).joinToString(" · ")
-        ForwardSheet(what, onDismiss = onSharedHandled) { to ->
+        val what = if (content.photo) (if (content.once) "Photo to view once" else "Photo") + content.text?.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty() else listOfNotNull(content.text?.trim()?.ifEmpty { null }, if (files == 1) "1 file" else if (files > 1) "${files.coerceAtMost(10)} files" else null).joinToString(" · ")
+        ForwardSheet(what, onDismiss = { onSharedHandled(); photo = null }) { to ->
             onSharedHandled()
+            photo = null
             if (files > 0) Toast.makeText(context, "Sending…", Toast.LENGTH_SHORT).show()
             context.container.outbox.share(content, to) { Toast.makeText(context.applicationContext, it, Toast.LENGTH_LONG).show() }
-            to.singleOrNull()?.let { nav.navigate("group/$it") { launchSingleTop = true } }
+            to.singleOrNull()?.let { openChat(it) }
         }
     }
     // Tapped something on the Today widget.
     LaunchedEffect(openScreen) {
         if (openScreen != null) {
-            nav.navigate(openScreen) { launchSingleTop = true }
+            if (openScreen.startsWith("group/")) openChat(openScreen.removePrefix("group/")) else nav.navigate(openScreen) { launchSingleTop = true }
             onScreenOpened()
         }
     }
@@ -112,34 +156,36 @@ fun MainNav(
     ) {
         composable("groups") {
             GroupsScreen(
-                me = me,
-                onOpen = { nav.navigate("group/${it.id}") },
+                me = me, stage = stage,
                 onSettings = { nav.navigate("settings") },
                 onJoinCode = { joinCode = it },
                 onTimetable = { nav.navigate("timetable") },
-            )
+                onPhoto = { uri, caption, once -> photo = SharedContent(caption, listOf(uri), photo = true, once = once) },
+            ) { open ->
+                GroupHomeScreen(
+                    groupId = open.id,
+                    startCall = open.call,
+                    startTool = open.tool,
+                    me = me,
+                    onBack = stage::back,
+                    onTimetable = { nav.navigate("timetable") },
+                    onSettings = { gangId -> nav.navigate("group/$gangId/settings") },
+                    onMessage = { nav.navigate("dm/$it") },
+                )
+            }
         }
+        // Where chats were up to 0.8. Android brings back the pages that were open before an update, so it has to exist.
         composable(
             "group/{groupId}?call={call}",
             arguments = listOf(androidx.navigation.navArgument("call") { nullable = true; defaultValue = null }),
-        ) { entry ->
-            GroupHomeScreen(
-                groupId = entry.arguments?.getString("groupId")!!,
-                startCall = entry.arguments?.getString("call"),
-                me = me,
-                onBack = { nav.popBackStack() },
-                onTimetable = { nav.navigate("timetable") },
-                onSettings = { gangId -> nav.navigate("group/$gangId/settings") },
-                onMessage = { nav.navigate("dm/$it") },
-            )
-        }
+        ) { entry -> LaunchedEffect(Unit) { openChat(entry.arguments?.getString("groupId")!!) } }
         composable("group/{groupId}/settings") { entry ->
             GroupSettingsScreen(
                 groupId = entry.arguments?.getString("groupId")!!,
                 me = me,
                 onBack = { nav.popBackStack() },
                 // Leaving removes the gang from your list, so go all the way back to it.
-                onLeft = { nav.popBackStack("groups", inclusive = false) },
+                onLeft = { nav.popBackStack("groups", inclusive = false); stage.back() },
                 onMessage = { nav.navigate("dm/$it") },
             )
         }
@@ -147,9 +193,7 @@ fun MainNav(
         composable("dm/{userId}") { entry ->
             OpenDm(
                 userId = entry.arguments?.getString("userId")!!,
-                onOpened = { dmId ->
-                    nav.navigate("group/$dmId") { popUpTo("dm/{userId}") { inclusive = true } }
-                },
+                onOpened = { dmId -> openChat(dmId) },
                 onBack = { nav.popBackStack() },
             )
         }

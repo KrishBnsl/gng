@@ -1,4 +1,4 @@
--- Logging in by QR code (migration 0019).
+-- Logging in by QR code (migration 0021).
 
 begin; -- left by a phone, taken once, by someone who isn't logged in, and never listed
 do $$

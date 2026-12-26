@@ -408,3 +408,24 @@ test("the demo starts and has chats to show", async () => {
   assert.deepEqual(chats.filter((c) => c.parent_id).map((c) => c.name).sort(), ["Announcements", "Announcements", "lunch", "trips"]);
   for (const chat of chats) assert.ok((await me.messages(chat.id)).every((m) => m.payload.t !== "locked"));
 });
+
+test("a chat hidden on your phone isn't on the website at all, and nobody else can tell", async () => {
+  const { server, people: [a, b], g } = await gangOf("a", "b");
+  const lunch = await a.createChannel(g.id, "lunch", false);
+  const other = await a.createGang("Other", "groups");
+  server.write("hidden_chats", { group_id: g.id }, a.me);
+  assert.deepEqual((await a.conversations()).filter((c) => !c.parent_id).map((c) => c.id), [other.id]);
+  assert.ok(!(await a.conversations()).some((c) => c.parent_id === g.id), "nor its channels");
+  assert.ok((await b.conversations()).some((c) => c.id === lunch.id), "b still has it");
+});
+
+test("a server without hidden chats just has none", async () => {
+  const { people: [a], g } = await gangOf("a");
+  const from = a.db.from.bind(a.db);
+  const answer = (message) => { a.db.from = (t) => (t === "hidden_chats" ? { select: async () => ({ data: null, error: { message } }) } : from(t)); };
+  answer("Could not find the table 'public.hidden_chats' in the schema cache");
+  assert.ok((await a.conversations()).some((c) => c.id === g.id));
+  // Not reached: better no list than one that shows what should be hidden.
+  answer("Failed to fetch");
+  assert.match(await rejects(a.conversations()), /Failed to fetch/);
+});

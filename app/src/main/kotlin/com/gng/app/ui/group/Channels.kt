@@ -1,28 +1,29 @@
 package com.gng.app.ui.group
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -38,13 +39,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.gng.app.data.Conversation
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.icons.GngIcons
+import com.gng.app.ui.theme.LocalChatColor
 
 /** What you can do with a channel. */
 data class ChannelActions(
@@ -69,15 +70,15 @@ fun ChannelStrip(ctx: GroupContext, gang: Conversation?, channels: List<Conversa
         val at = all.indexOfFirst { it?.id == selected }
         if (at >= 0 && list.layoutInfo.visibleItemsInfo.none { it.index == at && it.offset >= 0 && it.offset + it.size <= list.layoutInfo.viewportEndOffset }) list.animateScrollToItem(at)
     }
-    LazyRow(
-        state = list, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        itemsIndexed(all, key = { _, ch -> ch?.id ?: "general" }) { _, ch ->
+    val color = LocalChatColor.current
+    Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp).fillMaxWidth().height(48.dp).clip(CircleShape).background(color.veil).padding(3.dp), verticalAlignment = Alignment.CenterVertically) {
+        val chip = @Composable { ch: Conversation?, share: Modifier? ->
             ChannelChip(ch, unreadIn = ch ?: gang, selected = ch?.id == selected, ctx = ctx, onClick = { actions.onSelect(ch?.id) },
-                onMute = { ch?.let { actions.onMute(it, !it.isMuted) } }, onRename = { renaming = ch }, onDelete = { deleting = ch })
+                onMute = { ch?.let { actions.onMute(it, !it.isMuted) } }, onRename = { renaming = ch }, onDelete = { deleting = ch }, modifier = share ?: Modifier, stretch = share != null)
         }
-        if (ctx.canEditGroup) item(key = "new") { IconButton(onClick = { making = true }) { GngIcon(GngIcons.Add, "New channel") } }
+        if (all.size * all.maxOf { it?.name?.length ?: 7 } <= 22) all.forEach { ch -> chip(ch, Modifier.weight(1f)) }
+        else LazyRow(state = list, modifier = Modifier.weight(1f).clip(CircleShape)) { itemsIndexed(all, key = { _, ch -> ch?.id ?: "general" }) { _, ch -> chip(ch, null) } }
+        if (ctx.canEditGroup) Box(Modifier.size(42.dp).clip(CircleShape).clickable { making = true }, contentAlignment = Alignment.Center) { GngIcon(GngIcons.Add, "New channel", size = 20.dp) }
     }
     if (making) {
         ChannelDialog("New channel", "Make it", "", canLimit = ctx.isAdmin, onDismiss = { making = false }) { name, adminsOnly -> making = false; actions.onCreate(name, adminsOnly) }
@@ -109,34 +110,31 @@ private fun ChannelChip(
     onMute: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Fills its share of the row, instead of being as wide as its name. */
+    stretch: Boolean = false,
 ) {
-    val scheme = MaterialTheme.colorScheme
+    val color = LocalChatColor.current
+    val back by animateColorAsState(if (selected) color.pill else color.pill.copy(alpha = 0f), tween(220), label = "tab")
     var menu by remember { mutableStateOf(false) }
     val unread = if (selected) 0 else unreadIn?.unreadCount ?: 0
     val muted = unreadIn?.isMuted == true
-    Box {
+    Box(modifier) {
         Surface(
-            color = if (selected) scheme.secondaryContainer else Color.Transparent,
-            contentColor = if (selected) scheme.onSecondaryContainer else if (unread > 0 && !muted) scheme.onSurface else scheme.onSurfaceVariant,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = onClick, onLongClick = { if (channel != null) menu = true }, onLongClickLabel = "Channel options"),
+            color = back, contentColor = if (selected) color.onPill else color.ink, shape = CircleShape,
+            modifier = Modifier.clip(CircleShape).combinedClickable(onClick = onClick, onLongClick = { if (channel != null) menu = true }, onLongClickLabel = "Channel options"),
         ) {
-            Row(Modifier.heightIn(min = 44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.then(if (stretch) Modifier.fillMaxWidth() else Modifier).height(42.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
                 if (channel?.announcements == true) {
                     GngIcon(GngIcons.Campaign, null, size = 18.dp)
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    channel?.channelTitle ?: "General", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (unread > 0 && !muted) FontWeight.ExtraBold else FontWeight.SemiBold, modifier = Modifier.widthIn(max = 180.dp),
+                    channel?.name ?: "General", style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = if (unread > 0 && !muted || selected) FontWeight.Bold else FontWeight.SemiBold, modifier = (if (stretch) Modifier.weight(1f, fill = false) else Modifier).widthIn(max = 180.dp),
                 )
                 if (muted && channel != null) GngIcon(GngIcons.NotificationsOff, "Muted", size = 14.dp, modifier = Modifier.padding(start = 6.dp))
-                if (unread > 0) {
-                    Badge(
-                        containerColor = if (muted) scheme.outline else scheme.primary, contentColor = if (muted) scheme.surface else scheme.onPrimary,
-                        modifier = Modifier.padding(start = 6.dp),
-                    ) { Text(if ((unreadIn?.unreadMentions ?: 0) > 0) "@" else if (unread > 99) "99+" else unread.toString()) }
-                }
+                if (unread > 0) Text(if ((unreadIn?.unreadMentions ?: 0) > 0) "@" else if (unread > 99) "99+" else unread.toString(), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 7.dp))
             }
         }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {

@@ -1,4 +1,4 @@
-// gng web-login: lets a phone log a browser in by scanning its QR code (migration 0019).
+// gng web-login: lets a phone log a browser in by scanning its QR code (migration 0021).
 //
 // The phone calls this as whoever is logged in on it, and gets a token that logs in to that same account once.
 // It passes the token on encrypted for the browser it scanned, so nobody else can use it. No email is sent.

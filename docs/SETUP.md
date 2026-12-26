@@ -25,7 +25,9 @@ About 15 minutes, all free.
    (channels; every gang gets its announcements channel straight away). After 0017, deploy the `push` function again, so
    notifications say which gang a channel is in.
    Then `0018_everyday.sql` (attendance, shared expenses, "I'm bored" and key backups), and deploy `push` once more.
-   Then `0019_web_logins.sql` (logging in to a browser by QR code, see §3c).
+   Then `0019_request_privacy.sql` (a message request shows nobody's location or classes until it's accepted).
+   Then `0020_hidden_and_spots.sql` (hidden chats on all your devices, and sharing your spot with one person).
+   Then `0021_web_logins.sql` (logging in to a browser by QR code, see §3c).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
@@ -134,7 +136,7 @@ when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo
 1. The workflow fills in `web/js/config.js` from the `SUPABASE_URL` and `SUPABASE_ANON_KEY` repository secrets, the same
    ones the Android build uses. Without them only the demo works.
 2. Run `0015_web_links.sql`, and release an app version that has **Settings › Link a browser**.
-   To log in by QR code instead of a password, also run `0019_web_logins.sql` and deploy its function:
+   To log in by QR code instead of a password, also run `0021_web_logins.sql` and deploy its function:
    `supabase functions deploy web-login --no-verify-jwt` (it checks who's calling itself). It needs an app version that
    can scan `gng://login` codes; until then the website still logs in with email and password.
 3. For GIF and sticker search, make an API key at [developers.giphy.com](https://developers.giphy.com) (type **API**, platform
