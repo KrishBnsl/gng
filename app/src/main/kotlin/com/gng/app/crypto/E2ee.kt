@@ -3,10 +3,12 @@ package com.gng.app.crypto
 import android.content.Context
 import com.gng.app.data.ChatCache
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.functions.functions
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
+import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -14,9 +16,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.concurrent.ConcurrentHashMap
 
@@ -118,6 +123,26 @@ class E2ee(private val context: Context, private val client: SupabaseClient, pri
         client.from("web_links").insert(buildJsonObject {
             put("id", id)
             put("sealed", IdentityKeys.wrap(browserKey, secret, "gng-link-v1|$userId|$id"))
+        })
+    }
+
+    /**
+     * Logs a browser in to this account without a password, and links it: like [linkBrowser], with a token that logs in
+     * once (from the web-login function). The browser isn't logged in, so it finds this by its code alone.
+     */
+    suspend fun logInBrowser(browserKey: String, userId: String) = withContext(Dispatchers.IO) {
+        publishIdentity(userId)
+        val id = IdentityKeys.keyIdOf(browserKey)
+        val reply = Json.parseToJsonElement(client.functions.invoke("web-login").bodyAsText()).jsonObject
+        val secret = buildJsonObject {
+            put("user", userId)
+            put("token", reply.getValue("token").jsonPrimitive.content)
+            put("publicKey", identity.publicKey)
+            put("privateKeyset", identity.exportPrivate())
+        }.toString().toByteArray()
+        client.from("web_logins").insert(buildJsonObject {
+            put("id", id)
+            put("sealed", IdentityKeys.wrap(browserKey, secret, "gng-login-v1|$id"))
         })
     }
 

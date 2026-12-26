@@ -119,7 +119,6 @@ export class Backend extends EventTarget {
     return !!server && server.key_id === this.identity?.keyId;
   }
 
-  /** Starts linking: show [code] as a QR code, then wait for the phone with [waitForLink]. */
   // --- a chat backup made on the phone (KeyBackup.kt, migration 0018) ---
 
   /** Whether there's a backup of the key this account uses now. */
@@ -141,10 +140,11 @@ export class Backend extends EventTarget {
     if (!await this.adopt(identity)) throw new Error("That backup is of an older key. Link this browser with your phone instead.");
     return true;
   }
-  async startLink() {
+  /** Starts linking: show [code] as a QR code, then ask [finishLink] whether the phone has answered. For a "login", [finishLogin]. */
+  async startLink(kind = "link") {
     const pair = await c.generatePair();
     const keyset = c.buildPublicKeyset(pair.publicRaw);
-    return { ...pair, id: await c.keyIdOf(keyset), code: "gng://link/" + c.b64url(c.unb64(keyset)) };
+    return { ...pair, id: await c.keyIdOf(keyset), code: `gng://${kind}/` + c.b64url(c.unb64(keyset)) };
   }
 
   /** True once the phone has sent its key over. Call repeatedly. */
@@ -154,6 +154,20 @@ export class Backend extends EventTarget {
     await this.db.from("web_links").delete().eq("id", link.id);
     const opened = await c.hpkeOpen(link.privateKey, link.publicRaw, c.unb64(row.sealed), c.utf8(linkAad(this.me, link.id)));
     if (!await this.adopt(JSON.parse(c.text(opened)))) throw new Error("Your phone sent an old key. Open gng on it, then try again.");
+    return true;
+  }
+  /**
+   * Logs in with what the phone left for this browser: a token that works once, and its key. True once that's done; call
+   * repeatedly. Nobody is logged in here yet, so the code's id is all there is to ask with (web-login, migration 0019).
+   */
+  async finishLogin(link) {
+    const sealed = await must(this.db.rpc("take_web_login", { p_id: link.id }));
+    if (!sealed) return false;
+    const { user, token, ...key } = JSON.parse(c.text(await c.hpkeOpen(link.privateKey, link.publicRaw, c.unb64(sealed), c.utf8(`gng-login-v1|${link.id}`))));
+    await must(this.db.auth.verifyOtp({ token_hash: token, type: "email" }));
+    if (await this.session() !== user) { await this.signOut(); throw new Error("That didn't work. Try again."); }
+    // Logged in either way: without a key that fits, the browser is linked as after a password.
+    await this.adopt(key).catch((e) => console.error(e));
     return true;
   }
   /** Uses a phone's key here from now on. False if it isn't the account's key any more. */

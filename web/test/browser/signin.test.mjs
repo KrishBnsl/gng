@@ -62,7 +62,7 @@ const scan = (p) => p.run(async () => {
   const { link } = globalThis;
   await T.people.phoneLinks(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code);
 });
-const watchLinks = (p) => p.run(() => { const start = T.Backend.prototype.startLink; T.Backend.prototype.startLink = async function () { return (globalThis.link = await start.call(this)); }; });
+const watchLinks = (p) => p.run(() => { const start = T.Backend.prototype.startLink; T.Backend.prototype.startLink = async function (...a) { return (globalThis.link = await start.apply(this, a)); }; });
 
 inBrowser("an account from the phone has to be linked, and its key is left alone", async (p) => {
   await p.go();
@@ -84,6 +84,51 @@ inBrowser("an account from the phone has to be linked, and its key is left alone
   await p.see(".bubble", "welcome everyone");
   assert.equal(await p.run(() => JSON.stringify(T.server.table("user_keys"))), before);
   assert.equal(await p.run(() => T.server.table("web_links").length), 0);
+});
+
+inBrowser("logging in with a QR code instead of a password", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  const before = await p.run(() => JSON.stringify(T.server.table("user_keys")));
+  await p.click(".by-code", "Log in with a QR code");
+  await p.see(".door canvas.qr"); await p.gone("#email"); await p.gone(".swap");
+  assert.match(await p.run(() => link.code), /^gng:\/\/login\//);
+  await p.run(async () => { T.tokens.set("once", "me-id"); await T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code, "once"); });
+  await p.open("Chai Club");
+  await p.see(".bubble", "welcome everyone");
+  assert.deepEqual(await p.run(() => [T.server.table("web_logins").length, T.tokens.size]), [0, 0], "picked up and used once");
+  assert.equal(await p.run(() => JSON.stringify(T.server.table("user_keys"))), before, "the phone's key is left alone");
+  await p.reload();
+  await p.see(".chat-row", "Chai Club");
+});
+
+inBrowser("back from the QR code to the password: a late scan does nothing", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  await p.fill("#email", "me@x.co");
+  await p.click(".by-code"); await p.see(".door canvas.qr");
+  await p.click(".by-code", "Use my email instead");
+  await p.gone("canvas.qr"); await p.see(".door .primary", "Log in");
+  assert.equal(await p.run(() => document.querySelector("#email").value), "me@x.co", "what was typed is still there");
+  await p.run(async () => { T.tokens.set("once", "me-id"); await T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code, "once"); });
+  await new Promise((r) => setTimeout(r, 2600)); // longer than it takes to ask again
+  await p.see(".door .primary", "Log in"); assert.equal(await p.run(() => T.client.userId), null);
+  await p.click(".swap"); await p.gone(".by-code"); // only for accounts that exist
+});
+
+inBrowser("QR login says so when the token is no good, or the server doesn't have it yet", async (p) => {
+  p.expect(/invalid or has expired|take_web_login/);
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  await p.click(".by-code"); await p.see(".door canvas.qr");
+  await p.run(() => T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code, "wrong"));
+  await p.see("#toast", "expired"); assert.equal(await p.run(() => T.client.userId), null);
+  await p.click(".by-code", "Use my email instead");
+  await p.run(() => { T.client.rpc = async (name) => ({ data: null, error: { message: `Could not find the function public.${name}(p_id) in the schema cache` } }); });
+  await p.click(".by-code"); await p.see(".error", "isn't switched on yet"); await p.see("#email");
 });
 
 inBrowser("logging out instead of linking", async (p) => {

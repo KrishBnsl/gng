@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { Backend } from "../js/backend.js";
 import * as c from "../js/crypto.js";
 import { memoryKeystore } from "../js/keystore.js";
-import { rejects } from "./people.mjs";
+import { phoneKey, rejects } from "./people.mjs";
 
 vm.runInThisContext(readFileSync(new URL("../vendor/supabase.js", import.meta.url), "utf8"));
 const { createClient } = vm.runInThisContext("supabase");
@@ -188,9 +188,11 @@ test("signing in, signing up and logging out", async () => {
   const jwt = [{ alg: "HS256" }, { sub: ME, exp: 4e9 }].map((x) => Buffer.from(JSON.stringify(x)).toString("base64url")).join(".") + ".x";
   const session = { access_token: jwt, refresh_token: "r", token_type: "bearer", expires_in: 3600, user };
   globalThis.location = { origin: "https://site.test", pathname: "/gng/" };
-  let confirm = true;
+  let confirm = true, sealed = null;
   const { b, requests } = await backend(({ path, url }) => {
     if (path === "/auth/v1/signup") return confirm ? user : session;
+    if (path === "/auth/v1/verify") return session;
+    if (path.endsWith("/take_web_login")) return Response.json(sealed);
     if (path === "/auth/v1/token") return url.searchParams.get("grant_type") === "password" ? session : undefined;
     return undefined;
   });
@@ -200,6 +202,13 @@ test("signing in, signing up and logging out", async () => {
   assert.equal(await b.signUp("a@b.co", "secret1"), true);
   assert.equal(await b.signIn("a@b.co", "secret1"), ME);
   assert.deepEqual([requests.at(-1).body.email, requests.at(-1).body.password], ["a@b.co", "secret1"]);
+  // By QR code: the token the phone passed on is what logs in.
+  const link = await b.startLink("login"), key = await phoneKey();
+  sealed = await c.wrap(c.b64(c.unb64(link.code.slice("gng://login/".length).replaceAll("-", "+").replaceAll("_", "/"))), c.utf8(JSON.stringify({ user: ME, token: "once", ...key })), `gng-login-v1|${link.id}`);
+  requests.length = 0;
+  assert.equal(await b.finishLogin(link), true);
+  assert.equal(check(requests[0]), "rpc take_web_login");
+  assert.deepEqual([requests[1].path, requests[1].body.token_hash, requests[1].body.type], ["/auth/v1/verify", "once", "email"]);
   await b.signOut();
   assert.equal(requests.at(-1).path, "/auth/v1/logout");
   assert.equal(requests.at(-1).url.searchParams.get("scope"), "local", "the phone stays signed in");

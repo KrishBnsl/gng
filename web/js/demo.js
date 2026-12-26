@@ -238,6 +238,11 @@ const RPC = {
     const all = [p_group, ...s.table("groups").filter((g) => g.parent_id === p_group).map((g) => g.id)];
     for (const m of s.table("group_members")) if (m.user_id === p_user && all.includes(m.group_id)) m.role = p_role;
   },
+  take_web_login(s, me, { p_id }) {
+    const row = s.table("web_logins").find((r) => r.id === p_id);
+    s.tables.web_logins = s.table("web_logins").filter((r) => r !== row);
+    return row?.sealed;
+  },
   username_available: (s, me, { p_username }) => /^[a-z0-9._]{3,20}$/.test(p_username.toLowerCase()) && !s.table("profiles").some((p) => p.username === p_username.toLowerCase() && p.id !== me),
   delete_channel(s, me, { p_channel }) {
     const c = s.table("groups").find((g) => g.id === p_channel && g.kind === "channel" && !g.announcements);

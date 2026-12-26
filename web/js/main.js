@@ -51,24 +51,46 @@ async function qr(text) {
 
 // --- before you're in ---------------------------------------------------------------------------------
 
+const NOT_CONNECTED = "Chats aren't connected on this copy of the site yet. You can still try the demo.";
 const landing = root.querySelector(".welcome"), freshLanding = landing.cloneNode(true);
 function welcome(be) {
   // The one from index.html the first time, keeping what's been typed; a new one after logging out.
   const intro = landing.isConnected ? landing : freshLanding.cloneNode(true);
   const form = intro.querySelector("form");
-  const [title, submit, swap, error] = ["h2", ".primary", ".swap", ".error"].map((s) => form.querySelector(s));
-  let creating = false;
+  const [title, submit, swap, error, byCode] = ["h2", ".primary", ".swap", ".error", ".by-code"].map((s) => form.querySelector(s));
+  let creating = false, scan = null;
   const show = () => {
     title.textContent = creating ? "Create your account" : invite ? "Log in to join the gang" : "Log in";
     submit.textContent = creating ? "Create account" : "Log in";
     swap.textContent = creating ? "I already have an account" : "Create an account";
     form.password.autocomplete = creating ? "new-password" : "current-password";
+    byCode.textContent = scan ? "Use my email instead" : "Log in with a QR code";
+    byCode.hidden = creating;
+    for (const e of form.querySelectorAll(".field, .primary, .swap")) e.hidden = !!scan;
     error.textContent = "";
+  };
+  byCode.onclick = async () => {
+    if (scan) { scan.remove(); scan = null; return show(); }
+    if (!be) { error.textContent = NOT_CONNECTED; return; }
+    if (!globalThis.isSecureContext || !await supportsKeys()) { error.textContent = "This browser is too old for encrypted chats. Update it first."; return; }
+    if (scan) return; // clicked twice
+    const box = h("div.qr-box", h("p.muted", "Making a code…")), mine = scan = h("div.stacked", box,
+      h("ol", h("li", "Open gng on your phone"), h("li", "Go to Settings, then Link a browser"), h("li", "Scan this code and confirm")),
+      h("p.muted", "Only on a computer you trust: it stays logged in until you log out."));
+    show();
+    error.before(mine);
+    const done = await waitForPhone(box, () => be.startLink("login"), (link) => be.finishLogin(link), () => scan !== mine || !mine.isConnected, (e) => {
+      if (!/take_web_login/.test(e.message)) return false;
+      mine.remove(); scan = null; show(); // the database hasn't got migration 0019 yet
+      error.textContent = "QR login isn't switched on yet. Use your email and password.";
+      return true;
+    });
+    if (done) await attempt(() => enter(be));
   };
   swap.onclick = () => { creating = !creating; show(); };
   form.onsubmit = async (e) => {
     e.preventDefault();
-    if (!be) { error.textContent = "Chats aren't connected on this copy of the site yet. You can still try the demo."; return; }
+    if (!be) { error.textContent = NOT_CONNECTED; return; }
     submit.disabled = true;
     error.textContent = "";
     try {
@@ -121,6 +143,30 @@ async function enter(be) {
 }
 const supportsKeys = () => crypto.subtle.generateKey({ name: "X25519" }, false, ["deriveBits"]).then(() => true, () => false);
 
+/**
+ * Keeps a code from [start] in [box] until the phone has answered it ([finish]): true then, false once [over] says to
+ * stop. [failed] may say an error can't be helped by trying again.
+ */
+async function waitForPhone(box, start, finish, over, failed = () => false) {
+  while (!over()) {
+    try {
+      const link = await start();
+      box.replaceChildren(await qr(link.code));
+      // A fresh code every few minutes; the server forgets old ones too.
+      for (const until = Date.now() + 5 * 60_000; !over() && Date.now() < until;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        if (!document.hidden && !over() && await finish(link)) return true;
+      }
+    } catch (e) {
+      console.error(e);
+      if (failed(e)) return false;
+      toast(friendly(e));
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
+  return false;
+}
+
 async function linkScreen(be) {
   const code = h("div.qr-box", h("p.muted", "Making a code…"));
   let stopped = false;
@@ -146,21 +192,7 @@ async function linkScreen(be) {
     h("p.muted", "Only do this on a computer you trust: it can read and send your messages until you log out. No Link a browser in Settings? ",
       h("a", { href: DOWNLOAD, target: "_blank", rel: "noopener" }, "Update gng"), " first."),
     h("div.actions", backup && h("button.tonal", { type: "button", onclick: useCode }, "Use my recovery code"), h("button.text", { type: "button", onclick: async () => { stopped = true; await be.signOut(); welcome(be); } }, "Log out")));
-  while (!stopped) {
-    try {
-      const link = await be.startLink();
-      code.replaceChildren(await qr(link.code));
-      // A fresh code every few minutes; the server forgets old ones too.
-      for (const until = Date.now() + 5 * 60_000; !stopped && Date.now() < until;) {
-        await new Promise((r) => setTimeout(r, 2000));
-        if (!document.hidden && await be.finishLink(link)) { stopped = true; return enter(be); }
-      }
-    } catch (e) {
-      console.error(e);
-      toast(friendly(e));
-      await new Promise((r) => setTimeout(r, 5000));
-    }
-  }
+  if (await waitForPhone(code, () => be.startLink(), (link) => be.finishLink(link), () => stopped)) { stopped = true; await enter(be); }
 }
 
 async function demo() {

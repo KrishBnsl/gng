@@ -13,7 +13,7 @@
 .door form { background: var(--g); color: var(--gi); border-radius: 36px; box-shadow: 0 24px 48px -18px rgb(60 16 0 / 0.55); rotate: 1.4deg; transition: rotate 0.4s var(--spring); overflow: clip; } .door form:focus-within { rotate: 0deg; }
 .door h2 { font-size: 27px; letter-spacing: -0.03em; padding: 18px 26px 14px; } .door-paper { display: grid; gap: 16px; padding: 24px 26px 18px; background: var(--bg); color: var(--ink); border-radius: 32px 32px 0 0; }
 .door .field { font-size: 14px; } .door input { height: 50px !important; font-size: 16px; border-radius: 18px; padding-inline: 16px; background: var(--well); border-color: transparent; } .door :focus-visible { outline-color: var(--ink); }
-.door .primary { min-height: 52px; border-radius: 99px; font-size: 16px; background: var(--ink); color: var(--bg); } .door .swap { justify-self: center; min-height: 44px; font-size: 15px; color: var(--ink); }
+.door .primary { min-height: 52px; border-radius: 99px; font-size: 16px; background: var(--ink); color: var(--bg); } .door .by-code { min-height: 52px; border-radius: 99px; font-size: 16px; } .door .qr-box { min-height: 220px; } .door .qr { width: 220px; height: 220px; border-radius: 20px; border: 0; } .door ol { margin: 0; padding-inline-start: 20px; display: grid; gap: 5px; font-size: 15px; } .door .swap { justify-self: center; min-height: 44px; font-size: 15px; color: var(--ink); }
 
 .sheet-up { display: block; background: var(--canvas); border-radius: 52px 52px 0 0; padding-top: clamp(20px, 3vw, 44px); }
 /* The app, as it looks now. */

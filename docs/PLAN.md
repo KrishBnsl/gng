@@ -56,7 +56,8 @@ Spots ("zones") are pinned by the gang itself: stand at the Library, tap **📌 
   So people who leave can't read what comes next. Older keys are re-wrapped by other members' phones for people who
   join later or get a new phone: new gang members can read the last 100 messages from before they joined (migration `0008`).
 * **Browsers** use the phone's identity key. The browser shows a QR code with a throwaway public key; the phone wraps its
-  own key for it (HPKE) and passes it through `web_links`. A browser never publishes a key for an account that already has
+  own key for it (HPKE) and passes it through `web_links`. A browser that isn't logged in shows a `gng://login` code instead: the
+  phone adds a one-time login token for its account (the `web-login` function) and passes both, sealed, through `web_logins`. A browser never publishes a key for an account that already has
   one, because that would lock the phone out. It stores the key as a non-extractable `CryptoKey`; decrypted messages stay
   in memory only. Someone who has never used the app gets a key made in the browser. Linked browsers can't be removed one
   by one from the phone: logging out there removes the key, and a new key (reinstalling the app) cuts them all off.
