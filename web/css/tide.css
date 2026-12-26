@@ -65,11 +65,18 @@
 
 /* --- a chat: the card, opened --- */
 .main { border: 0; border-radius: 0; background: var(--canvas); } .chat { background: var(--g); color: var(--ink); --mine: var(--g); } .chat.dropping { border-radius: 0; outline-color: var(--gi); }
-.chat-top { background: var(--g); color: var(--gi); flex: none; position: relative; touch-action: none; padding-bottom: 4px; }
+.chat-top { background: var(--g); color: var(--gi); flex: none; position: relative; touch-action: none; user-select: none; -webkit-user-select: none; }
 .chat-top .icon-button { color: inherit; width: 44px; height: 44px; background: color-mix(in srgb, var(--gi) 11%, transparent); } .chat-top :focus-visible { outline-color: currentColor; }
 .chat-head { border: 0; padding: 14px 16px 10px; gap: 8px; } .chat-title { padding: 0 8px; min-height: 44px; } .chat-title .avatar { display: none; } .chat-title:has(img) .avatar { display: grid; width: 40px; height: 40px; }
 .chat-title strong { font: 800 25px/1.15 var(--title); letter-spacing: -0.03em; } .chat-title small { color: inherit; font-size: 13px; }
-.handle { display: none; position: absolute; top: 7px; left: 50%; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: color-mix(in srgb, var(--gi) 36%, transparent); }
+/* Pull it, or anywhere on the top: the top grows, and then there's the profile. */
+.handle { display: block; position: relative; width: 96px; height: 16px; margin: -2px auto 0; } .handle::before { content: ""; position: absolute; inset: -8px 0 -4px; } .handle::after { content: ""; position: absolute; left: 50%; top: 5px; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: color-mix(in srgb, var(--gi) 36%, transparent); transition: width 0.2s var(--out), margin 0.2s var(--out); }
+.about { height: 0; overflow: hidden; visibility: hidden; transition: height 0.42s var(--out), visibility 0.42s; } .about.shown, .about.pulling { visibility: visible; } .about.pulling { transition: none; }
+.about > div { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; padding: 10px 24px 14px; max-height: 50dvh; overflow-y: auto; opacity: 0; transition: opacity 0.3s; } .about.shown > div { opacity: 1; } .about.pulling > div { transition: none; }
+.about > div > .avatar { width: 84px; height: 84px; font-size: 30px; border-radius: 50%; background: color-mix(in srgb, var(--gi) 14%, transparent); color: inherit; } .about > div > .avatar .icon { width: 40px; height: 40px; }
+.about-text { display: grid; gap: 2px; flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; } .about-text strong { font: 800 24px/1.15 var(--title); letter-spacing: -0.03em; }
+.about-buttons { display: flex; flex-wrap: wrap; gap: 8px; } .about-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 22px; font-weight: 600; background: color-mix(in srgb, var(--gi) 11%, transparent); }
+.about-people { display: flex; gap: 4px; order: 1; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; } .about-people button { display: grid; justify-items: center; gap: 4px; flex: none; width: 68px; padding: 6px 2px; border-radius: 18px; } .about-people small { color: inherit; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more-tools .icon { transition: rotate 0.4s var(--spring); } .more-tools[aria-expanded="true"] { color: inherit !important; } .more-tools[aria-expanded="true"] .icon { rotate: 135deg; }
 .channels { border: 0; margin: 0 16px 8px; padding: 4px; gap: 4px; border-radius: 99px; background: color-mix(in srgb, var(--gi) 11%, transparent); touch-action: pan-x; }
 .channel { flex: 1 0 auto; justify-content: center; min-height: 38px; padding: 0 16px; border-radius: 99px; color: inherit !important; font-size: 15px; } .channel[aria-current="page"] { background: var(--gi); color: var(--g) !important; } .channel .badge { background: var(--gi); color: var(--g); } .channel .badge.quiet { background: color-mix(in srgb, var(--gi) 16%, transparent); color: inherit; }
@@ -104,12 +111,12 @@
 @keyframes shake { 20% { transform: translateX(-12px); } 45% { transform: translateX(10px); } 70% { transform: translateX(-6px); } }
 @media (hover: hover) {
   .chat-item .chat-row:hover:not(.open) { background: color-mix(in srgb, var(--bg) 95%, var(--ink)); } .chat-item.card .chat-row:hover { background: color-mix(in srgb, var(--g) 93%, var(--gi)) !important; }
-  .dock .my-button:hover, .dock-today:hover, .drawer .tile-button:hover { background: color-mix(in srgb, var(--dock-tile) 88%, #ffffff); } .hub .tile-button:hover, .chat-top .icon-button:hover { background: color-mix(in srgb, var(--gi) 18%, transparent) !important; color: inherit !important; }
+  .dock .my-button:hover, .dock-today:hover, .drawer .tile-button:hover { background: color-mix(in srgb, var(--dock-tile) 88%, #ffffff); } .handle:hover::after { width: 56px; margin-left: -28px; } .hub .tile-button:hover, .about-button:hover, .about-people button:hover, .chat-top .icon-button:hover { background: color-mix(in srgb, var(--gi) 18%, transparent) !important; color: inherit !important; }
   .channel:hover:not([aria-current]) { background: color-mix(in srgb, var(--gi) 10%, transparent) !important; } .chat-title:hover { background: none !important; }
 }
 @media (max-width: 1180px) { .app.with-panel { grid-template-columns: var(--list) minmax(0, 1fr); } .panel { inset: 0 0 0 auto; } }
 @media (max-width: 760px) {
-  .app, .app.with-panel, .app.with-map { grid-template-columns: minmax(0, 1fr); } .sidebar { padding-block: 0; } .handle { display: block; } .channel { min-height: 40px; } .channels .icon-button { width: 40px; height: 40px; } .chat-head { padding: 20px 12px 10px; gap: 6px; } .chat-title { padding: 0 4px; } .chat-title strong { font-size: 21px; } .channels { margin-inline: 12px; } .hub .tile-grid { padding-inline: 12px; grid-template-columns: 1fr 1fr; }
+  .app, .app.with-panel, .app.with-map { grid-template-columns: minmax(0, 1fr); } .sidebar { padding-block: 0; } .channel { min-height: 40px; } .channels .icon-button { width: 40px; height: 40px; } .chat-head { padding: 12px 12px 8px; gap: 6px; } .chat-title { padding: 0 4px; } .chat-title strong { font-size: 21px; } .channels { margin-inline: 12px; } .hub .tile-grid { padding-inline: 12px; grid-template-columns: 1fr 1fr; }
   .boot { padding: 0; } .edge { display: none; } .paper { border-radius: 32px 32px 0 0; }
   .dragging .sidebar { display: flex; position: absolute; inset: 0; } .dragging .main { position: relative; z-index: 3; border-radius: 36px; box-shadow: var(--shadow); }
 }

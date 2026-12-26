@@ -29,39 +29,77 @@ export function growFrom(card, main) {
 }
 
 /**
- * Fingers, on a phone: the coloured top drags down to put the chat back, and the messages go sideways to the next
- * channel. Both follow the finger, and both have a button too.
+ * The coloured top pulls down, with a finger or the mouse: first it only stretches, and further on it shows the profile
+ * (see aboutChat). On a phone, pulling again from there puts the chat back. And the messages go sideways to the next
+ * channel. All of it follows the finger, and has a button too.
  */
 export function gestures(chat, top, scroller) {
-  const track = (el, axis, move, end) => {
-    let from = null, on = false;
-    const done = (e, dropped) => { if (from && on) end(dropped ? 0 : axis === "y" ? e.clientY - from[1] : e.clientX - from[0]); from = null; on = false; };
-    el.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch" && e.isPrimary && !e.target.closest(axis === "y" ? ".channels" : ".wave, input, video")) from = [e.clientX, e.clientY]; });
+  const { app } = chat, main = app.main, app_ = main.parentElement, about = chat.about;
+  const track = (el, axis, may, move, end) => {
+    let from = null, on = false, dragged = false;
+    const done = (e, dropped) => { if (from && on) { end(dropped ? 0 : axis === "y" ? e.clientY - from[1] : e.clientX - from[0], dropped); dragged = true; setTimeout(() => { dragged = false; }); } from = null; on = false; };
+    el.addEventListener("pointerdown", (e) => { from = e.isPrimary && !e.button && may(e) ? [e.clientX, e.clientY] : null; on = false; });
     el.addEventListener("pointermove", (e) => {
       if (!from) return;
       const x = e.clientX - from[0], y = e.clientY - from[1];
       if (!on) {
+        if (!e.buttons) { from = null; return; }
         if (Math.hypot(x, y) < 12) return;
-        if ((Math.abs(x) > Math.abs(y) ? "x" : "y") !== axis || !narrow()) { from = null; return; }
+        if ((Math.abs(x) > Math.abs(y) ? "x" : "y") !== axis) { from = null; return; }
         on = true;
         el.setPointerCapture(e.pointerId);
       }
       move(axis === "y" ? y : x);
     });
     el.addEventListener("pointerup", (e) => done(e)); el.addEventListener("pointercancel", (e) => done(e, true));
+    el.addEventListener("click", (e) => { if (dragged) { e.preventDefault(); e.stopPropagation(); } }, true); // letting go isn't pressing what's under it
   };
-  const { app } = chat, main = app.main, app_ = main.parentElement;
-  track(top, "y", (y) => { app_.classList.add("dragging"); main.style.transform = `translateY(${Math.max(0, y)}px)`; }, (y) => {
+
+  const inner = about.firstChild;
+  let pull = null; // {was, start, full, away}
+  const height = (y) => { const px = Math.max(0, pull.start + y); return px > pull.full ? pull.full + (px - pull.full) * 0.2 : px; };
+  track(top, "y", (e) => !e.target.closest(".channels") && !(inner.contains(e.target) && inner.scrollHeight > inner.clientHeight), (y) => {
+    if (!pull) {
+      const was = about.classList.contains("shown");
+      if (!was) chat.fillAbout();
+      pull = { was, start: about.offsetHeight, full: inner.offsetHeight, away: was && narrow() && y > 0 };
+      if (!pull.away) about.classList.add("pulling");
+    }
+    if (pull.away) { app_.classList.add("dragging"); main.style.transform = `translateY(${Math.max(0, y)}px)`; return; }
+    const px = height(y);
+    about.style.height = px + "px";
+    inner.style.opacity = Math.min(1, Math.max(0, (px - 40) / 70));
+  }, (y, dropped) => {
+    const { was, full, away } = pull, px = height(y);
+    pull = null;
+    if (!away) { about.classList.remove("pulling"); inner.style.opacity = ""; return chat.toggleAbout(dropped ? was : was ? px > full - 40 : px > Math.min(90, full / 2)); }
     const back = () => { main.style.transform = ""; app_.classList.remove("dragging"); };
     if (y > 110) { back(); app.closeChat(); } else if (still()) back();
     else main.animate([{ transform: main.style.transform }, { transform: "none" }], { duration: 220, easing: "ease-out" }).finished.then(back, back);
   });
   const next = (x) => { const all = app.siblings(chat.conv); return all[all.findIndex((v) => v.id === chat.id) + (x < 0 ? 1 : -1)]; };
-  track(scroller, "x", (x) => { chat.list.style.transform = `translateX(${next(x) ? x : x * 0.15}px)`; }, (x) => {
+  track(scroller, "x", (e) => e.pointerType === "touch" && narrow() && !e.target.closest(".wave, input, video"), (x) => { chat.list.style.transform = `translateX(${next(x) ? x : x * 0.15}px)`; }, (x) => {
     chat.list.style.transform = "";
     const to = Math.abs(x) > 70 && next(x);
     if (to) app.open(to.id);
   });
+}
+
+/** Who you're talking to, under the top of the chat: a friend's profile, or the gang and its people. */
+export function aboutChat(chat) {
+  const { app, be } = chat, v = chat.conv, gang = app.gangOf(v), button = (i, label, run) => h("button.about-button", { type: "button", onclick: run }, icon(i), label);
+  const info = button("info", "Chat info", () => app.togglePanel("info", true));
+  if (v.kind === "dm") {
+    const p = { ...app.person(v.other_user_id), ...chat.member(v.other_user_id)?.profiles, id: v.other_user_id };
+    const facts = [p.college, p.branch, p.year && `Year ${p.year}`].filter(Boolean).join(" · ");
+    return [app.convAvatar(v), h("div.about-text", h("strong", app.convName(v)), p.username && h("span", "@" + p.username), facts && h("span", facts), p.status_text && h("span", `“${p.status_text}”`),
+      p.birthday && h("span", "Birthday " + f.dateLabel(p.birthday, { day: "numeric", month: "long" }))),
+    h("div.about-buttons", p.display_name && button("badge", "Full profile", () => app.openPerson(p.id, p)), info)];
+  }
+  return [app.convAvatar(gang), h("div.about-text", h("strong", gang.name), h("span", chat.members.length === 1 ? "Just you so far" : `${chat.members.length} members`)),
+    h("div.about-people", chat.members.map((m) => h("button", { type: "button", ariaLabel: `About ${chat.name(m.user_id)}`, onclick: () => app.openPerson(m.user_id, m.profiles) },
+      avatar(m.profiles.display_name, m.profiles.avatar_url, m.user_id), h("small", m.user_id === be.me ? "You" : m.profiles.display_name.split(" ")[0])))),
+    h("div.about-buttons", button("person_add", "Invite", () => app.inviteSheet(gang)), info)];
 }
 
 /** What the gang (or the two of you) shares, behind the +. */

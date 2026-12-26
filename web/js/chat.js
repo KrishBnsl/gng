@@ -3,7 +3,7 @@ import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, ic
 import * as f from "./format.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
-import { arrange, gestures, hubTiles } from "./tide.js";
+import { aboutChat, arrange, gestures, hubTiles, narrow } from "./tide.js";
 import { viewPhoto } from "./viewer.js";
 import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
@@ -55,9 +55,11 @@ export class Chat {
     this.hub = h("div.hub", h("div", h("div.tile-grid")));
     this.moreButton = iconButton("add", "Plans, map and notes", () => this.toggleHub(), "more-tools");
     this.moreButton.ariaExpanded = "false";
-    const top = h("div.chat-top", h("i.handle", { ariaHidden: "true" }), h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
+    this.about = h("section.about", { ariaLabel: "Profile" }, h("div"));
+    this.handle = h("button.handle", { type: "button", ariaLabel: "Profile", ariaExpanded: "false", title: "Pull down for the profile", onclick: () => this.toggleAbout() });
+    const top = h("div.chat-top", h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
         this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
-        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub);
+        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub, this.about, this.handle);
     this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
     gestures(this, top, this.scroller);
     arrange(this.strip, (ids) => this.app.orderTabs(this.app.gangOf(this.conv).id, ids), () => this.renderChannels());
@@ -70,7 +72,7 @@ export class Chat {
     });
     this.input = h("textarea", {
       rows: 1, placeholder: "Message", ariaLabel: "Message", maxLength: 8000, value: drafts.get(this.id) ?? "",
-      oninput: () => this.onInput(), onkeydown: (e) => this.onKey(e), onblur: () => setTimeout(() => this.closeMentions(), 150),
+      oninput: () => this.onInput(), onfocus: () => { if (narrow() && this.about.classList.contains("shown")) this.toggleAbout(false); }, onkeydown: (e) => this.onKey(e), onblur: () => setTimeout(() => this.closeMentions(), 150),
       onpaste: (e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); this.sendFiles(files); } },
     });
     this.renderTitle();
@@ -132,13 +134,27 @@ export class Chat {
     if (could !== this.canSend) { this.renderCall(); this.renderComposer(); }
   }
 
+  fillAbout() { this.about.firstChild.replaceChildren(...aboutChat(this).filter(Boolean)); }
+  toggleAbout(open = !this.about.classList.contains("shown")) {
+    const el = this.about, now = el.offsetHeight;
+    if (open) { this.toggleHub(false); this.fillAbout(); }
+    el.style.height = now + "px";
+    const to = open ? el.firstChild.offsetHeight : 0; // measuring also starts the change from where it is now
+    el.classList.toggle("shown", open);
+    el.style.height = to + "px";
+    this.handle.ariaExpanded = String(open);
+    clearTimeout(this.aboutTimer);
+    if (open) this.aboutTimer = setTimeout(() => { el.style.height = "auto"; }, 450); // then as tall as what's in it
+  }
   toggleHub(open = !this.hub.classList.contains("shown")) {
+    if (open && this.about.classList.contains("shown")) this.toggleAbout(false);
     if (open) this.hub.querySelector(".tile-grid").replaceChildren(...hubTiles(this));
     this.hub.classList.toggle("shown", open);
     this.moreButton.ariaExpanded = String(open);
   }
 
   renderTitle() {
+    if (this.about.classList.contains("shown")) this.fillAbout();
     const other = this.conv.kind === "dm" && this.app.person(this.conv.other_user_id);
     const names = this.members.filter((m) => m.user_id !== this.be.me).map((m) => m.profiles.display_name.split(" ")[0]);
     this.title.replaceChildren(this.app.convAvatar(this.conv), h("span", h("strong", this.app.convName(this.conv)),
