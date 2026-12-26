@@ -13,7 +13,7 @@ inBrowser("every gang has announcements: everyone reads, only admins write", asy
   const news = await p.run((c) => T.server.table("groups").find((g) => g.parent_id === T.chat(c).id && g.announcements).id, C);
   await post(p, news, "mess is closed on Sunday");
   await p.see(".channel .badge", "1");
-  await p.see(".chat-row", "Announcements · Asha: mess is closed on Sunday");
+  await p.see(".channel small", "Asha: mess is closed on Sunday");
   await p.click(".channel", "Announcements");
   await p.see(".bubble", "mess is closed on Sunday");
   await p.see(".chat-title", "Chai Club · 3 members");
@@ -32,7 +32,7 @@ inBrowser("topic channels: making one, writing in it, and its unread messages co
   await p.write("rajma today?");
   await p.see(".when", "Sent");
   assert.equal(await p.run((c) => T.server.table("messages").filter((m) => m.group_id === T.chat(c).id && m.kind === "text").length, C), 1, "not in the gang's main chat");
-  await p.see(".chat-row.open", "#lunch · You: rajma today?");
+  await p.see(".channel[aria-current] small", "You: rajma today?");
   const id = await p.run(() => T.server.table("groups").find((g) => g.name === "lunch").id);
   await p.open("Bilal Khan");
   await p.gone(".channel");
@@ -81,7 +81,7 @@ inBrowser("renaming, muting and deleting: by the right people, and on everyone's
   await p.run(async (i) => { await (await T.friend("Asha Rao")).deleteChannel(i); }, id);
   await p.see(".channel[aria-current=page]", "General");
   await p.see(".event", "Asha Rao deleted the channel #road trips");
-  await p.gone(".channel", "#road trips");
+  await p.gone(".channel span", "#road trips");
 });
 
 inBrowser("a phone: channels fit, scroll sideways, and are big enough to tap", async (p) => {

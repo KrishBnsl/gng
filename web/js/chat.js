@@ -12,6 +12,7 @@ const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "�
 const EVENT_ICONS = { plan: "event", exam: "school", material: "description", call: "call", system: "groups" };
 const EDIT_MS = 15 * 60_000 - 15_000;
 const DELETE_MS = 48 * 3600_000 - 60_000;
+let born = 0;
 const drafts = new Map(); // what you'd typed per chat, until the tab closes
 
 export class Chat {
@@ -21,6 +22,8 @@ export class Chat {
     this.be = app.be;
     this.conv = conversation;
     this.id = conversation.id;
+    this.born = ++born;
+    this.bornAt = performance.now();
     this.messages = [];
     this.reactions = new Map();
     this.votes = new Map();
@@ -35,7 +38,7 @@ export class Chat {
     const recent = app.recent.get(this.id);
     if (recent) Object.assign(this, recent);
     else if (before) { this.members = before.members; this.canMake = before.canMake; this.canSend = conversation.message_permission !== "admins" || this.isAdmin; }
-    this.build();
+    this.build(before);
     if (recent || before) this.renderComposer();
     if (recent) { this.render(); this.renderBar(); } else this.el.classList.add("fresh");
     if (before?.about.classList.contains("shown")) { this.fillAbout(); this.about.classList.add("shown"); this.about.style.height = "auto"; this.title.ariaExpanded = "true"; }
@@ -51,7 +54,7 @@ export class Chat {
 
   // --- building the screen ------------------------------------------------------------------------
 
-  build() {
+  build(before) {
     this.title = h("button.chat-title", { type: "button", ariaExpanded: "false", onclick: () => this.toggleAbout() });
     this.bar = h("div");
     this.list = h("div.messages", { role: "log", ariaLabel: "Messages" });
@@ -67,7 +70,7 @@ export class Chat {
     this.about = h("section.about", { ariaLabel: "Profile" }, h("div"));
     const top = h("div.chat-top", h("i.handle", { ariaHidden: "true" }), h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
         this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
-        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub, this.about);
+        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true, class: `${this.app.colour(this.conv)}${before ? "" : " unfold"}`, onanimationend: (e) => { if (e.target === this.strip) this.strip.classList.remove("unfold"); } }), this.hub, this.about);
     this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
     gestures(this, top, this.scroller);
     arrange(this.strip, (ids) => this.app.orderTabs(this.app.gangOf(this.conv).id, ids), () => this.renderChannels());
@@ -194,16 +197,25 @@ export class Chat {
       h("button.primary", { type: "button", disabled: !!current, onclick: () => this.call() }, "Join"))] : []));
   }
 
-  /** The gang's chat and its channels, side by side. Redrawn with the chat list, for what's unread. */
+  /**
+   * The gang's chat and its channels: cards under the gang's own in the chat list (which puts them there), or tabs on a
+   * phone and whenever the gang isn't in the list. Redrawn with the list, for what's new.
+   */
   renderChannels() {
     if (this.conv.kind === "dm" || this.strip.moving) return; // it's drawn again when the tab is let go
     const gang = this.app.gangOf(this.conv), tabs = this.app.siblings(this.conv);
+    const news = new Map();
     this.strip.hidden = tabs.length < 2;
+    if (this.strip.parentElement !== this.hub.parentElement && (narrow() || (!this.strip.isConnected && !this.app.searching))) this.hub.before(this.strip);
     keepChildren(this.strip, [...tabs.map((v) => {
       const name = v === gang ? "General" : this.app.convName(v), unread = v.id === this.id || !v.unread_count ? "" : v.unread_mentions ? "@" : v.unread_count > 99 ? "99+" : String(v.unread_count), quiet = this.app.isMuted(v);
-      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, draggable: false, ariaKeyShortcuts: "Shift+ArrowLeft Shift+ArrowRight", ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
-        h("span", name), unread && h("b.badge", { class: quiet ? "quiet" : "" }, unread)) };
+      const line = v.last_message_id ? this.app.lastLine(v) : "Nothing here yet", when = v.last_message_id ? f.shortWhen(new Date(v.last_message_at)) : "", age = performance.now() - this.bornAt, pop = v.id === this.id && age < 400;
+      news.set(v.id, [when, line]);
+      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, draggable: false, ariaKeyShortcuts: "Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight", class: pop ? "pop" : "", onanimationend: (e) => e.currentTarget.classList.remove("pop"), style: { "animation-delay": `${-Math.round(age)}ms` }, ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
+        h("span", name), h("time"), h("small"), unread && h("b.badge", { class: quiet ? "quiet" : "" }, unread)) };
     }), ...(this.canMake ? [{ key: "new", sig: "", build: () => iconButton("add", "New channel", () => this.app.channelSheet(this)) }] : [])]);
+    // Only the text changes, not the card: news in the middle of a click doesn't lose the click.
+    for (const [id, says] of news) ["time", "small"].forEach((part, i) => { const e = this.strip.kept.get(id).el.querySelector(part); if (e.textContent !== says[i]) e.textContent = says[i]; });
     if (!this.stripShown && this.strip.isConnected) { this.stripShown = true; this.strip.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" }); }
   }
 

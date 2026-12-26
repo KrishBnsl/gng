@@ -77,7 +77,7 @@ inBrowser("contacts: typed in, or from a file with several", async (p) => {
   assert.equal(await p.run(() => document.querySelector(".contact a").getAttribute("href")), "tel:+919876543210");
   const sent = await lastSeen(p);
   assert.deepEqual([sent.t, sent.media.mime, sent.media.name], ["file", "text/vcard", "Mess Bhaiya.vcf"], "the phone app shows a file it can open");
-  await p.see(".chat-row .last-line", "👤 Mess Bhaiya");
+  await p.see(".channel small", "👤 Mess Bhaiya");
   await open();
   await p.run(() => { const d = new DataTransfer(); d.items.add(new File(["BEGIN:VCARD\nFN:One\nTEL:1\nEND:VCARD\nBEGIN:VCARD\nFN:Two\nTEL:2\nEND:VCARD"], "all.vcf")); const i = document.querySelector(".sheet input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")); });
   await p.click(".sheet .person", "Two");
@@ -241,7 +241,7 @@ inBrowser("GIPHY: what's popular, searching, more on scrolling, sending, and err
   await p.see(".bubble.mine.image .giphy");
   await p.see(".when", "Sent");
   assert.deepEqual(await lastSeen(p), { t: "text", text: "https://giphy.com/gifs/0", gif: { url: "https://media1.giphy.com/0/d.gif?cid=1", w: 480, h: 360 } }, "the phone app gets a link it can show");
-  await p.see(".chat-row .last-line", "🎞️ GIF");
+  await p.see(".channel small", "🎞️ GIF");
   await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers");
   await p.click(".pictures button", "Cat 1");
   await p.see(".bubble.mine.sticker .giphy");

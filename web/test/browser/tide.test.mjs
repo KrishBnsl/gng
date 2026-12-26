@@ -102,8 +102,9 @@ inBrowser("cards are one stack, all the same size; the open one is pulled a litt
       out: all.filter((e) => e.matches(".lifted")).map((e) => [e.querySelector("strong").textContent, getComputedStyle(e).translate, parseFloat(getComputedStyle(e).rotate) > 1, box(e).width > Math.max(0, ...all.filter((x) => x !== e).map((x) => box(x).width))]) };
   });
   assert.deepEqual(await look(), { heights: 1, stacked: true, out: [] });
-  await p.open(C); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, out: [[C, "0px -6px", true, true]] });
-  await new Promise((r) => setTimeout(r, 500)); await p.says("Asha", "again"); await p.see(".chat-item.lifted", "again"); assert.equal(await p.run(() => document.querySelectorAll(".pop").length), 0);
+  await p.open(C); await p.still(); // a gang's open chat is in the stack inside its card
+  assert.deepEqual(await p.run(() => { const all = [...document.querySelectorAll(".chat-list .channel")].filter((e) => getComputedStyle(e).translate !== "none"); return all.map((e) => [e.ariaCurrent, getComputedStyle(e).translate, parseFloat(getComputedStyle(e).rotate) > 1]); }), [["page", "0px -5px", true]]);
+  await new Promise((r) => setTimeout(r, 500)); await p.says("Asha", "again"); await p.see(".channel[aria-current]", "again"); assert.equal(await p.run(() => document.querySelectorAll(".pop").length), 0);
   await p.open("Bilal Khan"); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, out: [["Bilal Khan", "0px -6px", true, true]] });
 });
 
@@ -134,7 +135,7 @@ inBrowser("channels go in the order I drag them into, and stay so", async (p) =>
   for (const name of ["lunch", "trips"]) { await p.click(".channels [aria-label='New channel']"); await p.fill(".sheet input[type=text]", name); await p.click(".sheet .primary"); await p.see(".chat-title", "#" + name); await p.still(); }
   const order = () => p.texts(".channel span"), mid = (name) => p.run((n) => { const b = $t(".channel", n).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, name);
   const mouse = (type, x, y, more) => p.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...more });
-  const drag = async (name, onto, past) => { const [x, y] = await mid(name), [to] = await mid(onto); await mouse("mousePressed", x, y); for (const at of [(x + to) / 2, to + past]) await mouse("mouseMoved", at, y, { buttons: 1 }); return () => mouse("mouseReleased", to + past, y); };
+  const drag = async (name, onto, past) => { const [x, y] = await mid(name), [, to] = await mid(onto); await mouse("mousePressed", x, y - 20); for (const at of [(y + to) / 2, to + past]) await mouse("mouseMoved", x, at - 20, { buttons: 1 }); return () => mouse("mouseReleased", x, to + past - 20); };
   assert.deepEqual(await order(), ["General", "Announcements", "#lunch", "#trips"]);
   const drop = await drag("#trips", "General", -10); await p.see(".channel.held", "#trips");
   await p.says("Asha", "meanwhile"); await p.see(".channel.held", "#trips"); await drop(); // a message doesn't knock it out of your hand
@@ -186,8 +187,20 @@ inBrowser("switching channels doesn't blink, however slow the server is", async 
   await p.run(async () => { const all = (await import(new URL("js/backend.js", location.href))).Backend.prototype; for (const what of ["messages", "members", "group"]) { const real = all[what]; all[what] = async function (...a) { await new Promise((r) => setTimeout(r, 250)); return real.apply(this, a); }; } });
   const watch = (name) => p.run(async (n) => {
     const seen = new Set(); $t(".channel", n).click();
-    for (const end = performance.now() + 700; performance.now() < end;) { await new Promise(requestAnimationFrame); const c = document.querySelector(".chat"), all = [c, c.querySelector(".chat-top"), c.querySelector(".composer"), c.querySelector(".scroller")]; seen.add(JSON.stringify([all.every((e) => getComputedStyle(e).opacity === "1"), !!c.querySelector(".composer textarea"), !!c.querySelector(".channels [aria-label='New channel']"), c.querySelector(".chat-title small").textContent.includes("3 members"), c.querySelector(".messages").textContent.includes("in " + n.toLowerCase().replace("#", ""))])); }
+    for (const end = performance.now() + 700; performance.now() < end;) { await new Promise(requestAnimationFrame); const c = document.querySelector(".chat"), all = [c, c.querySelector(".chat-top"), c.querySelector(".composer"), c.querySelector(".scroller")]; seen.add(JSON.stringify([all.every((e) => getComputedStyle(e).opacity === "1") && c.querySelector(".composer textarea").offsetHeight === 44, !!c.querySelector(".composer textarea"), !!document.querySelector(".chat-list .channels [aria-label='New channel']"), c.querySelector(".chat-title small").textContent.includes("3 members"), c.querySelector(".messages").textContent.includes("in " + n.toLowerCase().replace("#", ""))])); }
     return [...seen].slice(1); // the first is from before the address changed
   }, name);
   for (const name of ["General", "#lunch", "General"]) for (const s of await watch(name)) assert.deepEqual(JSON.parse(s), [true, true, true, true, true], name);
+});
+
+inBrowser("the open gang's channels are cards inside its card, each its own chat", async (p) => {
+  await p.start(); await p.gone(".chat-list .channel");
+  await p.open(C); await p.still(); await p.see(".chat-list .channel[aria-current=page]", "General"); await p.see(".chat-list .channel", "Announcements"); await p.gone(".chat-top .channel");
+  await p.write("hello all"); await p.see(".chat-list .channel", "You: hello all");
+  const look = () => p.run(() => { const box = (e) => e.getBoundingClientRect(), gang = $t(".chat-item", "Chai Club"), all = [...document.querySelectorAll(".chat-list .channel")]; return { under: gang.nextElementSibling.matches(".channels"), inside: all.every((e) => box(e).left > box(gang).left + 10), stacked: all.slice(1).every((e, i) => box(e).top < box(all[i]).bottom - 10), sizes: new Set(all.map((e) => e.offsetHeight)).size }; });
+  assert.deepEqual(await look(), { under: true, inside: true, stacked: true, sizes: 1 });
+  await p.click(".chat-list .channel", "Announcements"); await p.see(".chat-title", "Announcements"); await p.see(".chat-list .channel[aria-current=page]", "Announcements");
+  await p.size(390, 844, true); await p.see(".chat-top .channel", "General"); assert.equal(await p.run(() => document.querySelectorAll(".chat-list .channel").length), 0, "tabs on a phone");
+  await p.size(1280, 800); await p.see(".chat-list .channel", "General"); await p.gone(".chat-top .channel");
+  await p.open("Bilal Khan"); await p.gone(".chat-list .channel"); // folded up again
 });

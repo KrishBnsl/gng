@@ -122,7 +122,7 @@ inBrowser("chat info: members, muting, leaving", async (p) => {
 
 inBrowser("checking a friend's safety code, and messaging from the member list", async (p) => {
   await p.start(C);
-  await p.tool("Chat info");
+  await p.tool("Chat info"); await p.see(".about.shown"); await p.still();
   await p.click(".about-person", "Asha");
   await p.click(".sheet .reach button", "Message");
   await p.see(".chat-title", "Asha Rao");
@@ -265,7 +265,7 @@ inBrowser("news arriving in the middle of a click doesn't lose the click", async
     const row = $t(".chat-row", "Bilal Khan"), general = $t(".channel", "General");
     await T.says("Asha", "one", c); await T.says("Asha", "two", c);
     await new Promise((r) => setTimeout(r, 900)); // the refresh that follows
-    return [row.isConnected, general.isConnected, $t(".chat-row", c).textContent.includes("two")];
+    return [row.isConnected, general.isConnected, general.textContent.includes("two")];
   }, C);
   assert.deepEqual(kept, [true, true, true]);
 });
