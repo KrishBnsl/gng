@@ -201,7 +201,8 @@ inBrowser("the open gang's channels are cards of their own, and the main chats s
     return { icons: main.every((e) => e.querySelector(".avatar").offsetWidth === 52 && box(e).width === 52 && box(e).height === 52 && box(e).right < box(all[1]).left), dim: main.map((e) => Number(getComputedStyle(e.querySelector(".avatar")).opacity) < 1 === !e.matches(".lifted")), named: main.every((e) => e.querySelector(".chat-row").title), stacked: all.slice(1).every((e, i) => box(e).top < box(all[i]).bottom - 10), sizes: new Set(all.map((e) => e.offsetHeight)).size }; });
   await p.run(() => document.activeElement.blur()); await p.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 400 }); await p.still();
   assert.deepEqual(await look(), { icons: true, dim: [true, true], named: true, stacked: true, sizes: 1 });
-  await p.click(".chat-list .chat-row", C); await p.see(".chat-top .channel", "General"); await p.gone(".chat-list.rail"); await p.still(); // its icon folds it up: whole cards again
+  await p.click(".chat-list .chat-row", C); await p.gone(".chat-list.rail"); await p.gone(".channel"); await p.still(); // its icon folds it up: whole cards again, and no tabs instead
+  await p.click(".filters button", "DMs"); await p.gone(".channel"); await p.click(".filters button", "All");
   await p.click(".chat-list .chat-row", C); await p.see(".chat-list.rail .channel", "General"); await p.still();
   await p.click(".chat-list .channel", "Announcements"); await p.see(".chat-title", "Announcements"); await p.see(".chat-list .channel[aria-current=page]", "Announcements");
   await p.size(390, 844, true); await p.see(".chat-top .channel", "General"); assert.equal(await p.run(() => document.querySelectorAll(".chat-list .channel").length), 0, "tabs on a phone");

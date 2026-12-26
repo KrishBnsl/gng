@@ -199,14 +199,15 @@ export class Chat {
 
   /**
    * The gang's chat and its channels: cards under the gang's own in the chat list (which puts them there), or tabs on a
-   * phone and whenever the gang isn't in the list. Redrawn with the list, for what's new.
+   * phone, where the list is away while a chat is open. Redrawn with the list, for what's new.
    */
   renderChannels() {
     if (this.conv.kind === "dm" || this.strip.moving) return; // it's drawn again when the tab is let go
     const gang = this.app.gangOf(this.conv), tabs = this.app.siblings(this.conv);
     const news = new Map();
     this.strip.hidden = tabs.length < 2;
-    if (this.strip.parentElement !== this.hub.parentElement && (narrow() || (!this.strip.isConnected && !this.app.searching))) this.hub.before(this.strip);
+    const inTop = this.strip.parentElement === this.hub.parentElement;
+    if (narrow() && !inTop) this.hub.before(this.strip); else if (!narrow() && inTop) this.strip.remove();
     keepChildren(this.strip, [...tabs.map((v) => {
       const name = v === gang ? "General" : this.app.convName(v), unread = v.id === this.id || !v.unread_count ? "" : v.unread_mentions ? "@" : v.unread_count > 99 ? "99+" : String(v.unread_count), quiet = this.app.isMuted(v);
       const line = v.last_message_id ? this.app.lastLine(v) : "Nothing here yet", when = v.last_message_id ? f.shortWhen(new Date(v.last_message_at)) : "", age = performance.now() - this.bornAt, pop = v.id === this.id && age < 400;

@@ -315,7 +315,7 @@ class App {
         : iconButton("more_vert", `Options for ${this.convName(v)}`, (e) => this.chatMenu(v, e.currentTarget), "chat-more")) };
     };
     // The open gang unfolds: its chat and its channels are cards of their own, and the main chats shrink to icons beside
-    // them. A click on the gang's icon folds it again. (On a phone, and folded, the channels are tabs in the chat.)
+    // them. A click on the gang's icon folds it again. (On a phone the channels are tabs in the chat.)
     const nested = (v) => !narrow() && !this.folded && this.chat?.gangId === v.id && this.channelsOf(v.id).length > 0;
     const title = (text) => ({ key: text, sig: "", build: () => h("h2", text) });
     const asked = (v) => v.kind === "dm" && v.dm_status === "pending" && v.requested_by !== this.be.me;
