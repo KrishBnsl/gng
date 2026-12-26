@@ -50,6 +50,7 @@ inBrowser("stickers: made from a picture, sent, saved from a friend, removed", a
     const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], "me.png", { type: "image/png" }));
     const i = document.querySelector(".picker input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change"));
   });
+  await p.click(".sheet .tonal", "Save"); await p.gone(".sheet");
   await p.click(".pictures button");
   await p.see(".bubble.sticker img:not(.loading)");
   const sent = await lastSeen(p);
@@ -161,8 +162,13 @@ inBrowser("the map: who's where, sharing only the spot, then live, then off", as
   await p.click(".map-more .tonal", "Pin a spot");
   await p.see(".map-hint");
   await p.run(() => { const m = document.querySelector(".map"), b = m.getBoundingClientRect(), at = { bubbles: true, pointerId: 1, clientX: b.x + 60, clientY: b.y + 150 }; m.setPointerCapture = () => {}; m.dispatchEvent(new PointerEvent("pointerdown", at)); m.dispatchEvent(new PointerEvent("pointerup", at)); });
-  await p.fill(".sheet input", "Nescafe"); await p.click(".sheet .primary", "Pin it");
+  await p.fill(".sheet input[type=text]", "Nescafe"); await p.run(() => { const r = document.querySelector(".sheet input[type=range]"); r.value = 140; r.dispatchEvent(new Event("input")); }); await p.see(".sheet", "140 m around"); await p.click(".sheet .primary", "Pin it");
   await p.see(".spot", "Nescafe");
+  await p.click(".map-more .tonal", "Pin where I am");
+  await p.fill(".sheet input[type=text]", "My seat"); await p.click(".sheet .icon-pick [aria-label=Labs]"); await p.click(".sheet .primary", "Pin it");
+  await p.see(".spot", "My seat");
+  assert.deepEqual(await p.run(() => T.server.table("zones").map((z) => [z.name, z.emoji, z.radius_m]).slice(1)), [["Nescafe", "location_on", 140], ["My seat", "science", 60]]);
+  assert.deepEqual(await p.run(() => { const z = T.server.table("zones").at(-1); return [z.lat, z.lng]; }), [28.7506, 77.1163]);
 });
 
 inBrowser("stickers follow the account: to another device and back, and removing them too", async (p) => {
@@ -178,6 +184,7 @@ inBrowser("stickers follow the account: to another device and back, and removing
   await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers");
   await p.see(".pictures button");
   await p.run(async () => { const c = Object.assign(document.createElement("canvas"), { width: 60, height: 60 }); c.getContext("2d").fillRect(0, 0, 30, 60); const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], "b.png", { type: "image/png" })); const i = document.querySelector(".picker input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")); });
+  await p.click(".sheet .tonal", "Save");
   await p.until(() => document.querySelectorAll(".pictures button").length === 2);
   await p.until(async () => { await phone.sync(); return (await phone.all()).length === 2; });
   await p.click(".picker-foot .text", "Remove some");
@@ -196,7 +203,7 @@ inBrowser("without the sticker tables on the server, stickers still work here", 
   await p.run(() => { const from = T.client.from.bind(T.client); T.client.from = (t) => { if (t.startsWith("sticker")) throw new Error("no such table"); return from(t); }; });
   await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers");
   await p.run(async () => { const c = Object.assign(document.createElement("canvas"), { width: 60, height: 60 }); const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], "b.png", { type: "image/png" })); const i = document.querySelector(".picker input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")); });
-  await p.click(".pictures button");
+  await p.click(".sheet .primary", "Save and send");
   await p.see(".bubble.sticker img:not(.loading)");
 });
 

@@ -26,10 +26,16 @@ export async function prepareGif(blob) {
   const tiny = new Uint8Array(await (await jpeg(bitmap, 24, 0.5)).blob.arrayBuffer());
   return { bytes: new Uint8Array(await blob.arrayBuffer()), w: bitmap.width, h: bitmap.height, thumb: btoa(String.fromCharCode(...tiny)) };
 }
+/** Already the size and kind WhatsApp's are. */
+export async function isSticker(file) {
+  if (file.type !== "image/webp" || file.size > 1024 * 1024) return false;
+  const b = await createImageBitmap(file).catch(() => null);
+  return b?.width === 512 && b.height === 512;
+}
 /** A picture as a sticker: 512 px square like WhatsApp's, with its transparency. Ones that already are stickers stay as they are (they may move). */
 export async function makeSticker(file) {
+  if (await isSticker(file)) return file;
   const bitmap = await createImageBitmap(file).catch(() => { throw new Error("Couldn't open that image"); });
-  if (file.type === "image/webp" && bitmap.width === 512 && bitmap.height === 512 && file.size < 1024 * 1024) return file;
   const canvas = h("canvas", { width: 512, height: 512 }), scale = Math.min(496 / bitmap.width, 496 / bitmap.height);
   const g = canvas.getContext("2d"), w = bitmap.width * scale, high = bitmap.height * scale, x = (512 - w) / 2, y = (512 - high) / 2;
   g.imageSmoothingQuality = "high";

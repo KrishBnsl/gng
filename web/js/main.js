@@ -6,8 +6,10 @@ import { browserKeystore } from "./keystore.js";
 import { Chat } from "./chat.js";
 import * as f from "./format.js";
 import * as library from "./library.js";
-import { squareJpeg } from "./media.js";
-import { attempt, avatar, busyButton, confirmSheet, field, friendly, gangAvatar, h, icon, iconButton, keepChildren, mark, menu, sheet, toast } from "./ui.js";
+import { infoPanel } from "./gang.js";
+import { personCard, profileForm, squadPanel } from "./people.js";
+import { GANG_ICONS, iconPick } from "./picks.js";
+import { attempt, avatar, busyButton, confirmSheet, field, friendly, gangAvatar, h, icon, iconButton, keepChildren, longPresses, mark, menu, sheet, toast } from "./ui.js";
 
 const DOWNLOAD = "https://github.com/KrishBnsl/gng/releases/latest";
 const INVITE_BASE = "https://krishbnsl.github.io/gng/join/?c=";
@@ -17,7 +19,7 @@ const params = new URLSearchParams(location.search);
 let invite = f.inviteCode(params.get("join") ?? "");
 
 const saved = JSON.parse(localStorage.getItem("gng:settings") ?? "{}");
-const settings = { theme: "auto", receipts: true, notify: false, ...saved };
+const settings = { theme: "auto", accent: "blue", receipts: true, notify: false, previews: true, reminders: true, ...saved };
 function saveSettings(change) {
   Object.assign(settings, change);
   localStorage.setItem("gng:settings", JSON.stringify(settings));
@@ -26,6 +28,8 @@ function saveSettings(change) {
 function applyTheme() {
   if (settings.theme === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = settings.theme;
+  if (settings.accent === "blue") delete document.documentElement.dataset.accent;
+  else document.documentElement.dataset.accent = settings.accent;
 }
 applyTheme();
 
@@ -92,28 +96,6 @@ function welcome(be) {
 
 const gate = (...children) => { root.className = "gate"; root.replaceChildren(h("main", h("div.brand", mark(), "gng"), ...children)); };
 
-function profileForm(p, onSave, label) {
-  let photo = p?.avatar_url ?? null;
-  const name = h("input", { type: "text", name: "name", maxLength: 40, required: true, value: p?.display_name ?? "", autocomplete: "name" });
-  const username = h("input", { type: "text", name: "username", maxLength: 20, pattern: "[A-Za-z0-9._]{3,20}", value: p?.username ?? "", title: "3 to 20 letters, digits, dots or underscores", placeholder: "Made from your name if left empty" });
-  const status = h("input", { type: "text", name: "status", maxLength: 80, value: p?.status_text ?? "", placeholder: "in the library, do not disturb" });
-  const picture = h("span");
-  const draw = () => picture.replaceChildren(avatar(name.value, photo, p?.id ?? "me", "large"));
-  const file = h("input", { type: "file", accept: "image/*", hidden: true });
-  draw();
-  const save = h("button.primary", { type: "submit" }, label);
-  const form = h("form.stacked", h("div.photo-pick", picture, h("button.tonal", { type: "button", onclick: () => file.click() }, "Choose a photo"), file),
-    field("Name", name), field("Username", username), field("Status", status), h("div.actions", save));
-  form.photoBlob = null;
-  file.onchange = () => attempt(async () => { form.photoBlob = await squareJpeg(file.files[0]); photo = URL.createObjectURL(form.photoBlob); draw(); });
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    save.disabled = true;
-    await attempt(() => onSave({ display_name: name.value.trim(), status_text: status.value.trim() || null, ...(username.value && { username: username.value.toLowerCase() }) }, form.photoBlob));
-    save.disabled = false;
-  };
-  return form;
-}
 async function saveProfile(be, change, photo) {
   if (photo) change.avatar_url = await be.uploadAvatar(photo);
   await be.saveProfile(change);
@@ -123,7 +105,7 @@ async function saveProfile(be, change, photo) {
 async function enter(be) {
   const profile = await be.myProfile();
   if (!profile) {
-    return gate(h("h1", "What should your friends call you?"), profileForm(null, async (p, photo) => {
+    return gate(h("h1", "What should your friends call you?"), profileForm(be, null, async (p, photo) => {
       // The profile has to exist before a photo can belong to it.
       await be.saveProfile(p);
       if (photo) await be.saveProfile({ ...p, avatar_url: await be.uploadAvatar(photo) });
@@ -183,6 +165,9 @@ class App {
     this.convs = [];
     this.channelOrder = new Map();
     this.people = new Map([[profile.id, profile]]);
+    this.pinnedKey = `gng:pinned:${isDemo ? "demo" : be.me}`; // chats kept at the top, on this computer
+    this.pinned = new Set(JSON.parse(localStorage.getItem(this.pinnedKey) ?? "[]"));
+    this.filter = "all";
     this.last = new Map(); // conversation -> its newest message, decrypted
     this.chat = null;
     this.panel = null;
@@ -197,6 +182,7 @@ class App {
       if (e.key === "Enter" && this.searching) this.chatList.querySelector(".chat-row")?.click();
     } });
     this.chatList = h("nav.chat-list", { ariaLabel: "Chats" }, Array.from({ length: 5 }, () => h("i.ghost")));
+    this.filters = h("div.filters", { role: "group", ariaLabel: "Show" });
     this.offline = h("div.offline", { role: "status", hidden: true }, icon("wifi_off"), "Reconnecting…");
     this.main = h("div.main");
     this.side = h("aside.panel", { hidden: true });
@@ -206,12 +192,13 @@ class App {
     root.replaceChildren(h("div.sidebar", h("header", h("div.brand", mark(), "gng"), h("span.grow"),
       iconButton("add_comment", "New chat", (e) => menu(e.currentTarget, [
         ["person_search", "Message someone", () => this.findPeople()], ["group_add", "Start a gang", () => this.newGang()], ["key", "Join with a code", () => this.joinSheet()],
-      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.offline, this.chatList,
+      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.filters, this.offline, this.chatList,
     this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), this.meButton), this.main, this.side);
     this.emptyMain();
     this.closePanel();
     this.calls.addEventListener("change", () => this.onCall(), { signal: this.stopped.signal });
     this.listen();
+    longPresses(this.stopped.signal);
     this.be.start();
     await this.refreshChats();
     addEventListener("hashchange", () => this.route(), { signal: this.stopped.signal });
@@ -220,6 +207,9 @@ class App {
     // Still sharing live from before a reload.
     if (localStorage.getItem(`gng:live:${this.be.me}`)) this.loadMap().then(() => this.sharing.resume(), () => {});
     if (!this.isDemo) attempt(() => this.be.shareHistory());
+    const reminding = setInterval(() => this.remind(), 30_000);
+    this.stopped.signal.addEventListener("abort", () => clearInterval(reminding));
+    this.remind();
     if (invite) { const code = invite; invite = null; history.replaceState(null, "", location.pathname + location.hash); this.previewGang(code); }
   }
 
@@ -281,17 +271,26 @@ class App {
     const row = (v) => {
       const all = [v, ...this.channelsOf(v.id)], last = newest.get(v), count = (list) => list.reduce((n, c) => n + c.unread_count, 0);
       const loud = count(all.filter((c) => !this.isMuted(c))), unread = loud || count(all);
+      const calling = all.map((c) => this.calls.active.get(c.id)).find((c) => c && c.id !== this.calls.current?.id), pinned = this.pinned.has(v.id);
       const open = all.some((c) => c.id === this.chat?.id), muted = this.isMuted(v), when = last.last_message_at ? f.shortWhen(new Date(last.last_message_at)) : "";
       const line = (last === v ? "" : this.convName(last) + " · ") + this.lastLine(last), tagged = all.some((c) => c.unread_mentions > 0), face = this.person(v.other_user_id)?.avatar_url ?? v.photo_url;
-      return { key: v.id, sig: JSON.stringify([open, this.convName(v), muted, when, line, tagged, loud, unread, face, v.emoji]), build: () => h("a.chat-row", { href: "#c=" + v.id, class: open ? "open" : "" }, this.convAvatar(v),
-        h("span.chat-text", h("span", h("strong", this.convName(v)), muted && icon("notifications_off", "Muted"), h("time", when)),
-          h("span", h("span.last-line", line), tagged && h("b.badge", "@"), unread > 0 && h("b.badge", { class: loud ? "" : "quiet" }, unread > 99 ? "99+" : String(unread))))) };
+      return { key: v.id, sig: JSON.stringify([open, this.convName(v), muted, when, line, tagged, loud, unread, face, v.emoji, calling?.id, pinned]), build: () => h("div.chat-item", { oncontextmenu: (e) => { e.preventDefault(); this.chatMenu(v, e.clientX || e.clientY ? { getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) } : e.currentTarget); } }, h("a.chat-row", { href: "#c=" + v.id, class: open ? "open" : "" }, this.convAvatar(v),
+        h("span.chat-text", h("span", h("strong", this.convName(v)), muted && icon("notifications_off", "Muted"), pinned && icon("push_pin_fill", "Pinned"), h("time", when)),
+          h("span", h("span.last-line", line), tagged && h("b.badge", "@"), unread > 0 && h("b.badge", { class: loud ? "" : "quiet" }, unread > 99 ? "99+" : String(unread))))),
+      calling ? h("button.primary.join", { type: "button", ariaLabel: `Join the call in ${this.convName(v)}`, onclick: () => attempt(() => this.call(this.convs.find((c) => c.id === calling.group_id), calling.video)) }, icon(calling.video ? "videocam" : "call"), "Join")
+        : iconButton("more_vert", `Options for ${this.convName(v)}`, (e) => this.chatMenu(v, e.currentTarget), "chat-more")) };
     };
     const title = (text) => ({ key: text, sig: "", build: () => h("h2", text) });
     const asked = (v) => v.kind === "dm" && v.dm_status === "pending" && v.requested_by !== this.be.me;
     const top = [...newest.keys()].sort((a, b) => Date.parse(newest.get(b).last_message_at) - Date.parse(newest.get(a).last_message_at));
-    const requests = top.filter(asked), chats = top.filter((v) => !asked(v));
+    const kinds = { all: () => true, unread: (v) => [v, ...this.channelsOf(v.id)].some((c) => c.unread_count), gangs: (v) => v.kind === "gang", dms: (v) => v.kind === "dm" };
+    const requests = top.filter(asked), mine = top.filter((v) => !asked(v)), waiting = mine.filter(kinds.unread).length;
+    const chats = mine.filter(kinds[this.filter]).sort((a, b) => this.pinned.has(b.id) - this.pinned.has(a.id)); // stable: newest first within each part
+    this.filters.hidden = !mine.length;
+    keepChildren(this.filters, [["all", "All"], ["unread", waiting ? `Unread ${waiting}` : "Unread"], ["gangs", "Gangs"], ["dms", "DMs"]].map(([id, label]) => ({ key: id, sig: label + (id === this.filter),
+      build: () => h("button", { type: "button", ariaPressed: String(id === this.filter), onclick: () => { this.filter = id; this.drawChats(); } }, label) })));
     keepChildren(this.chatList, [...(requests.length ? [title("Message requests"), ...requests.map(row), title("Chats")] : []), ...chats.map(row),
+      ...(mine.length && !chats.length ? [{ key: "none" + this.filter, sig: "", build: () => h("p.note", { unread: "You're all caught up", gangs: "No gangs yet", dms: "No direct messages yet" }[this.filter]) }] : []),
       ...(this.convs.length ? [] : [{ key: "empty", sig: "", build: () => h("div.empty", h("p", "No chats yet. Start a gang, or join one with a code from a friend."),
         h("button.primary", { type: "button", onclick: () => this.newGang() }, "Start a gang"), h("button.tonal", { type: "button", onclick: () => this.joinSheet() }, "Join with a code")) }])]);
     const unread = this.convs.filter((v) => !this.isMuted(v)).reduce((n, v) => n + v.unread_count, 0);
@@ -301,6 +300,26 @@ class App {
   clearUnread(id) {
     const v = this.convs.find((x) => x.id === id);
     if (v && (v.unread_count || v.unread_mentions)) { v.unread_count = v.unread_mentions = 0; this.drawChats(); }
+  }
+
+  chatMenu(v, anchor) {
+    const pinned = this.pinned.has(v.id), all = [v, ...this.channelsOf(v.id)];
+    menu(anchor, [
+      ["push_pin", pinned ? "Unpin" : "Pin to top", () => {
+        if (pinned) this.pinned.delete(v.id); else this.pinned.add(v.id);
+        localStorage.setItem(this.pinnedKey, JSON.stringify([...this.pinned]));
+        this.drawChats();
+      }],
+      all.some((c) => c.unread_count) && ["done_all", "Mark as read", () => attempt(async () => {
+        for (const c of all) if (c.unread_count) { await this.be.markSeen(c.id, c.last_message_id, settings.receipts ? c.last_message_id : null); this.clearUnread(c.id); }
+      })],
+      this.isMuted(v) ? ["notifications", "Unmute", () => this.setMute(v, null)] : ["notifications_off", "Mute", () => this.muteMenu(anchor, (until) => this.setMute(v, until))],
+    ]);
+  }
+  setMute(v, until) { return attempt(async () => { await this.be.mute(v.id, until); await this.refreshChats(); if (this.panel === "info") this.refreshPanel(); }); }
+  muteMenu(anchor, mute) {
+    const hours = (n) => new Date(Date.now() + n * 3600_000).toISOString();
+    menu(anchor, [["schedule", "For 8 hours", () => mute(hours(8))], ["today", "For a week", () => mute(hours(168))], ["notifications_off", "Until I turn it back on", () => mute(hours(24 * 3650))]]);
   }
 
   onSearch() {
@@ -352,14 +371,22 @@ class App {
     this.emptyMain();
     this.drawChats();
   }
-  async message(p) {
-    await attempt(async () => {
+  /** Opens my chat with someone. True if that worked. */
+  message(p) {
+    return attempt(async () => {
       const g = await this.be.openDm(p.id);
       if (!this.people.has(p.id)) this.people.set(p.id, p);
       await this.refreshChats();
       this.open(g.id);
+      return g.id;
     });
   }
+  async callPerson(p, video) {
+    const id = await this.message(p), v = this.convs.find((x) => x.id === id);
+    if (v) await attempt(() => this.call(v, video));
+  }
+  /** [known] is what the open chat's member list says: newer, and all there is for people I share no gang with. */
+  openPerson(id, known) { const p = { ...this.person(id), ...known, id }; if (p.display_name) personCard(this, p); }
   async afterRequest(id, accepted) {
     await this.refreshChats();
     this.closeChat();
@@ -376,6 +403,7 @@ class App {
   /** The call screen is only loaded once there's a call. */
   async onCall() {
     this.chat?.renderCall();
+    this.drawChats();
     if (!this.calls.current || this.callScreen) return;
     this.callScreen = import("./call-view.js").then(({ callView }) => { this.closeCallScreen = this.stopped.signal.aborted ? null : callView(this, this.calls); });
     await attempt(() => this.callScreen);
@@ -389,7 +417,7 @@ class App {
     if (this.calls.current && this.calls.current !== before) this.notifyCall(v, row);
   }
   notifyCall(v, row) {
-    if (!settings.notify || this.isDemo || !document.hidden || !globalThis.Notification || Notification.permission !== "granted") return;
+    if (!this.mayNotify || !document.hidden) return;
     const n = new Notification(this.fullName(v), { body: `${row.video ? "Video" : "Voice"} call`, tag: "call", icon: "icon.svg", requireInteraction: true });
     n.onclick = () => { focus(); n.close(); };
     this.calls.addEventListener("change", () => this.calls.current?.phase === "ringing" || n.close(), { signal: this.stopped.signal });
@@ -419,7 +447,7 @@ class App {
       if (this.last.get(m.groupId)?.id === m.id) { this.last.set(m.groupId, m); this.drawChats(); }
       if (this.chat?.id === m.groupId) this.chat.onChanged(m);
     });
-    const here = (row) => this.chat?.id === row.group_id && this.chat;
+    const here = (row) => (this.chat?.id === row.group_id ? this.chat : null);
     on("reaction", async (row) => { const c = here(row); if (c) c.setSmall(c.reactions, row.message_id, row.user_id, await this.be.openReaction(row)); });
     on("vote", async (row) => {
       const c = here(row);
@@ -428,8 +456,8 @@ class App {
     });
     on("receipt", (row) => { here(row)?.onReceipt(row); if (row.user_id === this.be.me && !here(row)) this.refreshSoon(); });
     on("pin", (row) => here(row)?.refreshPins());
-    on("group", () => this.refreshSoon());
-    on("plan", (row) => { if (this.chat?.gangId === row.group_id && this.panel === "plans") this.refreshPanel(); });
+    on("group", (row) => { this.refreshSoon(); if (row.id && [this.chat?.id, this.chat?.gangId].includes(row.id)) return this.chat.refreshAccess().then(() => this.panel === "info" && this.refreshPanel()); });
+    on("plan", (row) => { this.plannedAt = 0; if (this.chat?.gangId === row.group_id && this.panel === "plans") this.refreshPanel(); });
     on("note", (row) => { if (this.chat?.gangId === row.group_id && this.panel === "notes") this.refreshPanel(); });
     on("call", (row) => this.onCallRow(row));
     // A key we were missing may have arrived: try the locked messages again.
@@ -462,7 +490,7 @@ class App {
     this.caughtUp = Date.now();
     try {
       if (!await this.be.stillLinked()) return this.relink();
-      await Promise.all([this.refreshChats(), this.chat?.refresh()]);
+      await Promise.all([this.refreshChats(), this.chat?.refresh(), this.chat?.refreshAccess()]);
       if (!this.isDemo) await this.be.shareHistory();
     } catch (e) {
       console.warn(e.message);
@@ -489,11 +517,26 @@ class App {
     location.hash = "";
   }
 
+  get mayNotify() { return settings.notify && !this.isDemo && !!globalThis.Notification && Notification.permission === "granted"; }
   notify(v, m, row) {
-    if (!settings.notify || this.isDemo || !document.hidden || m.userId === this.be.me || !globalThis.Notification || Notification.permission !== "granted") return;
+    if (!this.mayNotify || !document.hidden || m.userId === this.be.me) return;
     if (this.isMuted(v) && !row.mentions?.includes(this.be.me)) return;
-    const n = new Notification(this.fullName(v), { body: this.lastLine(v), tag: v.id, icon: "icon.svg" });
+    const n = new Notification(this.fullName(v), { body: settings.previews ? this.lastLine(v) : row.mentions?.includes(this.be.me) ? "You were mentioned" : "New message", tag: v.id, icon: "icon.svg" });
     n.onclick = () => { focus(); this.open(v.id); n.close(); };
+  }
+  /** Plans you're in on and tomorrow's exams, while gng is open; the phone app reminds you when it's not. */
+  async remind() {
+    if (!this.mayNotify || !settings.reminders) return;
+    try {
+      if (Date.now() - (this.plannedAt ?? 0) > 10 * 60_000) { this.plannedAt = Date.now(); this.ahead = await this.be.upcoming(this.convs.filter((v) => v.kind === "gang").map((v) => v.id)); }
+      const key = `gng:reminded:${this.be.me}`, before = JSON.parse(localStorage.getItem(key) ?? "[]"); // shared, so two tabs don't both say it
+      const due = f.reminders(this.ahead, this.be.me).filter((r) => !before.includes(r.id));
+      if (due.length) localStorage.setItem(key, JSON.stringify([...before, ...due.map((r) => r.id)].slice(-50)));
+      for (const r of due) {
+        const n = new Notification(r.title, { body: r.text, tag: r.id, icon: "icon.svg" });
+        n.onclick = () => { focus(); this.open(r.group); n.close(); };
+      }
+    } catch (e) { console.warn("reminders:", e.message); }
   }
   onSent(m) {
     this.last.set(m.groupId, m);
@@ -511,8 +554,8 @@ class App {
     this.side.hidden = false;
     root.classList.add("with-panel");
     root.classList.toggle("with-map", which === "map");
-    const tabs = which !== "info" && h("div.segments.panel-tabs", { role: "group", ariaLabel: "Show" }, [["plans", "Plans"], ["notes", "Notes"], ["classes", "Classes"], ["map", "Map"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(id === which), onclick: () => this.togglePanel(id, true) }, label)));
-    this.side.replaceChildren(h("header", h("h2", { info: "Chat info", plans: "Plans and exams", notes: "Shared notes", classes: "Classes", map: "Campus map" }[which]), iconButton("close", "Close", () => this.closePanel())),
+    const tabs = which !== "info" && h("div.segments.panel-tabs", { role: "group", ariaLabel: "Show" }, [["plans", "Plans"], ["squad", "Squad"], ["notes", "Notes"], ["classes", "Classes"], ["map", "Map"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(id === which), onclick: () => this.togglePanel(id, true) }, label)));
+    this.side.replaceChildren(h("header", h("h2", { info: "Chat info", plans: "Plans and exams", squad: "Squad", notes: "Notes and exams", classes: "Classes", map: "Campus map" }[which]), iconButton("close", "Close", () => this.closePanel())),
       ...(tabs ? [tabs] : []), this.panelBody = h("div.panel-body", h("p.note", "Loading…")));
     this.refreshPanel();
   }
@@ -531,89 +574,8 @@ class App {
       if (map && this.panelBody === panelBody && this.panel && !this.map) { this.map = map.mapPanel(this, chat); panelBody.replaceChildren(this.map.el); }
       return;
     }
-    const body = await attempt(async () => (panel === "plans" ? this.plansPanel(chat) : panel === "info" ? this.infoPanel(chat) : (await import("./study.js"))[panel === "notes" ? "notesPanel" : "classesPanel"](this, chat)));
+    const body = await attempt(async () => (panel === "plans" ? (await import("./plans.js")).plansPanel(this, chat) : panel === "info" ? infoPanel(this, chat) : panel === "squad" ? squadPanel(this, chat) : (await import("./study.js"))[panel === "notes" ? "notesPanel" : "classesPanel"](this, chat)));
     if (body && this.chat === chat && this.panelBody === panelBody) panelBody.replaceChildren(...body.flat(3).filter(Boolean));
-  }
-
-  async infoPanel(chat) {
-    const v = this.convs.find((x) => x.id === chat.id) ?? chat.conv;
-    const members = await this.be.members(v.id);
-    const muted = this.isMuted(v);
-    const action = (i, label, run, danger) => h("button.list-item", { type: "button", class: danger ? "bad" : "", onclick: run }, icon(i), label);
-    const mute = (until) => attempt(async () => { await this.be.mute(v.id, until); await this.refreshChats(); this.refreshPanel(); });
-    const hours = (n) => new Date(Date.now() + n * 3600_000).toISOString();
-    return [
-      h("div.hero", this.convAvatar(v), h("h3", this.convName(v)), v.kind === "dm" ? h("p.muted", this.person(v.other_user_id)?.username ? "@" + this.person(v.other_user_id).username : "") : v.parent_id && h("p.muted", this.gangOf(v).name)),
-      v.kind === "channel" && !v.announcements && chat.canMake && action("edit", "Rename", () => this.channelSheet(chat, v)),
-      v.kind === "gang" && action("person_add", "Invite people", () => this.inviteSheet(v)),
-      muted ? action("notifications", "Unmute", () => mute(null))
-        : h("button.list-item", { type: "button", onclick: (e) => menu(e.currentTarget, [["schedule", "For 8 hours", () => mute(hours(8))], ["today", "For a week", () => mute(hours(168))], ["notifications_off", "Until I turn it back on", () => mute(hours(24 * 3650))]]) }, icon("notifications_off"), "Mute"),
-      v.kind === "dm" && action("verified_user", "Verify encryption", async () => {
-        const code = await attempt(() => this.be.safetyCode(v.other_user_id));
-        sheet("Safety code", () => code ? [h("p", `Compare this with ${this.convName(v)}, in person or on a call. If it matches on both sides, nobody is listening in.`), h("p.code", code)] : [h("p", "They haven't opened gng since encryption came in, so there's no code yet.")]);
-      }),
-      v.kind !== "dm" && [h("h4", members.length === 1 ? "1 member" : `${members.length} members`), members.map((m) => {
-        const mine = m.user_id === this.be.me;
-        return h("button.person", { type: "button", disabled: mine, onclick: () => this.message(m.profiles) }, avatar(m.profiles.display_name, m.profiles.avatar_url, m.user_id),
-          h("span", h("strong", mine ? "You" : m.profiles.display_name), h("small", [m.role === "admin" && "Admin", m.profiles.status_text].filter(Boolean).join(" · "))));
-      }), v.kind === "channel" ? chat.isAdmin && !v.announcements && action("delete", "Delete channel", () => confirmSheet(`Delete #${v.name}?`, "Its messages are gone for everyone, for good.", "Delete",
-        () => attempt(async () => { await this.be.deleteChannel(v.id); this.open(v.parent_id); await this.refreshChats(); })), true) : action("logout", "Leave gang", () => confirmSheet(`Leave ${v.name}?`, "You won't get its messages any more. You need an invite to come back.", "Leave",
-        () => attempt(async () => { await this.be.leave(v.id); this.closeChat(); await this.refreshChats(); })), true)],
-    ];
-  }
-
-  async plansPanel(chat) {
-    const [plans, exams] = await Promise.all([this.be.plans(chat.gangId), this.be.exams(chat.gangId)]);
-    const icons = { lunch: "restaurant", snacks: "bakery_dining", outing: "directions_car", study: "menu_book", other: "event" };
-    const answers = [["in", "I'm in"], ["maybe", "Maybe"], ["out", "Can't"]];
-    const today = new Date(); today.setHours(0, 0, 0, 0);
-    return [
-      h("div.actions.start", h("button.primary", { type: "button", onclick: () => this.newPlan(chat) }, "New plan"), h("button.tonal", { type: "button", onclick: () => this.newExam(chat) }, "Add exam")),
-      !plans.length && !exams.length && h("p.note", "Nothing coming up. Suggest lunch?"),
-      plans.map((p) => {
-        const at = new Date(p.starts_at), mine = p.rsvps.find((r) => r.user_id === this.be.me)?.answer;
-        const going = p.rsvps.filter((r) => r.answer === "in").map((r) => chat.name(r.user_id).split(" ")[0]);
-        return h("article.plan", h("div", icon(icons[p.kind] ?? "event"), h("span", h("strong", p.title), h("small", "by " + chat.name(p.created_by))),
-          p.created_by === this.be.me && iconButton("delete", "Delete plan", () => confirmSheet("Delete this plan?", "It disappears for everyone.", "Delete", () => attempt(async () => { await this.be.deletePlan(p.id); this.refreshPanel(); })))),
-        h("p", `${f.day(at)}, ${f.time(at)}`, p.place && " · " + p.place), p.note && h("p.muted", p.note),
-        h("div.segments", { role: "group", ariaLabel: "Are you coming?" }, answers.map(([a, label]) => h("button", { type: "button", ariaPressed: String(mine === a), onclick: () => attempt(async () => { await this.be.rsvp(p, a); this.refreshPanel(); }) }, label))),
-        h("small", going.length ? "Going: " + going.join(", ") : "Nobody's in yet"));
-      }),
-      exams.length > 0 && h("h4", "Exams"),
-      exams.map((x) => {
-        const date = new Date(x.exam_date + "T00:00"), days = Math.round((date - today) / 86400_000);
-        return h("article.exam", { class: days <= 2 ? "soon" : "" }, h("strong", days < 0 ? "Yesterday" : days === 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`), h("span", x.subject), h("small", f.day(date)));
-      }),
-    ];
-  }
-  newPlan(chat) {
-    sheet("New plan", (close) => {
-      const at = new Date(Date.now() + 3600_000); at.setMinutes(0, 0, 0);
-      const local = new Date(at - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-      const kind = h("select", { name: "kind" }, [["lunch", "Lunch"], ["snacks", "Snacks"], ["outing", "Outing"], ["study", "Study"], ["other", "Something else"]].map(([v, l]) => h("option", { value: v }, l)));
-      const title = h("input", { type: "text", maxLength: 80, required: true, placeholder: "Lunch together?" });
-      const place = h("input", { type: "text", maxLength: 80, placeholder: "Mic Mac" });
-      const when = h("input", { type: "datetime-local", required: true, value: local });
-      const note = h("input", { type: "text", maxLength: 280 });
-      return h("form.stacked", { onsubmit: (e) => {
-        e.preventDefault();
-        attempt(async () => {
-          await this.be.addPlan({ group_id: chat.gangId, kind: kind.value, title: title.value.trim(), place: place.value.trim() || null, note: note.value.trim() || null, starts_at: new Date(when.value).toISOString() });
-          close(); this.refreshPanel();
-        });
-      } }, field("What", title), field("Kind", kind), field("When", when), field("Where", place), field("Note", note), h("div.actions", h("button.primary", { type: "submit" }, "Send it to the gang")));
-    });
-  }
-  newExam(chat) {
-    sheet("Add exam", (close) => {
-      const subject = h("input", { type: "text", maxLength: 60, required: true, placeholder: "Operating Systems" });
-      const kind = h("select", [["midterm", "Midsem"], ["endterm", "Endsem"], ["quiz", "Quiz"], ["lab", "Lab"], ["other", "Other"]].map(([v, l]) => h("option", { value: v }, l)));
-      const date = h("input", { type: "date", required: true });
-      return h("form.stacked", { onsubmit: (e) => {
-        e.preventDefault();
-        attempt(async () => { await this.be.addExam({ group_id: chat.gangId, subject: subject.value.trim(), kind: kind.value, exam_date: date.value }); close(); this.refreshPanel(); });
-      } }, field("Subject", subject), field("Kind", kind), field("Date", date), h("div.actions", h("button.primary", { type: "submit" }, "Add exam")));
-    });
   }
 
   // --- channels ---
@@ -657,14 +619,10 @@ class App {
   newGang() {
     sheet("Start a gang", (close) => {
       const name = h("input", { type: "text", maxLength: 40, required: true, placeholder: "Hostel H4 Maggi Club" });
-      const names = ["groups", "restaurant", "coffee", "local_pizza", "school", "computer", "sports_cricket", "sports_esports", "music_note", "rocket_launch", "celebration", "bolt"];
-      let chosen = names[0];
-      const icons = h("div.icon-pick", { role: "radiogroup", ariaLabel: "Icon" }, names.map((n) => h("button", { type: "button", role: "radio", ariaLabel: n.replaceAll("_", " "), ariaChecked: String(n === chosen), onclick: (e) => {
-        chosen = n; for (const b of icons.children) b.ariaChecked = String(b === e.currentTarget);
-      } }, icon(n))));
+      const icons = iconPick(GANG_ICONS);
       return h("form.stacked", { onsubmit: (e) => {
         e.preventDefault();
-        attempt(async () => { const g = await this.be.createGang(name.value.trim(), chosen); close(); await this.refreshChats(); this.open(g.id); this.inviteSheet(g); });
+        attempt(async () => { const g = await this.be.createGang(name.value.trim(), icons.value); close(); await this.refreshChats(); this.open(g.id); this.inviteSheet(g); });
       } }, field("Name", name), icons, h("div.actions", h("button.primary", { type: "submit" }, "Start gang")));
     });
   }
@@ -672,7 +630,7 @@ class App {
     const link = INVITE_BASE + v.invite_code, box = h("div.qr-box");
     attempt(async () => box.append(await qr(link)));
     sheet("Invite people", () => [h("p", "Friends scan this with their phone's camera, open the link, or type the code in gng."), box, h("p.code", v.invite_code),
-      h("div.actions", h("button.primary", { type: "button", onclick: () => attempt(async () => { await navigator.clipboard.writeText(link); toast("Link copied"); }) }, "Copy link"))]);
+      h("div.actions", h("button.tonal", { type: "button", onclick: () => attempt(async () => { await navigator.clipboard.writeText(v.invite_code); toast("Code copied"); }) }, "Copy code"), h("button.primary", { type: "button", onclick: () => attempt(async () => { await navigator.clipboard.writeText(link); toast("Link copied"); }) }, "Copy link"))]);
   }
   joinSheet() {
     sheet("Join a gang", (close) => {
@@ -704,7 +662,7 @@ class App {
         return h("label.switch", h("span", h("strong", label), h("small", detail)), box);
       };
       return [
-        profileForm(this.profile, async (p, photo) => {
+        profileForm(this.be, this.profile, async (p, photo) => {
           await saveProfile(this.be, p, photo);
           this.profile = await this.be.myProfile();
           this.people.set(this.be.me, this.profile);
@@ -715,13 +673,20 @@ class App {
         h("div.segments", { role: "group", ariaLabel: "Theme" }, [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]].map(([v, label]) => h("button", { type: "button", ariaPressed: String(settings.theme === v), onclick: (e) => {
           saveSettings({ theme: v }); for (const b of e.currentTarget.parentNode.children) b.ariaPressed = String(b === e.currentTarget);
         } }, label))),
+        h("div.accents", { role: "radiogroup", ariaLabel: "Theme colour" }, ["blue", "green", "purple", "orange", "pink"].map((v) => h("button", { type: "button", role: "radio", "data-accent": v, title: v[0].toUpperCase() + v.slice(1), ariaLabel: v[0].toUpperCase() + v.slice(1), ariaChecked: String(settings.accent === v), onclick: (e) => {
+          saveSettings({ accent: v }); for (const b of e.currentTarget.parentNode.children) b.ariaChecked = String(b === e.currentTarget);
+        } }, icon("check")))),
         h("h3", "Notifications and privacy"),
         toggle("Notify me on this computer", "While gng is open in a tab", "notify", async () => {
           const ok = globalThis.Notification && await Notification.requestPermission() === "granted";
           if (!ok) toast("Allow notifications for this site in your browser first");
           return ok;
         }),
+        toggle("Message previews", "Show who said what in notifications", "previews"),
+        toggle("Plan and exam reminders", "Before plans you're in on, and the evening before exams. Needs notifications on", "reminders"),
         toggle("Send read receipts", "When off, people see Delivered but not Read", "receipts"),
+        h("h3", "About"),
+        h("p.muted", "Messages, photos, votes and reactions are end-to-end encrypted: only the people in a chat can read them. Plans, notes, classes, lunches and profiles aren't, but only your gangs see them."),
         h("p.muted", "On your phone, gng also rings and notifies you when it's closed. ", h("a", { href: DOWNLOAD, target: "_blank", rel: "noopener" }, "Get gng for Android")),
         !this.isDemo && h("div.actions", h("button.danger", { type: "button", onclick: () => {
           close();

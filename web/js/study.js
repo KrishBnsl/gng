@@ -1,5 +1,6 @@
 // The side panel's shared notes and classes.
 import * as f from "./format.js";
+import { examCard, newExam } from "./plans.js";
 import { attempt, avatar, busyButton, confirmSheet, field, h, icon, iconButton, sheet, toast } from "./ui.js";
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -7,8 +8,10 @@ const webLink = (u) => { try { return /^https?:$/.test(new URL(u).protocol) ? ne
 
 // --- notes ---------------------------------------------------------------------------------------------
 
+let picked = null; // the exam whose notes are showing, kept while the panel redraws
 export async function notesPanel(app, chat) {
-  const notes = await app.be.notes(chat.gangId), me = app.be.me;
+  const [everything, exams] = await Promise.all([app.be.notes(chat.gangId), app.be.exams(chat.gangId)]), me = app.be.me;
+  const exam = exams.find((x) => x.id === picked), notes = exam ? everything.filter((n) => n.exam_id === exam.id) : everything;
   const subjects = Map.groupBy ? Map.groupBy(notes, (n) => n.subject) : notes.reduce((m, n) => m.set(n.subject, [...(m.get(n.subject) ?? []), n]), new Map());
   const open = (n) => attempt(async () => {
     const url = await app.be.noteUrl(n);
@@ -23,15 +26,19 @@ export async function notesPanel(app, chat) {
     h("button.vote", { type: "button", ariaPressed: String(voted), ariaLabel: `Helpful, ${n.votes.length}`, title: "Helpful", onclick: () => attempt(async () => { await app.be.voteNote(n, !voted); app.refreshPanel(); }) },
       icon(voted ? "thumb_up_fill" : "thumb_up"), String(n.votes.length)));
   };
+  const count = (x) => { const n = everything.filter((y) => y.exam_id === x.id).length; return n === 1 ? "1 note" : `${n} notes`; };
   return [
-    h("div.actions.start", h("button.primary", { type: "button", onclick: () => addNote(app, chat) }, "Add a note")),
-    !notes.length && h("p.note", "Nothing here yet. Add notes, past papers or a link worth keeping."),
+    h("div.actions.start", h("button.primary", { type: "button", onclick: () => addNote(app, chat, exams, exam) }, "Add a note"), h("button.tonal", { type: "button", onclick: () => newExam(app, chat) }, "Add exam")),
+    exams.length > 0 && h("div.exams", exams.map((x) => examCard(x, { more: count(x), picked: x === exam, onclick: () => { picked = x === exam ? null : x.id; app.refreshPanel(); } }))),
+    exam && h("p.showing", `Notes for ${exam.subject}`, h("button.text", { type: "button", onclick: () => { picked = null; app.refreshPanel(); } }, "Show all")),
+    !notes.length && h("p.note", exam ? "No notes for this exam yet. Be the hero." : "Nothing here yet. Add notes, past papers or a link worth keeping."),
     [...subjects].map(([subject, list]) => [h("h4", subject), list.sort((a, b) => b.votes.length - a.votes.length).map(row)]),
   ];
 }
-function addNote(app, chat) {
+function addNote(app, chat, exams, exam) {
   sheet("Add a note", (close) => {
-    const subject = h("input", { type: "text", maxLength: 60, required: true, placeholder: "Data Structures" });
+    const subject = h("input", { type: "text", maxLength: 60, required: true, placeholder: "Data Structures", value: exam?.subject ?? "" });
+    const forExam = h("select", { name: "exam", onchange: () => { subject.value ||= exams.find((x) => x.id === forExam.value)?.subject ?? ""; } }, h("option", { value: "" }, "General"), exams.map((x) => h("option", { value: x.id, selected: x === exam }, `${x.subject}, ${f.dateLabel(x.exam_date)}`)));
     const title = h("input", { type: "text", maxLength: 100, required: true, placeholder: "Unit 3 handwritten notes" });
     const link = h("input", { type: "url", maxLength: 2000, placeholder: "Drive, YouTube or any link" });
     const chosen = h("span.muted", "No file chosen");
@@ -43,11 +50,11 @@ function addNote(app, chat) {
       if (!file.files[0] && !url) return toast("Add a link or choose a file");
       save.disabled = true;
       await attempt(async () => {
-        await app.be.addNote({ group: chat.gangId, subject: subject.value.trim(), title: title.value.trim(), ...(file.files[0] ? { file: file.files[0] } : { link: url }) });
+        await app.be.addNote({ group: chat.gangId, subject: subject.value.trim(), title: title.value.trim(), exam: forExam.value || null, ...(file.files[0] ? { file: file.files[0] } : { link: url }) });
         close(); app.refreshPanel();
       });
       save.disabled = false;
-    } }, field("Subject", subject), field("Title", title), field("Link", link),
+    } }, exams.length > 0 && field("For", forExam), field("Subject", subject), field("Title", title), field("Link", link),
     h("div.photo-pick", h("button.tonal", { type: "button", onclick: () => file.click() }, "Or choose a file"), chosen, file),
     h("p.muted", "Everyone in this chat can open it. Unlike messages, notes aren't end-to-end encrypted."), h("div.actions", save));
   });

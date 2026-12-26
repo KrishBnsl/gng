@@ -153,7 +153,10 @@ for (const width of [340, 400, 700, 1000]) {
     await fits("chat");
     await p.click("[aria-label='Search this chat']"); await fits("search"); await p.key("Escape");
     await p.click("[aria-label='Plans and exams']"); await p.see(".panel"); await fits("plans");
-    await p.click(".panel .primary"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
+    await p.click(".kinds button", "Lunch"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
+    await p.click(".panel .tonal", "What I ate"); await fits("lunch"); await p.click(".sheet [aria-label=Close]");
+    for (const tab of ["Squad", "Notes", "Classes", "Map"]) { await p.click(".panel-tabs button", tab); await p.gone(".panel .note", "Loading"); await fits(tab); }
+    await p.click(".panel-tabs button", "Squad"); await p.click(".panel .person", "Asha Rao"); await fits("card"); await p.click(".sheet [aria-label=Close]");
     await p.click(".panel [aria-label=Close]");
     if (width < 760) { await p.gone(".sidebar"); await p.click(".back"); await p.see(".sidebar"); } else await p.see(".sidebar");
     await p.click(".my-button"); await fits("settings");

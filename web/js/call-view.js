@@ -64,12 +64,14 @@ export function callView(app, calls) {
     if (now.length !== grid.children.length || now.some((n, i) => n !== grid.children[i])) grid.replaceChildren(...now);
     grid.dataset.n = Math.min(now.length, 5);
     mine.hidden = !c.camera;
+    mine.classList.toggle("mirror", c.mirrored);
     const over = c.phase === "ended";
     bar.replaceChildren(
       round(c.mic ? "mic" : "mic_off", c.mic ? "Mute" : "Unmute", () => c.toggleMic(), c.mic ? "" : "off"),
       round(c.camera ? "videocam" : "videocam_off", c.camera ? "Turn camera off" : "Turn camera on", () => attempt(() => c.toggleCamera()), c.camera ? "" : "off"),
+      ...(c.camera && c.cameras > 1 ? [round("cameraswitch", "Switch camera", () => attempt(() => c.flipCamera()))] : []),
       round("call_end", "Hang up", () => c.hangUp(), "end"));
-    for (const b of bar.children) b.disabled = over;
+    for (const b of bar.children) b.disabled = over || (c.flipping && b.title === "Switch camera");
   }
   calls.addEventListener("change", draw);
   draw();

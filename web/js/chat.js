@@ -4,6 +4,7 @@ import * as f from "./format.js";
 import { openCamera } from "./camera.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
+import { viewPhoto } from "./viewer.js";
 import { prepareGif, preparePhoto, record, stopPlayback, voicePlayer } from "./media.js";
 
 const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "💀"];
@@ -85,10 +86,7 @@ export class Chat {
     const [members, group] = await Promise.all([this.be.members(this.id), this.be.group(this.id)]);
     // Deleted while it was opening: the refreshed list takes us back to the gang.
     if (!group) return this.app.refreshSoon();
-    this.members = members;
-    this.group = group;
-    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.isAdmin);
-    if (this.conv.kind !== "dm") this.canMake = this.isAdmin || (this.conv.parent_id ? await this.be.group(this.conv.parent_id) : group).edit_permission !== "admins";
+    await this.setAccess(members, group);
     this.renderChannels();
     this.renderCall();
     this.renderTitle();
@@ -110,6 +108,25 @@ export class Chat {
     this.closePicker?.();
     this.closeCamera?.();
     stopPlayback();
+  }
+
+  /** Who's here, and what I may do. */
+  async setAccess(members, group) {
+    const gang = this.conv.parent_id ? await this.be.group(this.conv.parent_id) : group;
+    this.members = members;
+    this.group = group;
+    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.isAdmin);
+    if (this.conv.kind !== "dm") this.canMake = this.isAdmin || gang?.edit_permission !== "admins";
+  }
+  /** After an admin changed something. The message box is only redrawn if I may write now, or no longer. */
+  async refreshAccess() {
+    if (!this.settled) return;
+    const [members, group] = await Promise.all([this.be.members(this.id), this.be.group(this.id)]), could = this.canSend;
+    if (!group || this.closed) return;
+    await this.setAccess(members, group);
+    Object.assign(this.conv, { name: group.name, emoji: group.emoji, photo_url: group.photo_url });
+    this.renderTitle(); this.renderChannels(); this.render();
+    if (could !== this.canSend) { this.renderCall(); this.renderComposer(); }
   }
 
   renderTitle() {
@@ -343,11 +360,17 @@ export class Chat {
       e.preventDefault();
       more({ getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) });
     };
+    // Two quick taps are a heart, as in the app. A mouse selects a word that way, so only for fingers.
+    let tapped = -Infinity;
+    body.addEventListener("pointerup", (e) => {
+      if (e.pointerType !== "touch" || !usable || e.target.closest("a, button")) return;
+      if (e.timeStamp - tapped < 300) { tapped = -Infinity; this.react(m, REACTIONS[0]); } else tapped = e.timeStamp;
+    });
     const counts = new Map();
     for (const [, emoji] of reactions) counts.set(emoji, (counts.get(emoji) ?? 0) + 1);
     const own = this.reactions.get(m.id)?.get(this.be.me);
     return h("div.row", { class: [mine ? "mine" : "", first ? "first" : "", last ? "last" : ""].join(" ") },
-      !mine && (last ? avatar(this.name(m.userId), this.member(m.userId)?.profiles.avatar_url, m.userId, "small") : h("span.gap")),
+      !mine && (last ? h("button.face", { type: "button", ariaLabel: `About ${this.name(m.userId)}`, onclick: () => this.app.openPerson(m.userId, this.member(m.userId)?.profiles) }, avatar(this.name(m.userId), this.member(m.userId)?.profiles.avatar_url, m.userId, "small")) : h("span.gap")),
       h("div.stack",
         first && !mine && this.conv.kind !== "dm" && h("span.sender", this.name(m.userId)),
         h("div.line", body, usable && h("div.tools",
@@ -384,9 +407,7 @@ export class Chat {
     return img;
   }
   photo(p) {
-    return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => sheet("Photo", () => [
-      this.lazyImage(p.media, "Photo"), h("div.actions", busyButton("button.tonal", "Download", () => this.download(p.media))),
-    ], { cls: "wide" }) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
+    return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => viewPhoto("Photo", this.lazyImage(p.media, "Photo"), () => this.download(p.media)) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
   }
   fileRow(ref) {
     const b = h("button.file", { type: "button", onclick: async () => { b.disabled = true; await attempt(() => this.download(ref)); b.disabled = false; } },
@@ -427,7 +448,18 @@ export class Chat {
 
   reactionRow(m, done) {
     const own = this.reactions.get(m.id)?.get(this.be.me);
-    return h("div.emoji-row", REACTIONS.map((emoji) => h("button", { type: "button", class: own === emoji ? "own" : "", ariaLabel: "React " + emoji, onclick: () => { done(); this.react(m, emoji); } }, emoji)));
+    return h("div.emoji-row", REACTIONS.map((emoji) => h("button", { type: "button", class: own === emoji ? "own" : "", ariaLabel: "React " + emoji, onclick: () => { done(); this.react(m, emoji); } }, emoji)),
+      h("button", { type: "button", ariaLabel: "Any emoji", title: "Any emoji", onclick: () => { done(); this.anyReaction(m); } }, icon("add")));
+  }
+  anyReaction(m) {
+    attempt(async () => {
+      const { emojiPicker } = await import("./picker.js");
+      sheet("React", (close) => h("div.react-any", emojiPicker((emoji) => { close(); this.react(m, emoji); })));
+    });
+  }
+  showReactions(m) {
+    sheet("Reactions", (close) => [...(this.reactions.get(m.id) ?? [])].map(([id, emoji]) => h("button.person", { type: "button", disabled: id !== this.be.me, onclick: () => { close(); this.react(m, emoji); } },
+      avatar(this.name(id), this.member(id)?.profiles.avatar_url, id), h("span", h("strong", this.name(id)), id === this.be.me && h("small", "Tap to remove")), h("b.reacted", emoji))));
   }
   reactionMenu(m, anchor) { const close = menu(anchor, [], this.reactionRow(m, () => close())); }
 
@@ -446,6 +478,7 @@ export class Chat {
       p.media && p.t !== "sticker" && ["download", "Download", () => attempt(() => this.download(p.media))],
       this.canSend && ["push_pin", pinned ? "Unpin" : "Pin", () => attempt(async () => { await this.be.setPinned(m.id, !pinned); await this.refreshPins(); })],
       mine && p.t === "text" && !p.poll && !p.gif && age < EDIT_MS && ["edit", "Edit", () => this.setEdit(m)],
+      this.reactions.get(m.id)?.size > 0 && ["add_reaction", "Reactions", () => this.showReactions(m)],
       mine && ["info", "Who's read it", () => this.showReceipts(m)],
       ["visibility_off", "Delete for me", () => this.hide(m), true],
       mine && age < DELETE_MS && ["delete", "Delete for everyone", () => confirmSheet("Delete for everyone?", "It disappears from everyone's chat.", "Delete",

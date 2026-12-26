@@ -3,33 +3,39 @@ import { EMOJI } from "./emoji.js";
 import { searchWords, matches } from "./format.js";
 import { find, online } from "./giphy.js";
 import * as library from "./library.js";
-import { makeSticker } from "./media.js";
-import { attempt, friendly, h, icon, iconButton } from "./ui.js";
+import { isSticker, makeSticker } from "./media.js";
+import { attempt, friendly, h, icon, iconButton, toast } from "./ui.js";
 
 const RECENT = "gng:emoji", TABS = [["emoji", "Emojis"], ["sticker", "Stickers"], ["gif", "GIFs"]];
 let last = "emoji";
+
+const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; } };
+/** A search box and all the emojis: [input, list]. */
+export function emojiPicker(onpick) {
+  const pick = (e) => { localStorage.setItem(RECENT, JSON.stringify([e, ...recent().filter((x) => x !== e)].slice(0, 24))); onpick(e); };
+  const grid = (list) => h("div.emojis", list.map(([e, words]) => h("button", { type: "button", ariaLabel: words, title: words, onclick: () => pick(e) }, e)));
+  const all = EMOJI.flatMap(([, list]) => list), names = new Map(all);
+  const list = h("div.picker-list");
+  const draw = () => {
+    const words = searchWords(search.value), used = recent().filter((e) => names.has(e)).map((e) => [e, names.get(e)]);
+    if (words.length) { const hits = all.filter(([, w]) => matches(words, w)); return list.replaceChildren(hits.length ? grid(hits) : h("p.note", "No emoji like that")); }
+    list.replaceChildren(...(used.length ? [h("h4", "Recent"), grid(used)] : []), ...EMOJI.flatMap(([name, l]) => [h("h4", name), grid(l)]));
+  };
+  const search = h("input", { type: "search", id: "emoji-search", placeholder: "Search emojis", ariaLabel: "Search emojis", oninput: draw });
+  draw();
+  return [search, list];
+}
 
 /** Opens above [composer]. [on] has emoji(text), sticker(blob), gif(blob), online(payload) and changed() (my stickers did). Returns a function that closes it. */
 export function openPicker(composer, button, user, on) {
   const body = h("div.picker-body"), urls = [];
   const tabs = h("div.segments", { role: "group", ariaLabel: "Kind" }, TABS.map(([id, label]) => h("button", { type: "button", "data-tab": id, onclick: () => show(id) }, label)));
   const el = h("div.picker", { role: "dialog", ariaLabel: "Emojis, stickers and GIFs" }, h("header", tabs, iconButton("close", "Close", () => close())), body);
-  const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; } };
 
   function emoji() {
-    const pick = (e) => { localStorage.setItem(RECENT, JSON.stringify([e, ...recent().filter((x) => x !== e)].slice(0, 24))); on.emoji(e); };
-    const grid = (list) => h("div.emojis", list.map(([e, words]) => h("button", { type: "button", ariaLabel: words, title: words, onclick: () => pick(e) }, e)));
-    const all = EMOJI.flatMap(([, list]) => list), names = new Map(all);
-    const list = h("div.picker-list");
-    const draw = () => {
-      const words = searchWords(search.value), used = recent().filter((e) => names.has(e)).map((e) => [e, names.get(e)]);
-      if (words.length) { const hits = all.filter(([, w]) => matches(words, w)); return list.replaceChildren(hits.length ? grid(hits) : h("p.note", "No emoji like that")); }
-      list.replaceChildren(...(used.length ? [h("h4", "Recent"), grid(used)] : []), ...EMOJI.flatMap(([name, l]) => [h("h4", name), grid(l)]));
-    };
-    const search = h("input", { type: "search", id: "emoji-search", placeholder: "Search emojis", ariaLabel: "Search emojis", oninput: draw });
-    draw();
-    body.replaceChildren(search, list);
-    if (matchMedia("(hover: hover)").matches) search.focus();
+    const parts = emojiPicker(on.emoji);
+    body.replaceChildren(...parts);
+    if (matchMedia("(hover: hover)").matches) parts[0].focus();
   }
 
   /** Your own, and GIPHY's below a search box when there's a key for it. */
@@ -37,12 +43,30 @@ export function openPicker(composer, button, user, on) {
     const sticker = kind === "sticker", list = h("div.picker-list"), own = h("div"), found = h("div");
     const here = () => last === kind && el.isConnected && list.isConnected;
     let editing = false;
-    const files = h("input", { type: "file", hidden: true, multiple: sticker, accept: sticker ? "image/*" : "image/gif", onchange: () => attempt(async () => {
-      for (const f of files.files) await library.keep(user, kind, sticker ? await makeSticker(f) : f);
-      if (!sticker && files.files.length) return choose(files.files[0]);
-      if (sticker) on.changed();
-      await drawOwn();
+    const files = h("input", { type: "file", hidden: true, multiple: sticker, accept: sticker ? "image/*,.wastickers,.zip" : "image/gif", onchange: () => attempt(async () => {
+      const chosen = [...files.files];
+      files.value = ""; // so the same one can be chosen again
+      if (sticker && chosen.length) return addStickers(chosen);
+      for (const f of chosen) await library.keep(user, kind, f);
+      if (chosen.length) choose(chosen[0]);
     }) });
+    /** One picture is framed first; several, a pack, or what's a sticker already go straight in. */
+    async function addStickers(chosen) {
+      const maker = await import("./sticker-maker.js"), [only] = chosen;
+      if (chosen.length === 1 && !maker.isPack(only) && !await isSticker(only)) {
+        return maker.openMaker(only, async (blob, send) => {
+          if (send) return choose(blob);
+          await library.keep(user, kind, blob);
+          on.changed();
+          await drawOwn();
+        });
+      }
+      let n = 0;
+      for (const f of chosen) for (const s of maker.isPack(f) ? await maker.readPack(f) : [await makeSticker(f)]) { await library.keep(user, kind, s); n++; }
+      on.changed();
+      toast(n === 1 ? "1 sticker added" : `${n} stickers added`);
+      await drawOwn();
+    }
     const choose = (blob) => { on[kind](blob); library.keep(user, kind, blob).catch(() => {}); close(); };
     const edit = h("button.text", { type: "button", hidden: true, onclick: () => { editing = !editing; mark(); } }, "Remove some");
     const mark = () => {
@@ -66,7 +90,7 @@ export function openPicker(composer, button, user, on) {
       if (!here()) return;
       edit.hidden = !items.length;
       own.replaceChildren(...(items.length ? [...(online() ? [h("h4", "Yours")] : []), h("div.pictures", { class: kind }, items.map(cell))]
-        : online() && !sticker ? [] : [h("div.empty", icon(sticker ? "mood" : "image"), h("p", sticker ? "Turn any picture into a sticker, or save one a friend sends from its menu. They show up on your phone too."
+        : online() && !sticker ? [] : [h("div.empty", icon(sticker ? "mood" : "image"), h("p", sticker ? "Turn any picture into a sticker, open a .wastickers pack, or save one a friend sends from its menu. They show up on your phone too."
           : "Choose a GIF from your computer, or paste or drop one into the chat. The ones you send are kept here."))]));
       mark();
     }
@@ -109,8 +133,8 @@ export function openPicker(composer, button, user, on) {
     for (const b of tabs.children) b.ariaPressed = String(b.dataset.tab === id);
     if (id === "emoji") emoji(); else pictures(id);
   }
-  const outside = (e) => { if (!el.contains(e.target) && !button.contains(e.target) && !e.target.closest("textarea")) close(); };
-  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); button.focus(); } };
+  const outside = (e) => { if (!el.contains(e.target) && !button.contains(e.target) && !e.target.closest("textarea, dialog, #toast")) close(); };
+  const key = (e) => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) { e.preventDefault(); e.stopPropagation(); close(); button.focus(); } };
   function close() {
     el.remove();
     urls.forEach((u) => URL.revokeObjectURL(u));

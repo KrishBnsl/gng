@@ -60,14 +60,7 @@ export function openCamera(send, onclose) {
     }
   }
   async function switchCamera() {
-    const { facingMode, deviceId } = stream.getVideoTracks()[0].getSettings();
-    // "exact", or the browser may prefer the same one again for its resolution. Phones have several cameras on
-    // the back, so there it's front or back; elsewhere it's the next one.
-    if (phone && facingMode) want = { facingMode: { exact: facingMode === "environment" ? "user" : "environment" } };
-    else {
-      const ids = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").map((d) => d.deviceId);
-      want = { deviceId: { exact: ids[(ids.indexOf(deviceId) + 1) % ids.length] } };
-    }
+    want = await otherCamera(stream.getVideoTracks()[0]);
     if (!closed) await start();
   }
 
@@ -107,4 +100,14 @@ export function openCamera(send, onclose) {
   const close = () => { end(); shut(); };
   start();
   return close;
+}
+
+/** What to ask for to get another camera than the one [track] is from. */
+export async function otherCamera(track) {
+  const { facingMode, deviceId } = track.getSettings();
+  // "exact", or the browser may prefer the same one again for its resolution. Phones have several cameras on
+  // the back, so there it's front or back; elsewhere it's the next one.
+  if (matchMedia("(hover: none)").matches && facingMode) return { facingMode: { exact: facingMode === "environment" ? "user" : "environment" } };
+  const ids = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").map((d) => d.deviceId);
+  return { deviceId: { exact: ids[(ids.indexOf(deviceId) + 1) % ids.length] } };
 }

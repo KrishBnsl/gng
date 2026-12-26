@@ -4,6 +4,7 @@ import test from "node:test";
 import { EMOJI } from "../js/emoji.js";
 import * as f from "../js/format.js";
 import * as geo from "../js/geo.js";
+import { howFar } from "../js/geo.js";
 import { isGiphy } from "../js/giphy.js";
 import { syncPlan } from "../js/library.js";
 import { gangOf } from "./people.mjs";
@@ -99,4 +100,41 @@ test("stickers on the server: encrypted, unrecognisable, one key per account, an
 test("only GIPHY's own addresses are ever shown as GIFs", () => {
   for (const u of ["https://media2.giphy.com/media/v1.a/giphy.gif?cid=1", "https://i.giphy.com/a.webp"]) assert.ok(isGiphy(u), u);
   for (const u of ["http://media.giphy.com/a.gif", "https://evil.co/media.giphy.com/a.gif", "https://media.giphy.com.evil.co/a.gif", "https://media.giphy.com@evil.co/a.gif", "https://evil.co\\media.giphy.com/", "javascript:1", null]) assert.ok(!isGiphy(u), u);
+});
+
+// --- birthdays, exams, reminders and distances: the phone's rules (core/*.kt) ---
+
+test("birthdays: soonest first, two months ahead, 29 February on the 28th", () => {
+  const b = (list, today) => f.birthdays(list.map(([id, birthday]) => ({ id, birthday })), today).map((x) => [x.person.id, x.next, x.days, x.turning]);
+  assert.deepEqual(b([["a", "2005-03-10"], ["b", "2006-03-01"], ["c", null], ["d", "2005-06-01"]], "2026-03-01"), [["b", "2026-03-01", 0, 20], ["a", "2026-03-10", 9, 21]]);
+  assert.deepEqual(b([["a", "2005-01-02"]], "2026-12-30"), [["a", "2027-01-02", 3, 22]], "into the new year");
+  assert.deepEqual(b([["a", "2004-02-29"]], "2026-02-27"), [["a", "2026-02-28", 1, 22]]);
+  assert.deepEqual(b([["a", "2004-02-29"]], "2028-02-28"), [["a", "2028-02-29", 1, 24]]);
+  assert.deepEqual(b([["a", "2004-02-29"]], "2027-03-01"), [], "next year's is too far off");
+});
+test("how soon, and how worried to be", () => {
+  assert.deepEqual([-1, 0, 1, 5].map(f.inDays), ["Done", "Today", "Tomorrow", "In 5 days"]);
+  assert.deepEqual([-1, 0, 2, 3, 7, 8, 14, 15].map(f.urgency), ["done", "soon", "soon", "near", "near", "upcoming", "upcoming", "relaxed"]);
+  assert.equal(f.daysUntil("2026-03-01", "2026-02-27"), 2);
+  assert.equal(f.campusDate(new Date("2026-01-01T19:00:00Z")), "2026-01-02", "it's already tomorrow at college");
+});
+test("reminders: half an hour before what you're in on, and the evening before an exam", () => {
+  const plan = (at, answer, created_at = "2026-01-01T00:00:00Z") => ({ id: "p", group_id: "g", kind: "lunch", title: "Rajma", place: "Mic Mac", starts_at: at, created_at, rsvps: [{ user_id: "me", answer }] });
+  const due = (plans, exams, now) => f.reminders({ plans, exams }, "me", new Date(now)).map((r) => [r.group, r.title, r.text]);
+  assert.deepEqual(due([plan("2026-01-05T07:30:00Z", "in")], [], "2026-01-05T07:10:30Z"), [["g", "Lunch in 20 min", "Rajma at Mic Mac"]]);
+  assert.deepEqual(due([plan("2026-01-05T07:30:00Z", "in")], [], "2026-01-05T06:50:00Z"), [], "too early");
+  assert.deepEqual(due([plan("2026-01-05T07:30:00Z", "in")], [], "2026-01-05T07:30:00Z"), [], "already started");
+  assert.deepEqual(due([plan("2026-01-05T07:30:00Z", "maybe")], [], "2026-01-05T07:10:00Z"), []);
+  assert.deepEqual(due([plan("2026-01-05T07:30:00Z", "in", "2026-01-05T07:05:00Z")], [], "2026-01-05T07:10:00Z"), [], "only just announced");
+  const exam = { id: "x", group_id: "g", kind: "midterm", subject: "OS", exam_date: "2026-01-06", created_at: "2026-01-01T00:00:00Z" };
+  assert.deepEqual(due([], [exam], "2026-01-05T13:40:00Z"), [["g", "Midterm tomorrow", "OS"]]); // 7:10 pm at college
+  for (const now of ["2026-01-05T13:20:00Z", "2026-01-05T16:40:00Z", "2026-01-04T13:40:00Z"]) assert.deepEqual(due([], [exam], now), [], now);
+  assert.deepEqual(due([], [{ ...exam, created_at: "2026-01-05T13:35:00Z" }], "2026-01-05T13:40:00Z"), []);
+});
+test("distances, like the phone says them", () => {
+  assert.deepEqual([10, 128, 999, 1540].map(howFar), ["right here", "120 m away", "990 m away", "1.5 km away"]);
+});
+test("a plan's usual time, tomorrow if that's gone", async () => {
+  const { usualTime } = await import("../js/plans.js"), at = (kind, h, m = 0) => { const now = new Date(2026, 0, 5, h, m), t = usualTime(kind, now); return [t.getDate(), t.getHours(), t.getMinutes()]; };
+  assert.deepEqual([at("lunch", 9), at("lunch", 13), at("snacks", 15), at("study", 23, 20), at("outing", 10, 59)], [[5, 13, 0], [6, 13, 0], [5, 17, 30], [6, 0, 0], [5, 11, 0]]);
 });

@@ -55,8 +55,8 @@ inBrowser("plans and notes are the gang's, whichever channel you're in", async (
   await p.start(C);
   await make(p, "trips");
   await p.click(".channel", "#trips");
-  await p.click("[aria-label='Plans and exams']"); await p.click(".panel .primary", "New plan");
-  await p.fill(".sheet input[placeholder='Lunch together?']", "Murthal?"); await p.click(".sheet .primary");
+  await p.click("[aria-label='Plans and exams']"); await p.click(".kinds button", "Outing");
+  await p.fill(".sheet [name=title]", "Murthal?"); await p.click(".sheet .primary");
   await p.see(".plan", "Murthal?");
   assert.ok(await p.run((c) => T.server.table("plans")[0].group_id === T.chat(c).id, C));
   await p.click(".channel", "General");
