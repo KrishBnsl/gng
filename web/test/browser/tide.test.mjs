@@ -167,9 +167,9 @@ inBrowser("the name opens everything about the chat, right under it, and closes 
   const height = () => p.run(() => document.querySelector(".about").offsetHeight), closed = () => p.until(() => !document.querySelector(".about").offsetHeight);
   const mouse = (type, y, more) => p.cdp("Input.dispatchMouseEvent", { type, x: 800, y, button: "left", clickCount: 1, ...more });
   await mouse("mousePressed", 30); for (const y of [60, 200]) await mouse("mouseMoved", y, { buttons: 1 }); assert.equal(await height(), 0, "dragging does nothing"); await mouse("mouseReleased", 200);
-  await p.click(".chat-title"); await p.see(".about.shown", "Full profile"); await p.still(); await p.gone(".panel h2");
+  await p.click(".chat-title"); await p.see(".about.shown [aria-label='Full profile']"); await p.still(); await p.gone(".panel h2");
   assert.equal(await p.run(() => document.querySelector(".chat-top").innerText.split("Bilal Khan").length), 2, "the name is there once");
-  await p.click(".about-button", "Full profile"); await p.see(".sheet", "Bilal Khan"); await p.key("Escape"); await p.gone(".sheet");
+  await p.click(".about-button[aria-label^='Full profile']"); await p.see(".sheet", "Bilal Khan"); await p.key("Escape"); await p.gone(".sheet");
   await p.click(".more-tools"); await p.see(".hub.shown"); await closed(); await p.still(); // one at a time
   await p.click(".hub .tile-button", "Info"); await p.see(".about.shown"); await p.until(() => !document.querySelector(".hub.shown")); await p.still();
   await p.click(".chat-title"); await closed(); await p.still();
@@ -177,5 +177,17 @@ inBrowser("the name opens everything about the chat, right under it, and closes 
   const slides = () => p.run(async () => { const a = document.querySelector(".about"), all = []; document.querySelector(".chat-title").click(); for (const end = performance.now() + 600; performance.now() < end;) { await new Promise(requestAnimationFrame); all.push(a.offsetHeight); } const top = Math.max(...all); return { between: all.filter((x) => x > 4 && x < top - 4).length, last: all.at(-1), top }; });
   const out = await slides(), back = await slides();
   assert.ok(out.between > 3 && out.last === out.top, JSON.stringify(out)); assert.ok(back.between > 3 && back.last === 0, JSON.stringify(back));
-  await p.open(C); await p.still(); await p.click(".chat-title"); await p.see(".about.shown .about-people", "Bilal"); await p.see(".about-button", "Leave gang");
+  await p.open(C); await p.still(); await p.click(".chat-title"); await p.see(".about.shown .about-people", "Bilal"); await p.see(".about-button[aria-label^='Leave gang']");
+});
+
+inBrowser("switching channels doesn't blink, however slow the server is", async (p) => {
+  await p.start(C); await p.write("in general"); await p.see(".when", "Sent");
+  await p.click(".channels [aria-label='New channel']"); await p.fill(".sheet input[type=text]", "lunch"); await p.click(".sheet .primary"); await p.see(".chat-title", "#lunch"); await p.write("in lunch"); await p.see(".when", "Sent");
+  await p.run(async () => { const all = (await import(new URL("js/backend.js", location.href))).Backend.prototype; for (const what of ["messages", "members", "group"]) { const real = all[what]; all[what] = async function (...a) { await new Promise((r) => setTimeout(r, 250)); return real.apply(this, a); }; } });
+  const watch = (name) => p.run(async (n) => {
+    const seen = new Set(); $t(".channel", n).click();
+    for (const end = performance.now() + 700; performance.now() < end;) { await new Promise(requestAnimationFrame); const c = document.querySelector(".chat"), all = [c, c.querySelector(".chat-top"), c.querySelector(".composer"), c.querySelector(".scroller")]; seen.add(JSON.stringify([all.every((e) => getComputedStyle(e).opacity === "1"), !!c.querySelector(".composer textarea"), !!c.querySelector(".channels [aria-label='New channel']"), c.querySelector(".chat-title small").textContent.includes("3 members"), c.querySelector(".messages").textContent.includes("in " + n.toLowerCase().replace("#", ""))])); }
+    return [...seen].slice(1); // the first is from before the address changed
+  }, name);
+  for (const name of ["General", "#lunch", "General"]) for (const s of await watch(name)) assert.deepEqual(JSON.parse(s), [true, true, true, true, true], name);
 });

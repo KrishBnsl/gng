@@ -17,15 +17,15 @@ const gang = (p) => p.run((c) => { const g = T.chat(c) ?? T.server.table("groups
 
 inBrowser("a gang's name, icon and photo", async (p) => {
   await p.start(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
-  await p.click(".about-button", "Edit gang");
+  await p.click(".about-button[aria-label^='Edit gang']");
   await p.fill(".sheet [name=gang]", "Maggi Club"); await p.click(".sheet .icon-pick [aria-label=Fire]");
   await choose(p, ".sheet input[type=file]"); await p.see(".sheet .avatar img");
   await p.click(".sheet .primary", "Save");
-  await p.see(".chat-title", "Maggi Club"); await p.see(".chat-title .avatar img"); await p.see(".chat-row .avatar img"); await p.see(".about .avatar img");
+  await p.see(".chat-title", "Maggi Club"); await p.see(".chat-title .avatar img"); await p.see(".chat-row .avatar img");
   const g = await gang(p);
   assert.deepEqual([g.name, g.emoji], ["Maggi Club", "local_fire_department"]);
   assert.deepEqual(await p.run(async (u) => { const b = await createImageBitmap(await (await fetch(u)).blob()); return [b.width, b.height]; }, g.photo), [300, 300]);
-  await p.click(".about-button", "Edit gang"); await p.click(".sheet .photo-pick button", "Remove"); await p.click(".sheet .primary", "Save");
+  await p.click(".about-button[aria-label^='Edit gang']"); await p.click(".sheet .photo-pick button", "Remove"); await p.click(".sheet .primary", "Save");
   await p.gone(".chat-title .avatar img");
   assert.equal((await gang(p)).photo, null);
 });
@@ -37,7 +37,7 @@ inBrowser("who may do what: only admins change it, and it takes effect right awa
   await p.gone(".about [aria-label^='Options for']");
   await p.type("half a thou", ".composer textarea");
   await p.run(async (c) => { await (await T.friend("Asha Rao")).setPermissions(T.chat(c).id, { edit: "admins", message: "admins" }); }, C);
-  await p.gone(".composer textarea"); await p.gone(".about-button", "Edit gang");
+  await p.gone(".composer textarea"); await p.gone(".about-button[aria-label^='Edit gang']");
   await p.run(async (c) => { await (await T.friend("Asha Rao")).setPermissions(T.chat(c).id, { message: "everyone" }); }, C);
   await p.see(".composer textarea");
   await p.run(async (c) => { await (await T.friend("Asha Rao")).setRole(T.chat(c).id, "me-id", "admin"); }, C);

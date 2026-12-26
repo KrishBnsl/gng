@@ -15,7 +15,8 @@ const DELETE_MS = 48 * 3600_000 - 60_000;
 const drafts = new Map(); // what you'd typed per chat, until the tab closes
 
 export class Chat {
-  constructor(app, conversation) {
+  /** [before] is the chat that was open, if it's of the same gang: what the two share is there from the start. */
+  constructor(app, conversation, before) {
     this.app = app;
     this.be = app.be;
     this.conv = conversation;
@@ -31,7 +32,14 @@ export class Chat {
     this.reachedStart = false;
     this.hiddenKey = `gng:hidden:${this.be.me}:${this.id}`;
     this.hidden = new Set(JSON.parse(localStorage.getItem(this.hiddenKey) ?? "[]"));
+    const recent = app.recent.get(this.id);
+    if (recent) Object.assign(this, recent);
+    else if (before) { this.members = before.members; this.canMake = before.canMake; this.canSend = conversation.message_permission !== "admins" || this.isAdmin; }
     this.build();
+    if (recent || before) this.renderComposer();
+    if (recent) { this.render(); this.renderBar(); } else this.el.classList.add("fresh");
+    if (before?.about.classList.contains("shown")) { this.fillAbout(); this.about.classList.add("shown"); this.about.style.height = "auto"; this.title.ariaExpanded = "true"; }
+    if (before?.hub.classList.contains("shown")) this.toggleHub(true);
   }
 
   get isRequest() { return this.conv.kind === "dm" && this.conv.dm_status === "pending" && this.conv.requested_by !== this.be.me; }
@@ -78,7 +86,7 @@ export class Chat {
     this.renderTitle();
     this.renderCall();
     this.renderChannels();
-    this.list.append(h("p.note", "Loading messages…"), h("div.ghosts", { ariaHidden: "true" }, h("i"), h("i"), h("i.mine"), h("i")));
+    this.list.append(h("p.note.loading", "Loading messages…"), h("div.ghosts.loading", { ariaHidden: "true" }, h("i"), h("i"), h("i.mine"), h("i")));
     // Stay at the newest message when the space changes: the pinned bar, a taller composer, a picture loading.
     this.stick = true;
     this.resizer = new ResizeObserver(() => { if (this.stick) this.toBottom(); });
@@ -91,11 +99,12 @@ export class Chat {
     const [members, group] = await Promise.all([this.be.members(this.id), this.be.group(this.id)]);
     // Deleted while it was opening: the refreshed list takes us back to the gang.
     if (!group) return this.app.refreshSoon();
+    const could = this.canSend;
     await this.setAccess(members, group);
     this.renderChannels();
     this.renderCall();
     this.renderTitle();
-    this.renderComposer();
+    if (could !== this.canSend || !this.composer.hasChildNodes()) this.renderComposer();
     await this.refresh();
     this.toBottom();
     this.settled = true; // from here on, new messages slide in
@@ -106,6 +115,7 @@ export class Chat {
 
   close() {
     this.closed = true;
+    if (this.settled) this.app.remember(this);
     this.resizer.disconnect();
     drafts.set(this.id, this.edit ? "" : this.input.value);
     this.recording?.cancel();

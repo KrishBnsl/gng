@@ -177,6 +177,7 @@ class App {
     Object.assign(this, { be, profile, isDemo, settings });
     this.convs = [];
     this.channelOrder = new Map();
+    this.recent = new Map();
     this.tabsKey = `gng:tabs:${isDemo ? "demo" : be.me}`; // the order I dragged channels into, on this computer
     this.tabOrder = JSON.parse(localStorage.getItem(this.tabsKey) ?? "{}");
     this.people = new Map([[profile.id, profile]]);
@@ -388,18 +389,29 @@ class App {
     if (this.concealed(v)) { this.closeChat(); if (asked) unlockSheet(this, () => this.open(id)); return; }
     const card = !this.chat && narrow() && this.chatList.querySelector(`a[href="#c=${v.parent_id ?? id}"]`)?.getBoundingClientRect(), then = this.then;
     this.then = null;
+    const before = v.kind !== "dm" && this.chat?.gangId === (v.parent_id ?? id) ? this.chat : null, tabsAt = before?.strip.scrollLeft;
     this.chat?.close();
-    const chat = this.chat = new Chat(this, v);
+    const chat = this.chat = new Chat(this, v, before);
     this.main.replaceChildren(chat.el);
+    if (before) { chat.stripShown = true; chat.strip.scrollLeft = tabsAt; chat.strip.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }
+    if (chat.input.isConnected && matchMedia("(hover: hover)").matches) chat.input.focus();
     this.side.classList.remove(...[...this.side.classList].filter((c) => c.startsWith("tide")));
     this.side.classList.add(this.colour(v));
     root.classList.add("chatting");
     this.drawChats();
     if (this.panel) this.togglePanel(this.panel, true);
+    chat.toBottom();
     growFrom(card, this.main);
     attempt(async () => { await chat.open(); if (this.chat === chat) then?.(chat); });
   }
   open(id) { location.hash = "c=" + id; }
+  /** The newest messages of the chats I've just been in, so going back to one shows them right away, before asking for what's new. */
+  remember(chat) {
+    const all = chat.messages.filter((m) => m.id > 0), { reactions, votes, receipts, pins, members, group, canSend, canMake } = chat;
+    this.recent.delete(chat.id);
+    this.recent.set(chat.id, { messages: all.slice(-60), reachedStart: chat.reachedStart && all.length <= 60, reactions, votes, receipts, pins, members, group, canSend, canMake });
+    if (this.recent.size > 12) this.recent.delete(this.recent.keys().next().value);
+  }
   /** Opens a chat and then does something in it. */
   openWith(id, then) { if (this.chat?.id === id) return then(this.chat); this.then = then; this.open(id); }
   /** The gang and its channels, in the order of the tabs. */
@@ -433,6 +445,7 @@ class App {
     if (!this.hidden.inside) return;
     this.hidden.inside = false;
     if (this.chat && this.hidden.has(this.chat.conv)) this.closeChat();
+    this.recent.clear();
     this.onLock();
   }
   onLock() {
@@ -655,6 +668,8 @@ class App {
 
   togglePanel(which, keepOpen) {
     if (!this.chat || (this.panel === which && !keepOpen)) return this.closePanel();
+    // What was there stays until the new is loaded, rather than blinking.
+    const old = this.panel && this.panel !== "map" && which !== "map" ? [...this.panelBody.childNodes] : [];
     this.map?.close();
     this.map = null;
     this.panel = which;
@@ -663,7 +678,7 @@ class App {
     root.classList.toggle("with-map", which === "map");
     const tabs = h("div.segments.panel-tabs", { role: "group", ariaLabel: "Show" }, [["plans", "Plans"], ["squad", "Squad"], ["notes", "Notes"], ["classes", "Classes"], ["map", "Map"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(id === which), onclick: () => this.togglePanel(id, true) }, label)));
     this.side.replaceChildren(h("header", h("h2", { plans: "Plans and exams", squad: "Squad", notes: "Notes and exams", classes: "Classes", map: "Campus map" }[which]), iconButton("close", "Close", () => this.closePanel())),
-      tabs, this.panelBody = h("div.panel-body", h("p.note", "Loading…")));
+      tabs, this.panelBody = h("div.panel-body", old.length ? old : h("p.note", "Loading…")));
     this.refreshPanel();
   }
   closePanel() { this.map?.close(); this.map = this.panel = null; this.side.hidden = true; root.classList.remove("with-panel", "with-map"); }

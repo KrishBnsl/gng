@@ -2,13 +2,13 @@
 import * as f from "./format.js";
 import { GANG_ICONS, iconOf, iconPick } from "./picks.js";
 import { squareJpeg } from "./media.js";
-import { attempt, avatar, confirmSheet, field, gangAvatar, h, icon, menu, sheet, toast } from "./ui.js";
+import { attempt, avatar, confirmSheet, field, gangAvatar, h, iconButton, menu, sheet, toast } from "./ui.js";
 
 /** The bar above says the name, and the status or how many are here. */
 export function aboutChat(chat) {
   const { app, be, members, group } = chat, v = app.convs.find((x) => x.id === chat.id) ?? chat.conv;
   const muted = app.isMuted(v), admin = members.some((m) => m.user_id === be.me && m.role === "admin");
-  const action = (i, label, run) => h("button.about-button", { type: "button", onclick: run }, icon(i), label);
+  const action = (i, label, run) => iconButton(i, label, run, "about-button");
   const setRole = (m, role) => attempt(async () => { await be.setRole(v.id, m.user_id, role); toast(role === "admin" ? `${m.profiles.display_name} is an admin now` : `${m.profiles.display_name} isn't an admin any more`); await chat.refreshAccess(); });
   const mute = muted ? action("notifications", "Unmute", () => app.setMute(v, null)) : action("notifications_off", "Mute", (e) => app.muteMenu(e.currentTarget, (until) => app.setMute(v, until)));
   if (v.kind === "dm") {
@@ -35,13 +35,12 @@ export function aboutChat(chat) {
     }) }, text))));
   };
   const channel = v.kind === "channel";
-  return [app.convAvatar(v),
+  return [h("div.about-people", members.map(person)),
     h("div.about-buttons", !channel && action("person_add", "Invite people", () => app.inviteSheet(v)), mute,
-      !channel && chat.canMake && action("edit", "Edit gang", () => editGang(app, chat, chat.group)), channel && !v.announcements && chat.canMake && action("edit", "Rename", () => app.channelSheet(chat, v)),
+      !channel && chat.canMake && group && action("edit", "Edit gang", () => editGang(app, chat, chat.group)), channel && !v.announcements && chat.canMake && action("edit", "Rename", () => app.channelSheet(chat, v)),
       channel ? chat.isAdmin && !v.announcements && action("delete", "Delete channel", () => confirmSheet(`Delete #${v.name}?`, "Its messages are gone for everyone, for good.", "Delete",
         () => attempt(async () => { await be.deleteChannel(v.id); app.open(v.parent_id); await app.refreshChats(); }))) : action("logout", "Leave gang", () => confirmSheet(`Leave ${v.name}?`, "You won't get its messages any more. You need an invite to come back.", "Leave",
         () => attempt(async () => { await be.leave(v.id); app.closeChat(); await app.refreshChats(); })))),
-    h("div.about-people", members.map(person)),
     !channel && group && h("div.about-rules", rule("Who can edit gang info", "edit", "members"), rule("Who can send messages", "message", "everyone"), !admin && h("p", "Only admins can change these."))];
 }
 

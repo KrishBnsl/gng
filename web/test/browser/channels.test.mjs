@@ -70,10 +70,10 @@ inBrowser("renaming, muting and deleting: by the right people, and on everyone's
   await p.click(".channel", "#trips");
   await p.click(".chat-title"); await p.see(".about.shown"); await p.still(); await p.see(".chat-title", "#trips");
   await p.see(".about-person", "Bilal");
-  await p.gone(".about-button", "Leave gang"); await p.gone(".about-button", "Delete channel");
-  await p.click(".about-button", "Rename"); await p.fill(".sheet input", "road trips"); await p.click(".sheet .primary", "Save");
+  await p.gone(".about-button[aria-label^='Leave gang']"); await p.gone(".about-button[aria-label^='Delete channel']");
+  await p.click(".about-button[aria-label^='Rename']"); await p.fill(".sheet input", "road trips"); await p.click(".sheet .primary", "Save");
   await p.see(".chat-title", "#road trips"); await p.see(".channel", "#road trips");
-  await p.click(".about-button", "Mute"); await p.click(".menu button", "For a week"); await p.see(".about-button", "Unmute");
+  await p.click(".about-button[aria-label^='Mute']"); await p.click(".menu button", "For a week"); await p.see(".about-button[aria-label^='Unmute']");
   await p.click(".channel", "General");
   await post(p, id, "or Kasol");
   await p.see(".channel .badge.quiet", "1");
