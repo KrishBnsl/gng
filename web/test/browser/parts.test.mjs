@@ -209,7 +209,7 @@ for (const dark of [false, true]) {
   });
 }
 
-for (const [w, h, phone] of [[1280, 800, false], [820, 1000, false]]) {
+for (const [w, h, phone] of [[1280, 800, false], [820, 1000, false], [600, 900, true], [390, 844, true], [360, 760, true], [320, 760, true]]) {
   inBrowser(`the landing page's cards pile up and leave as one, at ${w} wide`, async (p) => {
     await p.size(w, h, phone);
     await p.go();
