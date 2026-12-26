@@ -119,6 +119,10 @@ test("every request fits the database", async () => {
     "GET locations": () => b.myLocation(), "POST locations": () => b.shareLocation("zone", { zone: GROUP }), "rpc group_presence": () => b.presence(GROUP),
     "GET stickers": () => b.stickerRows(), "POST stickers": () => b.putSticker(c.randomBytes(32), "a".repeat(32), new Uint8Array(9)), "PATCH stickers": () => b.removeSticker("a".repeat(32)),
     "GET sticker_keys": () => b.stickerKey(), "rpc replace_sticker_key": () => b.db.rpc("replace_sticker_key", { p_old_key_id: "a", p_key_id: "b", p_wrapped_key: "c" }),
+    "rpc username_available": () => b.usernameFree("a_b"), "rpc update_group_info ": () => b.updateGang(GROUP, { name: "A", icon: "pets", photo: new Blob(["x"]), noPhoto: true }),
+    "rpc update_group_permissions": () => b.setPermissions(GROUP, { edit: "admins", message: "admins" }), "rpc set_member_role": () => b.setRole(GROUP, ME, "admin"),
+    "GET lunch_logs": () => b.lunchToday(), "POST lunch_logs": () => b.logLunch({ dish: "Rajma", place: "", icon: "set_meal" }),
+    "GET plan_rsvps": () => b.upcoming([GROUP]), "POST profiles ": () => b.saveProfile({ college: "DTU", branch: "SE", year: 2, birthday: "2005-01-01" }), "POST materials ": () => b.addNote({ group: GROUP, exam: GROUP, subject: "OS", title: "Unit 3", link: "https://x.co" }),
     "GET calls": () => b.activeCalls(), "rpc start_call": () => b.startCall(GROUP, true), "rpc end_call": () => b.endCall(GROUP), "rpc mark_call_answered": () => b.markAnswered(GROUP),
   };
   for (const [name, call] of Object.entries(calls)) {

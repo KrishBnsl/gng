@@ -33,3 +33,6 @@ export function fanOut(list) {
   }
   return out;
 }
+export const howFar = (m) => (m < 50 ? "right here" : m < 1000 ? `${Math.floor(m / 10) * 10} m away` : `${(m / 1000).toFixed(1)} km away`);
+/** The same place in a maps app or site. */
+export const mapsLink = ({ lat, lng }) => `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;

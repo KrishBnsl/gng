@@ -123,3 +123,36 @@ export function hhmm(t) {
   const h = Number(t.slice(0, 2)), m = t.slice(3, 5);
   return `${h % 12 || 12}${m === "00" ? "" : ":" + m}${h < 12 ? "am" : "pm"}`;
 }
+
+// --- days at college, as "YYYY-MM-DD" -------------------------------------------------------------------------
+
+export const campusDate = (at = new Date()) => at.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const DAY = 86400_000;
+export const daysUntil = (date, today = campusDate()) => Math.round((Date.parse(date) - Date.parse(today)) / DAY);
+/** A stored date (no time, no zone) for people: "4 Mar". */
+export const dateLabel = (date, options = { day: "numeric", month: "short" }) => new Date(date + "T00:00Z").toLocaleDateString([], { timeZone: "UTC", ...options });
+
+/** Birthdays in the next two months, soonest first (core/Birthdays.kt). 29 February is kept on the 28th in other years. */
+export function birthdays(people, today = campusDate()) {
+  const thisYear = Number(today.slice(0, 4)), leap = (y) => new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1;
+  const on = (birthday, y) => `${y}-${birthday.slice(5) === "02-29" && !leap(y) ? "02-28" : birthday.slice(5)}`;
+  return people.filter((p) => /^\d{4}-\d\d-\d\d$/.test(p.birthday ?? "")).map((p) => {
+    const next = on(p.birthday, thisYear) >= today ? on(p.birthday, thisYear) : on(p.birthday, thisYear + 1);
+    return { person: p, next, days: daysUntil(next, today), turning: Number(next.slice(0, 4)) - Number(p.birthday.slice(0, 4)) };
+  }).filter((b) => b.days <= 60).sort((a, b) => a.days - b.days);
+}
+export const inDays = (n) => (n < 0 ? "Done" : n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`);
+/** How worried to be about an exam (core/Exams.kt). */
+export const urgency = (days) => (days < 0 ? "done" : days <= 2 ? "soon" : days <= 7 ? "near" : days <= 14 ? "upcoming" : "relaxed");
+
+// --- reminders, worded like the phone's (core/Reminders.kt) ----------------------------------------------------
+
+const PLAN_NAMES = { lunch: "Lunch", snacks: "Snacks", outing: "Outing", study: "Study session" }, EXAM_NAMES = { midterm: "Midterm", endterm: "Endterm", quiz: "Quiz", lab: "Lab exam" };
+/** For plans [me] is in on, half an hour before, and exams the evening before: [{group, id, title, text}].
+ * As on the server (migration 0014), not for what was only just added: that was announced already. */
+export function reminders({ plans, exams }, me, now = new Date()) {
+  const soon = plans.map((p) => [p, Date.parse(p.starts_at) - now]).filter(([p, ms]) => ms > 0 && ms <= 30 * 60_000 && Date.parse(p.created_at) <= Date.parse(p.starts_at) - 30 * 60_000 && p.rsvps.some((r) => r.user_id === me && r.answer === "in"))
+    .map(([p, ms]) => ({ group: p.group_id, id: `plan:${p.id}:${p.starts_at}`, title: `${PLAN_NAMES[p.kind] ?? "Plan"} in ${Math.ceil(ms / 60_000)} min`, text: p.title + (p.place ? ` at ${p.place}` : "") }));
+  const at = campusNow(now).time, evening = at >= "19:00" && at < "22:00", today = campusDate(now), seven = Date.parse(today + "T19:00+05:30");
+  return [...soon, ...(evening ? exams.filter((x) => daysUntil(x.exam_date, today) === 1 && Date.parse(x.created_at) < seven).map((x) => ({ group: x.group_id, id: `exam:${x.id}:${x.exam_date}`, title: `${EXAM_NAMES[x.kind] ?? "Exam"} tomorrow`, text: x.subject })) : [])];
+}
