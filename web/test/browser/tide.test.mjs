@@ -22,7 +22,7 @@ const swipe = async (p, from, to) => {
 inBrowser("a card and its chat have the same colour, with when and how many on it", async (p) => {
   await p.start();
   await p.says("Asha", "anyone?");
-  await p.see(".chat-item.card.top", C); await p.see(".chat-item.card .badge"); await p.see(".chat-item.card time");
+  await p.see(".chat-item.card", C); await p.see(".chat-item.card .badge"); await p.see(".chat-item.card time");
   const colour = await p.run(() => getComputedStyle($t(".chat-list .chat-row", "Chai Club")).backgroundColor);
   await p.open(C);
   assert.equal(await p.run(() => getComputedStyle(document.querySelector(".chat-top")).backgroundColor), colour);
@@ -92,4 +92,21 @@ inBrowser("hidden chats: too many wrong codes have to wait", async (p) => {
   await hold(p);
   for (let i = 0; i < 5; i++) { await code(p, "0000"); await p.until(() => !document.querySelector(".pad-dots .on")); }
   await p.see(".pad-say", "Too many tries"); await code(p, "2468"); await p.see(".pad-say", "Too many tries"); await p.gone(row, C);
+});
+
+inBrowser("the open chat pops out of the stack, once, and the others step back", async (p) => {
+  await p.start();
+  const of = (name) => p.run((n) => { const e = $t(".chat-list .chat-item", n), s = getComputedStyle(e); return { lifted: e.matches(".lifted"), pop: e.matches(".pop"), scale: Number(s.scale === "none" ? 1 : s.scale) }; }, name);
+  assert.deepEqual([(await of(C)).lifted, (await of("Bilal Khan")).scale], [false, 1]);
+  await p.open(C); await p.still();
+  const open = await of(C); assert.ok(open.lifted && open.scale > 1, JSON.stringify(open)); assert.ok((await of("Bilal Khan")).scale < 1);
+  const stack = await p.run(() => {
+    const all = [...document.querySelectorAll(".chat-item")], box = (e) => e.getBoundingClientRect(), at = all.findIndex((e) => e.matches(".lifted")), a = box(all[at]);
+    return { overlaps: all.slice(1).every((e, i) => box(e).top < box(all[i]).bottom - 10), inFront: !!document.elementFromPoint(a.x + a.width / 2, a.bottom - 8).closest(".lifted"), readable: !all[at + 1] || box(all[at + 1].querySelector("strong")).top >= a.bottom };
+  });
+  assert.deepEqual(stack, { overlaps: true, inFront: true, readable: true }, "still a stack, with this one on top");
+  await new Promise((r) => setTimeout(r, 500)); await p.says("Asha", "again"); await p.see(".chat-item.lifted", "again"); assert.equal((await of(C)).pop, false);
+  await p.open("Bilal Khan"); await p.still(); assert.deepEqual([(await of(C)).lifted, (await of("Bilal Khan")).lifted], [false, true]);
+  const heights = () => p.run(() => [...document.querySelectorAll(".chat-item")].map((e, i, all) => e.offsetHeight - (all[i - 1]?.matches(".lifted") ? 30 : 0))); // 30 of the one after the open one is under it
+  assert.equal(new Set(await heights()).size, 1, "all the same size, the open one too");
 });

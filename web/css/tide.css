@@ -27,18 +27,26 @@
 .faces { display: flex; } .faces .avatar { width: 28px; height: 28px; font-size: 11px; box-shadow: 0 0 0 2px var(--canvas); } .faces .avatar + .avatar { margin-inline-start: -8px; }
 .chat-list { padding: 4px 10px 108px; gap: 0; } .chat-list h2 { padding: 14px 12px 8px; } .ghost { height: 110px; border-radius: 32px 32px 0 0; margin-bottom: -6px; }
 .chat-item { --lap: 30px; margin-top: calc(-1 * var(--lap)); } .chat-list > :first-child, .chat-list > :not(.chat-item) + .chat-item { margin-top: 0; }
-.chat-item .chat-row { align-items: flex-start; gap: 14px; min-height: 82px; padding: 16px 20px calc(16px + var(--lap)); border-radius: 32px; background: var(--bg); transition: background-color 0.2s, padding 0.4s var(--spring); }
-.chat-item:last-child .chat-row { padding-bottom: 16px; }
+.chat-item .chat-row { align-items: flex-start; gap: 14px; height: 108px; padding: 16px 20px 0; border-radius: 32px; background: var(--bg); transition: background-color 0.2s, padding 0.4s var(--spring); }
 .chat-item .avatar { width: 46px; height: 46px; background: var(--g); color: var(--gi); } .chat-item .chat-text { gap: 2px; padding-top: 2px; }
-.chat-item strong { font: 800 20px/1.25 var(--title); letter-spacing: -0.02em; } .chat-item .last-line { font-size: 14.5px; } .chat-item .unread .last-line { color: var(--ink); font-weight: 600; }
+.chat-item strong { font: 800 22px/1.25 var(--title); letter-spacing: -0.02em; } .chat-item .last-line { font-size: 14.5px; } .chat-item .unread .last-line { color: var(--ink); font-weight: 600; }
 .chat-item .badge { background: var(--g); color: var(--gi); min-width: 24px; height: 24px; border-radius: 12px; font-size: 13px; } .chat-item .badge.quiet { background: var(--well); color: var(--muted); }
-.chat-item.card .chat-row { background: var(--g); color: var(--gi); min-height: 102px; }
+.chat-item.card .chat-row { background: var(--g); color: var(--gi); }
 .chat-item.card .avatar.gang:not(:has(img)) { display: none; } .chat-item.card .avatar { border-radius: 16px; }
-.chat-item.card strong { font-size: 28px; line-height: 1.15; } .chat-item.card .last-line, .chat-item.card time, .chat-item.card .icon { color: inherit; } .chat-item.card time { font-weight: 600; }
+.chat-item.card .last-line, .chat-item.card time, .chat-item.card .icon { color: inherit; } .chat-item.card time { font-weight: 600; }
 .chat-item.card .badge { background: var(--gi); color: var(--g); } .chat-item.card .badge.quiet { background: color-mix(in srgb, var(--gi) 16%, transparent); color: inherit; }
-.chat-item.top .chat-row { min-height: 150px; } .chat-item.top strong { font-size: 40px; line-height: 1.1; letter-spacing: -0.035em; } .chat-item.top .chat-text > span:first-child { align-items: flex-start; } .chat-item.top time { margin-top: 12px; } .chat-item.top strong { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; text-wrap: balance; } .chat-item.top .chat-text { gap: 12px; } .chat-item.top .last-line { font-size: 16px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } .chat-item.top .badge { min-width: 36px; height: 36px; border-radius: 18px; font-size: 16px; }
-.chat-item.slim { --lap: 22px; } .chat-item.slim .chat-row { min-height: 58px; padding: 10px 20px calc(10px + var(--lap)); border-radius: 24px; } .chat-item.slim:last-child .chat-row { padding-bottom: 10px; } .chat-item.slim strong { font-size: 17px; } .chat-item.slim .avatar { width: 36px; height: 36px; font-size: 13px; } .chat-item.slim .last-line { font-size: 13px; }
-.chat-row.open { background: var(--bg); } .chat-item .chat-row.open { box-shadow: inset 0 0 0 3px var(--ink); } .chat-item.card .chat-row.open { background: var(--g); box-shadow: inset 0 0 0 3px var(--gi); }
+.chat-row.open { background: var(--bg); } .chat-item.card .chat-row.open { background: var(--g); }
+/* Always a stack: each card lies on the one before it, with a soft edge. */
+.chat-item .chat-row { box-shadow: 0 -5px 16px -4px light-dark(rgb(18 13 10 / 0.2), rgb(0 0 0 / 0.75)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.28), rgb(255 255 255 / 0.1)); }
+/* The open chat is pulled out and laid on top, over both its neighbours. */
+@media (min-width: 761px) {
+  .chat-item { transition: scale 0.45s var(--spring), filter 0.25s; }
+  .chat-list:has(.lifted) .chat-item:not(.lifted) { scale: 0.97 1; filter: saturate(0.75); } .chat-list .chat-item:not(.lifted):is(:hover, :focus-within) { filter: none !important; }
+  .chat-item.lifted { z-index: 1; scale: 1.015; }
+  .chat-item.lifted .chat-row { box-shadow: 0 0 0 3px var(--ink), 0 14px 30px -6px light-dark(rgb(18 13 10 / 0.5), rgb(0 0 0 / 0.95)), 0 -8px 20px -8px light-dark(rgb(18 13 10 / 0.35), rgb(0 0 0 / 0.9)); }
+  .chat-item.lifted + .chat-item .chat-row { height: 138px; padding-top: 46px; } .chat-item.lifted + .chat-item .chat-more, .chat-item.lifted + .chat-item .join { top: 44px; }
+  .chat-item.pop { animation: pop-out 0.5s var(--spring); }
+}
 .chat-item .chat-row:focus-visible { outline-offset: -5px; outline-color: currentColor; }
 .chat-more { top: 14px; translate: none; inset-inline-end: 12px; } .chat-item .join { position: absolute; inset-inline-end: 12px; top: 14px; margin: 0; background: var(--ink); color: var(--bg); } .chat-item:has(.join) time { visibility: hidden; }
 .demo-bar { position: absolute; inset: auto 14px 92px; margin: 0; border-radius: 22px; padding: 10px 10px 10px 18px; background: var(--bg); box-shadow: var(--shadow), 0 0 0 1px var(--line); } .demo-bar .primary { background: var(--ink); color: var(--bg); } .app:has(.demo-bar) .chat-list { padding-bottom: 176px; }
@@ -83,6 +91,7 @@
 .pad-say { text-align: center; color: var(--muted); } .pad-dots { display: flex; justify-content: center; gap: 16px; padding: 4px 0 10px; } .pad-dots i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink); } .pad-dots .on { background: var(--ink); } .shake { animation: shake 0.4s ease-out; }
 .actions .primary:has(.icon) { display: inline-flex; align-items: center; gap: 8px; }
 
+@keyframes pop-out { from { scale: 0.93; translate: 0 10px; } }
 @keyframes rise-up { from { transform: translateY(40px); opacity: 0; } }
 @keyframes shake { 20% { transform: translateX(-12px); } 45% { transform: translateX(10px); } 70% { transform: translateX(-6px); } }
 @media (hover: hover) {
