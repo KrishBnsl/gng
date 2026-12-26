@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material Icons (Apache 2.0). tools/fetch_icons.py replaces it with the Rounded one -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="960"
+    android:viewportHeight="960">
+    <group android:translateY="960">
+        <path
+            android:fillColor="#FF000000"
+            android:pathData="M720 -520v80h160v-80h-160zM640 -255.6c38.4 28.4 88.4 66 128 95.6 16 -21.2 32 -42.8 48 -64 -39.6 -29.6 -89.6 -67.2 -128 -96 -16 21.6 -32 43.2 -48 64.4zM816 -736c-16 -21.2 -32 -42.8 -48 -64 -39.6 29.6 -89.6 67.2 -128 96 16 21.2 32 42.8 48 64 38.4 -28.8 88.4 -66 128 -96zM160 -600c-44 0 -80 36 -80 80v80c0 44 36 80 80 80h40v160h80v-160h40l200 120V-720L320 -600H160zM620 -480c0 -53.2 -23.2 -101.2 -60 -134v267.6c36.8 -32.4 60 -80.4 60 -133.6z" />
+    </group>
+</vector>

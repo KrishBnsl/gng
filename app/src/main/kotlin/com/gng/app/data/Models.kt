@@ -73,7 +73,14 @@ data class Group(
     /** DMs between people without a gang in common start as "pending" message requests. */
     @SerialName("dm_status") val dmStatus: String = "accepted",
     @SerialName("requested_by") val requestedBy: String? = null,
+    /** For a channel (kind "channel"): the gang it belongs to. */
+    @SerialName("parent_id") val parentId: String? = null,
+    /** The gang's announcements, where only admins post. */
+    val announcements: Boolean = false,
 ) {
+    val isChannel get() = parentId != null
+    /** "#lunch", or "Announcements". */
+    val channelTitle get() = if (announcements) name else "#$name"
     val memberCount: Int get() = memberRows.firstOrNull()?.count ?: 1
     val isDm get() = kind == "dm"
     val isRequest get() = isDm && dmStatus == "pending"

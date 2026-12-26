@@ -22,6 +22,8 @@ import io.github.jan.supabase.realtime.decodeRecord
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.storage.storage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -569,9 +571,38 @@ class ChatRepository(
         cache.getRaw(KEY_CONVERSATIONS)?.let { runCatching { json.decodeFromString<List<Conversation>>(it) }.getOrNull() }
 
     suspend fun conversations(): List<Conversation> {
-        val list = client.postgrest.rpc("my_conversations").decodeList<Conversation>()
+        val list = coroutineScope {
+            val channels = async {
+                // A server from before channels has no such function; a hiccup shouldn't make them vanish.
+                runCatching { client.postgrest.rpc("my_channels").decodeList<Conversation>() }
+                    .getOrElse { cachedConversations().orEmpty().filter { c -> c.isChannel } }
+            }
+            client.postgrest.rpc("my_conversations").decodeList<Conversation>() + channels.await()
+        }
         cache.putRaw(KEY_CONVERSATIONS, json.encodeToString(kotlinx.serialization.builtins.ListSerializer(Conversation.serializer()), list))
         return list
+    }
+
+    // --- channels ---
+
+    suspend fun createChannel(gangId: String, name: String, adminsOnly: Boolean): Group =
+        client.postgrest.rpc("create_channel", buildJsonObject {
+            put("p_gang", gangId)
+            put("p_name", name)
+            put("p_admins_only", adminsOnly)
+        }).decodeAs()
+
+    suspend fun deleteChannel(id: String) {
+        client.postgrest.rpc("delete_channel", buildJsonObject { put("p_channel", id) })
+    }
+
+    /** The gang [groupId] is or belongs to, and the channel if it is one. */
+    suspend fun gangAndChannel(groupId: String): Pair<String, String?> {
+        val parent = cachedConversations()?.firstOrNull { it.id == groupId }.let { known ->
+            if (known != null) known.parentId
+            else runCatching { client.from("groups").select { filter { eq("id", groupId) } }.decodeSingle<Group>().parentId }.getOrNull()
+        }
+        return if (parent != null) parent to groupId else groupId to null
     }
 
     /** Fires whenever a message lands in any conversation I'm in (RLS filters the rest). */

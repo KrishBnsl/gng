@@ -35,6 +35,8 @@ jobs:
           TURN_URLS: ${{ secrets.TURN_URLS }}
           TURN_USERNAME: ${{ secrets.TURN_USERNAME }}
           TURN_CREDENTIAL: ${{ secrets.TURN_CREDENTIAL }}
+          # Optional: GIF and sticker search.
+          GIPHY_ANDROID_KEY: ${{ secrets.GIPHY_ANDROID_KEY }}
         run: ./gradlew :app:assembleDebug
 
       - name: Unit tests (app)

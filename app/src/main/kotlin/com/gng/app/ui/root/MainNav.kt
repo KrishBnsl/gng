@@ -104,7 +104,7 @@ fun MainNav(
                 me = me,
                 onBack = { nav.popBackStack() },
                 onTimetable = { nav.navigate("timetable") },
-                onSettings = { nav.navigate("group/${entry.arguments?.getString("groupId")}/settings") },
+                onSettings = { gangId -> nav.navigate("group/$gangId/settings") },
                 onMessage = { nav.navigate("dm/$it") },
             )
         }

@@ -252,6 +252,22 @@ private fun BubbleBody(
     val p = m.payload
     val pendingAlpha = if (m.state == SendState.Sending) 0.65f else 1f
 
+    val gif = p.gif?.takeIf { p.t == "text" && it.isGiphy }
+    if (gif != null) {
+        Column(modifier.alpha(pendingAlpha), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            p.replyTo?.let { id ->
+                Box(Modifier.widthIn(max = 240.dp).padding(bottom = 4.dp)) { QuoteBlock(p.replyUser, p.replyText, ctx, onBubble = false) { onQuoteTap(id) } }
+            }
+            val sticker = gif.sticker == true
+            val ratio = ((gif.w ?: 1).toFloat() / (gif.h ?: 1).coerceAtLeast(1)).coerceIn(0.6f, 1.9f)
+            AsyncImage(
+                model = gif.url, contentDescription = if (sticker) "Sticker" else "GIF", contentScale = if (sticker) ContentScale.Fit else ContentScale.Crop,
+                modifier = if (sticker) Modifier.size(140.dp) else Modifier.width(232.dp).aspectRatio(ratio).clip(RoundedCornerShape(20.dp)).background(scheme.surfaceContainerHigh),
+            )
+        }
+        return
+    }
+
     if (p.t == "sticker" && p.media != null) {
         Column(modifier.alpha(pendingAlpha), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
             // A sticker has no bubble, so its quote gets the received-bubble look either way.
