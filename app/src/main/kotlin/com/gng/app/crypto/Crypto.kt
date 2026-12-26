@@ -11,6 +11,8 @@ import com.google.crypto.tink.RegistryConfiguration
 import com.google.crypto.tink.TinkProtoKeysetFormat
 import com.google.crypto.tink.hybrid.HybridConfig
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
+import com.google.crypto.tink.integration.android.AndroidKeystoreKmsClient
+import com.google.crypto.tink.integration.android.SharedPrefKeysetWriter
 import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -28,7 +30,7 @@ fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
 /**
  * This device's X25519 identity key (HPKE). Tink keeps the private half in shared preferences,
  * encrypted under a master key in the Android Keystore. It only leaves the device when the user links
- * a browser, encrypted for that browser.
+ * a browser, encrypted for that browser, or backs it up, locked with their recovery code ([KeyBackup]).
  */
 class IdentityKeys(context: Context) {
     private val handle: KeysetHandle
@@ -36,9 +38,9 @@ class IdentityKeys(context: Context) {
     init {
         HybridConfig.register()
         handle = AndroidKeysetManager.Builder()
-            .withSharedPref(context, "identity_keyset", "gng_crypto")
+            .withSharedPref(context, KEYSET, PREFS)
             .withKeyTemplate(KeyTemplates.get("DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM_RAW"))
-            .withMasterKeyUri("android-keystore://gng_identity_master")
+            .withMasterKeyUri(MASTER_KEY)
             .build()
             .keysetHandle
     }
@@ -58,6 +60,21 @@ class IdentityKeys(context: Context) {
     fun unwrap(wrapped: String, context: String): ByteArray = decrypter.decrypt(wrapped.unb64(), context.toByteArray())
 
     companion object {
+        private const val KEYSET = "identity_keyset"
+        private const val PREFS = "gng_crypto"
+        private const val MASTER_KEY = "android-keystore://gng_identity_master"
+
+        /** Puts a key from a backup in the place of this phone's own, stored the same way. [keyId]: what it has to turn out to be. */
+        @Suppress("DEPRECATION") // Tink has no newer way to store a keyset where AndroidKeysetManager looks for it.
+        fun replace(context: Context, exported: String, keyId: String): IdentityKeys {
+            HybridConfig.register()
+            val key = TinkProtoKeysetFormat.parseKeyset(exported.unb64(), InsecureSecretKeyAccess.get())
+            check(keyIdOf(TinkProtoKeysetFormat.serializeKeysetWithoutSecret(key.publicKeysetHandle).b64()) == keyId) { "This backup is damaged" }
+            IdentityKeys(context) // makes sure the master key exists
+            key.write(SharedPrefKeysetWriter(context, KEYSET, PREFS), AndroidKeystoreKmsClient().getAead(MASTER_KEY))
+            return IdentityKeys(context).also { check(it.keyId == keyId) { "Couldn't store the key" } }
+        }
+
         fun keyIdOf(publicKey: String): String = publicKey.unb64().sha256().hex().take(16)
 
         fun wrap(recipientPublicKey: String, secret: ByteArray, context: String): String {

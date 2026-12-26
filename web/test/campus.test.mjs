@@ -17,7 +17,7 @@ test("who's in class, and who's free until when", () => {
   assert.deepEqual(f.classStatus(slots, { day: 1, time: "12:30" }), { now: null, next: null });
 });
 test("the time at college, not where the browser is", () => {
-  assert.deepEqual(f.campusNow(new Date("2026-01-04T20:00:00Z")), { day: 1, time: "01:30" });
+  assert.deepEqual(f.campusNow(new Date("2026-01-04T20:00:00Z")), { day: 1, time: "01:30", date: "2026-01-05" });
 });
 test("when everyone's free: overlaps, gaps under half an hour, and the day's edges", () => {
   const slots = [slot(1, "08:00", "09:30"), slot(1, "10:00", "12:00"), slot(1, "11:00", "11:30"), slot(1, "12:20", "13:00"), slot(1, "17:00", "19:00"), slot(2, "09:00", "18:00")];

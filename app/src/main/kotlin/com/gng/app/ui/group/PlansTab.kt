@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,7 +39,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
+import com.gng.app.data.Bored
+import com.gng.app.data.Expense
 import com.gng.app.data.IST
+import com.gng.app.data.parseInstant
 import com.gng.app.data.LunchLog
 import com.gng.app.data.NewPlan
 import com.gng.app.data.Plan
@@ -92,8 +96,40 @@ class PlansViewModel(private val c: AppContainer, private val ctx: GroupContext)
     var error by mutableStateOf<String?>(null)
         private set
 
+    /** Who in the gang is bored right now. */
+    var bored by mutableStateOf<List<Bored>>(emptyList())
+        private set
+    var message by mutableStateOf<String?>(null)
+        private set
+    fun dismissMessage() { message = null }
+
+    private suspend fun refreshBored() { runCatching { bored = c.bored.now(groupId) } }
+
+    fun imBored() = viewModelScope.launch {
+        runCatching { c.bored.ask(groupId) }.onSuccess { r ->
+            val until = parseInstant(r.freeUntil).atZone(IST).toLocalTime().hhmm()
+            message = when (r.asked) {
+                0 -> "Everyone's in class right now. They'll see it here until $until."
+                1 -> "Told the 1 person who's free. You're free until $until."
+                else -> "Told ${r.asked} people who are free. You're free until $until."
+            }
+            refreshBored()
+        }.onFailure { error = it.friendly() }
+    }
+
+    fun notBored() = viewModelScope.launch {
+        runCatching { c.bored.stop(groupId, ctx.me.id) }.onSuccess { refreshBored() }.onFailure { error = it.friendly() }
+    }
+
     init {
         refresh()
+        viewModelScope.launch {
+            while (true) {
+                refreshBored()
+                runCatching { c.bored.changes(groupId).collect { refreshBored() } }
+                kotlinx.coroutines.delay(5_000)
+            }
+        }
         viewModelScope.launch { c.plans.changes(groupId).collect { refreshPlans() } }
     }
 
@@ -142,15 +178,21 @@ class PlansViewModel(private val c: AppContainer, private val ctx: GroupContext)
 }
 
 @Composable
-fun PlansTab(ctx: GroupContext) {
+fun PlansTab(ctx: GroupContext, onMessage: (String) -> Unit = {}) {
     val vm = gngViewModel(key = "plans-${ctx.group.id}") { PlansViewModel(it, ctx) }
     var newPlan by remember { mutableStateOf<PlanKind?>(null) }
     var logLunch by remember { mutableStateOf(false) }
     MessageEffect(vm.error, vm::dismissError)
+    MessageEffect(vm.message, vm::dismissMessage)
+    val money = gngViewModel(key = "expenses-${ctx.group.id}") { ExpensesViewModel(it, ctx.group.id) }
+    var showMoney by rememberSaveable { mutableStateOf(false) }
+    if (showMoney) return ExpensesScreen(ctx, money) { showMoney = false }
 
     PlansContent(
         ctx = ctx, plans = vm.plans, rsvps = vm.rsvps, lunch = vm.lunch, lunchWindows = vm.lunchWindows,
         onNewPlan = { newPlan = it }, onRsvp = vm::rsvp, onDelete = vm::delete, onLogLunch = { logLunch = true },
+        bored = vm.bored, onBored = vm::imBored, onNotBored = vm::notBored, onMessage = onMessage,
+        expenses = money.expenses, onExpenses = { showMoney = true },
     )
 
     newPlan?.let { kind ->
@@ -175,6 +217,12 @@ fun PlansContent(
     onRsvp: (Plan, String) -> Unit,
     onDelete: (Plan) -> Unit,
     onLogLunch: () -> Unit,
+    bored: List<Bored> = emptyList(),
+    onBored: () -> Unit = {},
+    onNotBored: () -> Unit = {},
+    onMessage: (String) -> Unit = {},
+    expenses: List<Expense>? = null,
+    onExpenses: () -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
@@ -184,6 +232,12 @@ fun PlansContent(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 PlanKind.entries.forEach { k -> QuickTile(k, onClick = { onNewPlan(k) }) }
+            }
+            Spacer(Modifier.height(16.dp))
+            BoredCard(bored, ctx, onBored, onNotBored, onMessage)
+            if (expenses != null) {
+                Spacer(Modifier.height(16.dp))
+                ExpensesCard(expenses, ctx.me.id, onExpenses)
             }
             if (lunchWindows != null) {
                 Spacer(Modifier.height(16.dp))
@@ -256,6 +310,38 @@ private fun QuickTile(kind: PlanKind, onClick: () -> Unit) {
         ) {
             GngIcon(kind.iconRes(), null, size = 28.dp)
             Text(kind.label, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+/** Free and nothing to do: tells whoever isn't in class. Below, others in the same boat. */
+@Composable
+private fun BoredCard(bored: List<Bored>, ctx: GroupContext, onBored: () -> Unit, onNotBored: () -> Unit, onMessage: (String) -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    val mine = bored.firstOrNull { it.userId == ctx.me.id }
+    fun until(b: Bored) = "Free until ${b.until.atZone(IST).toLocalTime().hhmm()}"
+    Card(colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer), shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TonalIcon(GngIcons.SentimentSatisfied)
+                Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+                    Text(if (mine != null) "The gang knows you're bored" else "Nothing to do?", style = MaterialTheme.typography.titleMedium)
+                    Text(if (mine != null) until(mine) else "Tells everyone who isn't in class", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                }
+                if (mine != null) OutlinedButton(onClick = onNotBored) { Text("Not any more") }
+                else Button(onClick = onBored) { Text("I'm bored") }
+            }
+            bored.filter { it.userId != ctx.me.id && it.userId in ctx.members }.forEach { b ->
+                val person = ctx.person(b.userId)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Avatar(person.name, person.photoUrl, size = 40.dp, colorKey = person.key)
+                    Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+                        Text("${person.name} is bored", style = MaterialTheme.typography.titleSmall)
+                        Text(until(b), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    }
+                    FilledTonalButton(onClick = { onMessage(b.userId) }) { Text("Message") }
+                }
+            }
         }
     }
 }

@@ -66,3 +66,7 @@ begin
   raise exception 'should have failed: %', command;
 end;
 $$;
+
+create function test.push_is_set_up() returns void language sql as $$
+  insert into vault.decrypted_secrets values ('push_function_url', 'https://push.test'), ('push_webhook_secret', 's3cret');
+$$;

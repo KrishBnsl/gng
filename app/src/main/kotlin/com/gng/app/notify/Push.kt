@@ -16,7 +16,9 @@ import com.gng.app.data.ChatMessage
 import com.gng.app.data.MessageRow
 import com.gng.app.data.Payload
 import com.gng.app.data.ReactionRow
+import com.gng.app.data.IST
 import com.gng.app.data.parseInstant
+import com.gng.core.hhmm
 import com.gng.core.Reminders
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
@@ -81,7 +83,8 @@ class Inbox(private val c: AppContainer) {
         val groupId = data["group_id"] ?: return
         val messageId = data["message_id"]?.toLongOrNull() ?: return
         val me = c.auth.awaitUserId() ?: return
-        val m = fromPush(data, groupId, messageId, me) ?: c.chat.fetchOne(messageId, me) ?: return
+        // What came with the push is shown first; only what needs the server waits for a renewed login.
+        val m = fromPush(data, groupId, messageId, me) ?: run { c.auth.ensureFresh(); c.chat.fetchOne(messageId, me) } ?: return
         // Already decrypted: keep it, so the chat opens with it instantly.
         if (m.payload.t != "locked") c.chat.remember(m)
         // A message request from someone outside your gangs: no receipts until you accept.
@@ -138,13 +141,13 @@ class Inbox(private val c: AppContainer) {
             )
             post(null, replace = false)
             // A photo: once it's downloaded, put it right in the notification (quietly; it already rang).
-            m.payload.media?.takeIf { previews && m.payload.t == "image" && it.size in 1..4_000_000 }?.let { ref ->
+            (if (m.payload.t == "image") m.payload.media else m.payload.video?.poster)?.takeIf { previews && it.size in 1..4_000_000 }?.let { ref ->
                 withTimeoutOrNull(5_000) { runCatching { NotificationArt.imageUri(c.appContext, c.media.file(ref)) }.getOrNull() }
                     ?.let { post(it, replace = true) }
             }
         } finally {
             // We've got it, so the sender can see "Delivered". After the notification, not before.
-            if (!isRequest) runCatching { c.chat.markSeen(groupId, messageId, null) }
+            if (!isRequest) runCatching { c.auth.ensureFresh(); c.chat.markSeen(groupId, messageId, null) }
         }
     }
 
@@ -217,10 +220,33 @@ class Inbox(private val c: AppContainer) {
         c.notifier.showReminder(groupId, refId, reminder.title, reminder.text, data["group_name"])
     }
 
+    /** Someone in the gang is bored, and I'm not in class. Replying goes to the gang's chat. */
+    suspend fun onBored(data: Map<String, String>) {
+        val groupId = data["group_id"] ?: return
+        val who = data["user_id"] ?: return
+        val until = data["free_until"]?.let { runCatching { parseInstant(it) }.getOrNull() } ?: return
+        val me = c.auth.awaitUserId() ?: return
+        if (who == me || until.isBefore(Instant.now()) || !c.settings.push.first()) return
+        val members = c.chat.cachedMembers(groupId).orEmpty().associate { it.userId to it.profiles }
+        val name = data["sender_name"] ?: members[who]?.displayName ?: "Someone"
+        c.notifier.showMessage(
+            groupId, data["group_name"] ?: "gng", false, name, "I'm bored, and free until ${until.atZone(IST).toLocalTime().hhmm()}. Anyone up for something?",
+            0, members[me]?.displayName ?: "You", counts = false,
+        )
+    }
+
+    /** Sundays: what I owe the gang. */
+    suspend fun onSettle(data: Map<String, String>) {
+        val groupId = data["group_id"] ?: return
+        val amount = data["amount"] ?: return
+        if (c.auth.awaitUserId() == null || !c.settings.push.first() || !c.settings.reminders.first()) return
+        c.notifier.showReminder(groupId, "settle:$groupId", "Settle up?", "You owe $amount", data["group_name"])
+    }
+
     /** Someone joined a chat or got a new phone: wrap the older keys for them so they can read the history. */
     suspend fun onShareKeys() {
         val me = c.auth.awaitUserId() ?: return
-        runCatching { c.e2ee.shareHistory(me) }
+        runCatching { c.auth.ensureFresh(); c.e2ee.shareHistory(me) }
     }
 
     /** [callerName], [groupName], [isDm]: from the push, so the phone rings without looking anything up. */
@@ -255,7 +281,7 @@ class PushService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         scope.launch {
             val c = applicationContext.container
-            if (c.auth.awaitUserId() != null && c.settings.push.first()) runCatching { c.push.register(token) }
+            if (c.auth.awaitUserId() != null && c.settings.push.first()) runCatching { c.auth.ensureFresh(); c.push.register(token) }
         }
     }
 
@@ -270,6 +296,8 @@ class PushService : FirebaseMessagingService() {
                         "message" -> c.inbox.onMessage(data)
                         "reaction" -> c.inbox.onReaction(data)
                         "reminder" -> c.inbox.onReminder(data)
+                        "bored" -> c.inbox.onBored(data)
+                        "settle" -> c.inbox.onSettle(data)
                         "share_keys" -> c.inbox.onShareKeys()
                         // A new version was just released: fetch and install it in the background.
                         "update" -> AutoUpdate.runNow(applicationContext)
@@ -300,6 +328,7 @@ class NotificationActions : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (intent.action == REPLY || intent.action == MARK_READ) c.auth.ensureFresh()
                 when (intent.action) {
                     REPLY -> reply(c, intent)
                     MARK_READ -> {

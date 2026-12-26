@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">gng</string>
+    <string name="today_widget_name">Today</string>
+    <string name="today_widget_description">Your next class, plans for today and friends who are free. Mark classes with one tap.</string>
 </resources>

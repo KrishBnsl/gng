@@ -563,12 +563,14 @@ class App {
   }
 
   async plansPanel(chat) {
-    const [plans, exams] = await Promise.all([this.be.plans(chat.gangId), this.be.exams(chat.gangId)]);
+    const everyday = await import("./everyday.js");
+    const [plans, exams, bored, money] = await Promise.all([this.be.plans(chat.gangId), this.be.exams(chat.gangId), everyday.boredCard(this, chat), everyday.expensesCard(this, chat)]);
     const icons = { lunch: "restaurant", snacks: "bakery_dining", outing: "directions_car", study: "menu_book", other: "event" };
     const answers = [["in", "I'm in"], ["maybe", "Maybe"], ["out", "Can't"]];
     const today = new Date(); today.setHours(0, 0, 0, 0);
     return [
       h("div.actions.start", h("button.primary", { type: "button", onclick: () => this.newPlan(chat) }, "New plan"), h("button.tonal", { type: "button", onclick: () => this.newExam(chat) }, "Add exam")),
+      ...bored, ...money,
       !plans.length && !exams.length && h("p.note", "Nothing coming up. Suggest lunch?"),
       plans.map((p) => {
         const at = new Date(p.starts_at), mine = p.rsvps.find((r) => r.user_id === this.be.me)?.answer;

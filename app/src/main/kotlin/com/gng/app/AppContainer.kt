@@ -3,12 +3,20 @@ package com.gng.app
 import android.content.Context
 import com.gng.app.call.CallManager
 import com.gng.app.crypto.E2ee
+import com.gng.app.crypto.KeyBackup
 import com.gng.app.data.AuthRepository
+import com.gng.app.data.BoredRepository
 import com.gng.app.data.ChatCache
+import com.gng.app.data.ExpensesRepository
+import com.gng.app.data.TodayStore
+import com.gng.app.widget.SendMarks
+import com.gng.app.widget.TodayWidgetUpdate
 import com.gng.app.data.ChatRepository
 import com.gng.app.data.Giphy
 import com.gng.app.data.GroupRepository
+import com.gng.app.data.LinkPreviewer
 import com.gng.app.data.LocationRepository
+import com.gng.app.data.Outbox
 import com.gng.app.data.MediaRepository
 import com.gng.app.data.PlansRepository
 import com.gng.app.data.ProfileRepository
@@ -39,13 +47,19 @@ class AppContainer(context: Context) {
     val groups by lazy { GroupRepository(client) }
     val cache by lazy { ChatCache(context) }
     val e2ee by lazy { E2ee(context, client, cache) }
+    val backup by lazy { KeyBackup(client, e2ee) }
     val chat by lazy { ChatRepository(client, cache, e2ee) }
     val media by lazy { MediaRepository(context, client, cache) }
     val stickers: StickerStore by lazy { StickerStore(context, media).also { it.onChanged = { stickerSync.soon() } } }
     private val stickerSync: StickerSync by lazy { StickerSync(client, e2ee, stickers) { auth.userId } }
+    val links by lazy { LinkPreviewer() }
+    val outbox by lazy { Outbox(appContext, chat, media) { auth.userId } }
     val giphy by lazy { Giphy(BuildConfig.GIPHY_KEY) }
     val plans by lazy { PlansRepository(client) }
     val timetable by lazy { TimetableRepository(client) }
+    val today by lazy { TodayStore(client, cache) { auth.userId }.also { it.onChanged = { TodayWidgetUpdate.redraw(appContext) }; it.onUnsent = { SendMarks.soon(appContext) } } }
+    val expenses by lazy { ExpensesRepository(client) }
+    val bored by lazy { BoredRepository(client) }
     val locations by lazy { LocationRepository(client) }
     val study by lazy { StudyRepository(client) }
     val checkIn by lazy { CheckIn(context, settings, locations) }

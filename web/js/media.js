@@ -20,6 +20,50 @@ export async function preparePhoto(file) {
   const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
   return { bytes: await bytes(blob), w, h: height, thumb: btoa(String.fromCharCode(...await bytes(tiny.blob))) };
 }
+/** The camera, live in [video]. shoot() gives a photo; flip() changes to the other camera, if there is one. */
+export async function camera(video) {
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser can't use the camera");
+  let stream, facing = "environment", closed = false;
+  const stop = () => stream?.getTracks().forEach((t) => t.stop());
+  const start = async () => {
+    stop();
+    const ask = () => navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    stream = await ask().catch(async (e) => {
+      // Another app may be just letting go of it: once more.
+      if (!["NotAllowedError", "NotFoundError"].includes(e.name)) { await new Promise((r) => setTimeout(r, 700)); return ask(); }
+      throw e;
+    }).catch((e) => { throw new Error(e.name === "NotAllowedError" ? "Allow the camera for this site in your browser first" : e.name === "NotFoundError" ? "There's no camera on this computer" : "Couldn't start the camera. Is another app using it?"); });
+    if (closed) return stop();
+    video.srcObject = stream;
+    // A selfie looks like a mirror while you pose, and comes out the right way round.
+    video.classList.toggle("mirror", stream.getVideoTracks()[0].getSettings().facingMode !== "environment");
+    await video.play().catch(() => {});
+  };
+  await start();
+  const several = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").length > 1;
+  return {
+    several, flip: () => { facing = facing === "user" ? "environment" : "user"; return start(); }, close: () => { closed = true; stop(); },
+    async shoot() {
+      const canvas = h("canvas", { width: video.videoWidth, height: video.videoHeight });
+      if (!canvas.width) throw new Error("The camera isn't ready yet");
+      canvas.getContext("2d").drawImage(video, 0, 0);
+      return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("Couldn't take that photo"))), "image/jpeg", 0.92));
+    },
+  };
+}
+/** A video this browser can play, with a frame to show before it does. Null if it can't: then it's sent as a file. */
+export async function prepareVideo(file) {
+  const url = URL.createObjectURL(file), video = h("video", { muted: true, playsInline: true, preload: "auto" });
+  const event = (name) => new Promise((ok, no) => { video.addEventListener(name, ok, { once: true }); video.addEventListener("error", no, { once: true }); setTimeout(no, 8000); });
+  try {
+    const ready = event("loadeddata");
+    video.src = url;
+    await ready;
+    if (!video.videoWidth) return null;
+    const ms = Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : 0, poster = await jpeg(await createImageBitmap(video), 1280, 0.78), tiny = await jpeg(await createImageBitmap(video), 24, 0.5);
+    return { ms, w: video.videoWidth, h: video.videoHeight, thumb: btoa(String.fromCharCode(...new Uint8Array(await tiny.blob.arrayBuffer()))), poster: { bytes: new Uint8Array(await poster.blob.arrayBuffer()), w: poster.w, h: poster.h } };
+  } catch { return null; } finally { video.removeAttribute("src"); video.load(); URL.revokeObjectURL(url); }
+}
 /** GIFs are sent as they are, or they'd stop moving. */
 export async function prepareGif(blob) {
   const bitmap = await createImageBitmap(blob).catch(() => { throw new Error("Couldn't open that GIF"); });

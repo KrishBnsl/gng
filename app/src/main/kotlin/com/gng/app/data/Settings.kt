@@ -33,6 +33,7 @@ class SettingsStore(private val context: Context) {
     private val sharingKey = stringPreferencesKey("sharing")
     private val liveUntilKey = longPreferencesKey("live_until")
     private val pushKey = booleanPreferencesKey("push")
+    private val linkPreviewsKey = booleanPreferencesKey("link_previews")
     private val previewsKey = booleanPreferencesKey("previews")
     private val receiptsKey = booleanPreferencesKey("read_receipts")
     private val remindersKey = booleanPreferencesKey("reminders")
@@ -43,6 +44,10 @@ class SettingsStore(private val context: Context) {
 
     /** Show who said what in notifications, or just "New message". */
     val previews: Flow<Boolean> = context.dataStore.data.map { it[previewsKey] ?: true }
+
+    /** Look up the page behind a link you're sending. */
+    val linkPreviews: Flow<Boolean> = context.dataStore.data.map { it[linkPreviewsKey] ?: true }
+    suspend fun setLinkPreviews(on: Boolean) = context.dataStore.edit { it[linkPreviewsKey] = on }
 
     /** Let others see "Read" (like iMessage). Delivered is always shared. */
     val readReceipts: Flow<Boolean> = context.dataStore.data.map { it[receiptsKey] ?: true }

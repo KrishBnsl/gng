@@ -61,6 +61,34 @@ class PayloadTest {
             .forEach { assertEquals(false, GifInfo(it).isGiphy, it) }
     }
 
+    private val once = Payload("text", text = OnceInfo.FALLBACK, once = OnceInfo(audio.copy(mime = "image/jpeg"), "look"))
+    private fun sent(p: Payload, daysAgo: Long = 0) =
+        ChatMessage(1, "c", "g", "me", "text", java.time.Instant.now().minusSeconds(daysAgo * 86_400), p)
+
+    @Test fun `a view-once photo only says so - to older versions, in previews and in search`() {
+        assertEquals("""{"t":"text","text":"${OnceInfo.FALLBACK}","once":{"media":{"path":"g/1","key":"key","sha256":"hash","mime":"image/jpeg","name":"Voice message.m4a","size":1234},"text":"look"}}""", json.encodeToString(Payload.serializer(), once))
+        assertEquals(OldPayload("text", OnceInfo.FALLBACK), json.decodeFromString(OldPayload.serializer(), json.encodeToString(Payload.serializer(), once)))
+        assertEquals("📷 View-once photo", once.preview())
+        assertNull(once.searchText())
+    }
+
+    @Test fun `each person can open it once, for two weeks`() {
+        val people = listOf("me", "asha", "dev")
+        assertEquals(OnceState.Ready, onceState(sent(once), "asha", people, emptySet()))
+        assertEquals(OnceState.Opened, onceState(sent(once), "asha", people, setOf("asha")))
+        assertEquals(OnceState.Ready, onceState(sent(once), "dev", people, setOf("asha")))
+        assertEquals(OnceState.Expired, onceState(sent(once, daysAgo = 15), "dev", people, setOf("asha")))
+        assertEquals(OnceState.Mine(1, 2), onceState(sent(once), "me", people, setOf("asha")))
+    }
+
+    @Test fun `the file goes when everyone has opened it, or nobody can any more`() {
+        val people = listOf("me", "asha", "dev")
+        assertEquals(false, onceDone(sent(once), people, setOf("asha")))
+        assertEquals(true, onceDone(sent(once), people, setOf("asha", "dev")))
+        assertEquals(true, onceDone(sent(once, daysAgo = 15), people, emptySet()))
+        assertEquals(false, onceDone(sent(once), listOf("me"), emptySet()), "nobody else is here yet")
+    }
+
     @Test fun previews() {
         assertEquals("🎤 Voice message (1:07)", voice.preview())
         assertEquals("📎 notes.pdf", Payload("file", media = audio.copy(name = "notes.pdf")).preview())

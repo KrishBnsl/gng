@@ -24,6 +24,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.gng.app.data.Profile
+import com.gng.app.data.SharedContent
+import com.gng.app.ui.chat.ForwardSheet
 import com.gng.app.container
 import com.gng.app.ui.components.Loading
 import com.gng.app.ui.friendly
@@ -42,6 +44,10 @@ fun MainNav(
     onProfileSaved: (Profile) -> Unit,
     openGroup: String? = null,
     onOpened: () -> Unit = {},
+    openScreen: String? = null,
+    onScreenOpened: () -> Unit = {},
+    shared: SharedContent? = null,
+    onSharedHandled: () -> Unit = {},
     inviteCode: String? = null,
     onInviteHandled: () -> Unit = {},
 ) {
@@ -70,6 +76,24 @@ fun MainNav(
             onOpened()
         }
     }
+    // Shared from another app: pick a chat.
+    shared?.let { content ->
+        val files = content.files.size
+        val what = listOfNotNull(content.text?.trim()?.ifEmpty { null }, if (files == 1) "1 file" else if (files > 1) "${files.coerceAtMost(10)} files" else null).joinToString(" · ")
+        ForwardSheet(what, onDismiss = onSharedHandled) { to ->
+            onSharedHandled()
+            if (files > 0) Toast.makeText(context, "Sending…", Toast.LENGTH_SHORT).show()
+            context.container.outbox.share(content, to) { Toast.makeText(context.applicationContext, it, Toast.LENGTH_LONG).show() }
+            to.singleOrNull()?.let { nav.navigate("group/$it") { launchSingleTop = true } }
+        }
+    }
+    // Tapped something on the Today widget.
+    LaunchedEffect(openScreen) {
+        if (openScreen != null) {
+            nav.navigate(openScreen) { launchSingleTop = true }
+            onScreenOpened()
+        }
+    }
     // Ask once for notification permission (Android 13+), so pushes can show.
     val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(Unit) {
@@ -92,6 +116,7 @@ fun MainNav(
                 onOpen = { nav.navigate("group/${it.id}") },
                 onSettings = { nav.navigate("settings") },
                 onJoinCode = { joinCode = it },
+                onTimetable = { nav.navigate("timetable") },
             )
         }
         composable(

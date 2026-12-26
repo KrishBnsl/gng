@@ -2,7 +2,8 @@
 //
 // Triggered by the database (migrations 0006 and 0008, via pg_net) on:
 //   messages INSERT, reactions INSERT/UPDATE, calls INSERT/UPDATE, group_members INSERT, user_keys INSERT/UPDATE
-// and every 5 minutes, for plans and exams that are due a reminder (migration 0014).
+// and every 5 minutes, for plans and exams that are due a reminder (migration 0014); also when someone's bored, and on
+// Sundays for people who owe money (0018).
 // Message text is end-to-end encrypted, so the push carries the ciphertext (when it fits) and the
 // phone decrypts it itself. Names and unread counts ride along so the phone can show the
 // notification without waiting on any other request.
@@ -147,9 +148,28 @@ Deno.serve(async (req) => {
     const unique = [...new Map(lists.flat().map((x) => [x.token, x])).values()];
     await send(token, unique, { type: "share_keys" },
       { respectMute: false, normalPriority: true, collapseKey: "share_keys", ttlSeconds: 86400 });
+  } else if (payload.table === "bored") {
+    // Someone's bored: im_bored() in the database already worked out who isn't in class.
+    const groupId = r.group_id as string;
+    const [names, recipients] = await Promise.all([names_(groupId, r.user_id as string), recipients_(groupId, r.user_id as string)]);
+    await send(token, recipients, {
+      type: "bored",
+      group_id: groupId,
+      user_id: r.user_id as string,
+      free_until: String(r.free_until ?? ""),
+      ...names,
+      // Old news once they've found something to do.
+    }, { respectMute: true, only: r.to as string[], ttlSeconds: 30 * 60 });
   } else if (payload.table === "reminders") {
     // Not a real table: send_due_reminders() posts these. Who's coming is looked up now, so it's current.
     const groupId = r.group_id as string;
+    if (r.kind === "settle") {
+      // Sundays: what this person owes the gang (migration 0018).
+      const [names, recipients] = await Promise.all([names_(groupId, null), recipients_(groupId, null)]);
+      await send(token, recipients, { type: "settle", group_id: groupId, amount: String(r.title ?? ""), ...names },
+        { respectMute: true, only: [r.user_id as string], normalPriority: true, ttlSeconds: 86400 });
+      return new Response("ok");
+    }
     const plan = r.kind === "plan";
     let only: string[] | undefined;
     if (plan) {

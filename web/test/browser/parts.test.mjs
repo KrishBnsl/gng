@@ -154,6 +154,9 @@ for (const width of [340, 400, 700, 1000]) {
     await p.click("[aria-label='Search this chat']"); await fits("search"); await p.key("Escape");
     await p.click("[aria-label='Plans and exams']"); await p.see(".panel"); await fits("plans");
     await p.click(".panel .primary"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
+    await p.run(async (c) => { const a = await T.friend("Asha Rao"); await a.addExpense(T.chat(c).id, { title: "Dinner ".repeat(11).trim(), amount: 9999999, paidBy: a.me, shares: { [a.me]: 1, [(await T.friend("Bilal Khan")).me]: 9999998 } }); }, "Chai Club");
+    await p.click(".money"); await p.see(".sheet .owes"); await fits("expenses");
+    await p.click(".sheet .primary", "Add an expense"); await fits("new expense"); await p.key("Escape"); await p.key("Escape"); await p.gone(".sheet");
     await p.click(".panel [aria-label=Close]");
     if (width < 760) { await p.gone(".sidebar"); await p.click(".back"); await p.see(".sidebar"); } else await p.see(".sidebar");
     await p.click(".my-button"); await fits("settings");

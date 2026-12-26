@@ -14,8 +14,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
 import com.gng.app.data.Profile
+import com.gng.app.data.SharedContent
 import com.gng.app.data.Supabase
 import com.gng.app.ui.auth.AuthScreen
+import com.gng.app.ui.backup.RestoreScreen
 import com.gng.app.ui.components.EmptyState
 import com.gng.app.ui.components.Loading
 import com.gng.app.ui.gngViewModel
@@ -35,6 +37,8 @@ sealed interface RootState {
     data object SignedOut : RootState
     data object Offline : RootState
     data class NeedsProfile(val userId: String) : RootState
+    /** A new phone, and the account has a backup: ask for the recovery code before anything replaces the old key. */
+    data class Restore(val me: Profile) : RootState
     data class Ready(val me: Profile) : RootState
 }
 
@@ -50,7 +54,7 @@ class RootViewModel(private val c: AppContainer) : ViewModel() {
                         val uid = status.session.user?.id ?: return@collectLatest
                         val current = _state.value
                         // Token refreshes re-emit Authenticated; don't reload if nothing changed.
-                        if (current is RootState.Ready && current.me.id == uid) return@collectLatest
+                        if (current is RootState.Ready && current.me.id == uid || current is RootState.Restore && current.me.id == uid) return@collectLatest
                         loadProfile(uid)
                     }
                     is SessionStatus.NotAuthenticated -> {
@@ -58,7 +62,7 @@ class RootViewModel(private val c: AppContainer) : ViewModel() {
                         _state.value = RootState.SignedOut
                     }
                     is SessionStatus.RefreshFailure ->
-                        if (_state.value !is RootState.Ready) _state.value = RootState.Offline
+                        if (_state.value !is RootState.Ready && _state.value !is RootState.Restore) _state.value = RootState.Offline
                     else -> Unit // still loading the stored session
                 }
             }
@@ -84,13 +88,32 @@ class RootViewModel(private val c: AppContainer) : ViewModel() {
         }
         _state.value = RootState.Loading
         _state.value = runCatching { c.profiles.get(uid) }.fold(
-            onSuccess = { if (it == null) RootState.NeedsProfile(uid) else RootState.Ready(it) },
+            onSuccess = {
+                if (it == null) RootState.NeedsProfile(uid)
+                else if (runCatching { c.backup.canRestore(uid) }.getOrDefault(false)) RootState.Restore(it) else RootState.Ready(it)
+            },
             onFailure = { RootState.Offline },
         )
-        (_state.value as? RootState.Ready)?.let {
-            c.chat.rememberProfile(it.me)
-            startSession(uid)
-        }
+        (_state.value as? RootState.Ready)?.let { begin(it.me) }
+    }
+
+    private suspend fun begin(me: Profile) {
+        c.chat.rememberProfile(me)
+        _state.value = RootState.Ready(me)
+        startSession(me.id)
+    }
+
+    /** False if the code is wrong. */
+    suspend fun restore(code: String): Boolean {
+        val me = (_state.value as? RootState.Restore)?.me ?: return true
+        if (!c.backup.restore(code, me.id)) return false
+        begin(me)
+        return true
+    }
+
+    fun skipRestore() {
+        val me = (_state.value as? RootState.Restore)?.me ?: return
+        viewModelScope.launch { begin(me) }
     }
 
     /** Things that run while you're signed in: encryption key, push token, incoming calls. */
@@ -132,7 +155,11 @@ class RootViewModel(private val c: AppContainer) : ViewModel() {
 }
 
 @Composable
-fun RootScreen(openGroup: String? = null, onOpened: () -> Unit = {}, inviteCode: String? = null, onInviteHandled: () -> Unit = {}) {
+fun RootScreen(
+    openGroup: String? = null, onOpened: () -> Unit = {}, openScreen: String? = null, onScreenOpened: () -> Unit = {},
+    shared: SharedContent? = null, onSharedHandled: () -> Unit = {},
+    inviteCode: String? = null, onInviteHandled: () -> Unit = {},
+) {
     Surface(Modifier.fillMaxSize()) {
         if (!Supabase.isConfigured) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -154,9 +181,11 @@ fun RootScreen(openGroup: String? = null, onOpened: () -> Unit = {}, inviteCode:
                     action = { Button(onClick = vm::retry) { Text("Retry") } },
                 )
             }
+            is RootState.Restore -> RestoreScreen(s.me.displayName.substringBefore(' '), vm::restore, vm::skipRestore)
             is RootState.NeedsProfile -> ProfileScreen(userId = s.userId, existing = null, onSaved = vm::profileSaved)
             is RootState.Ready -> MainNav(
                 me = s.me, onProfileSaved = vm::profileSaved, openGroup = openGroup, onOpened = onOpened,
+                openScreen = openScreen, onScreenOpened = onScreenOpened, shared = shared, onSharedHandled = onSharedHandled,
                 inviteCode = inviteCode, onInviteHandled = onInviteHandled,
             )
         }

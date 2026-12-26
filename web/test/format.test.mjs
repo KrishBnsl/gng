@@ -77,3 +77,39 @@ test("invite codes, from links or typed", () => {
   for (const s of ["https://krishbnsl.github.io/gng/join/?c=k7p2qx", "https://x.co/?a=1&join=K7P2QX", "gng://join/K7P2QX", " k7p 2qx ", "GNG:K7P2QX", "K7P-2QX"]) assert.equal(f.inviteCode(s), "K7P2QX", s);
   for (const s of ["", "K7P2Q", "K7P2QXX", "https://example.com/abcdef", "gng://link/K7P2QX"]) assert.equal(f.inviteCode(s), null, s);
 });
+
+test("attendance advice is exactly right, whatever the numbers", () => {
+  assert.equal(f.attendance(24, 30).advice, "You can skip 2 classes");
+  assert.equal(f.attendance(3, 4).advice, "Don't miss the next one");
+  assert.equal(f.attendance(8, 12).advice, "Go to the next 4 to get back to 75%");
+  assert.equal(f.attendance(3, 4, 100).advice, "Can't get back to 100%");
+  const ok = (went, total, t) => went * 100 >= t * total;
+  for (const t of [60, 75, 85]) for (let total = 1; total <= 40; total++) for (let went = 0; went <= total; went++) {
+    const c = f.attendance(went, total, t);
+    if (c.onTrack) assert.ok(ok(went, total + c.canSkip, t) && !ok(went, total + c.canSkip + 1, t), `${went}/${total} ${t}`);
+    else assert.ok(ok(went + c.mustAttend, total + c.mustAttend, t) && !ok(went + c.mustAttend - 1, total + c.mustAttend - 1, t), `${went}/${total} ${t}`);
+  }
+});
+
+test("attendance by subject, however it's written", () => {
+  const list = f.attendanceBySubject([{ subject: "DSA" }], [{ subject: "dsa ", status: "went" }, { subject: "DSA", status: "missed" }, { subject: "DSA", status: "cancelled" }], [{ subject: "Dsa", went_before: 8, total_before: 10, target: 80 }]);
+  assert.deepEqual(list.map(({ subject, went, total, target }) => [subject, went, total, target]), [["DSA", 9, 12, 80]]);
+});
+
+test("expenses: splitting, balances, settling and amounts match the phone's", () => {
+  assert.deepEqual(f.split(10000, ["a", "b", "c"]), { a: 3334, b: 3333, c: 3333 });
+  const cost = (paid_by, amount, shares) => ({ paid_by, amount, expense_shares: Object.entries(shares).map(([user_id, n]) => ({ user_id, amount: n })) });
+  const costs = [cost("aman", 60000, { aman: 20000, riya: 20000, dev: 20000 }), cost("riya", 9000, { riya: 3000, dev: 6000 })];
+  assert.deepEqual(f.settle(f.balances(costs)), [{ from: "dev", to: "aman", amount: 26000 }, { from: "riya", to: "aman", amount: 14000 }]);
+  assert.equal(f.balances([...costs, cost("dev", 26000, { aman: 26000 }), cost("riya", 14000, { aman: 14000 })]).size, 0);
+  assert.deepEqual(["640", "640.5", "₹1,240.50", "0.05", "0", "", "abc", "1.234", "-5"].map(f.parseRupees), [64000, 64050, 124050, 5, null, null, null, null, null]);
+  assert.deepEqual([64000, 64050, 5, -2000].map(f.rupees), ["₹640", "₹640.50", "₹0.05", "₹20"]);
+});
+
+test("finds the first link exactly as the phone does", () => {
+  const pattern = /val LINK = Regex\("""\(\?i\)(.*)"""\)/.exec(kotlin("LinkPreviews"))[1];
+  assert.ok(f.firstLink.toString().replaceAll("\\/", "/").includes(pattern), "the same pattern");
+  assert.equal(f.firstLink("see http://dtu.ac.in/notice, ok"), "https://dtu.ac.in/notice");
+  assert.equal(f.firstLink("(www.youtube.com/watch?v=1)"), "https://www.youtube.com/watch?v=1");
+  assert.equal(f.firstLink("nothing"), null);
+});

@@ -9,7 +9,6 @@ object GngIcons {
     @DrawableRes val Forum = R.drawable.ic_forum
     @DrawableRes val ForumFill = R.drawable.ic_forum_fill
     @DrawableRes val Event = R.drawable.ic_event
-    @DrawableRes val Campaign = R.drawable.ic_campaign
     @DrawableRes val EventFill = R.drawable.ic_event_fill
     @DrawableRes val Groups = R.drawable.ic_groups
     @DrawableRes val GroupsFill = R.drawable.ic_groups_fill
@@ -165,4 +164,8 @@ object GngIcons {
     @DrawableRes val PlayArrow = R.drawable.ic_play_arrow
     @DrawableRes val Pause = R.drawable.ic_pause
     @DrawableRes val ExpandLess = R.drawable.ic_expand_less
+    @DrawableRes val Campaign = R.drawable.ic_campaign
+    @DrawableRes val ReceiptLong = R.drawable.ic_receipt_long
+    @DrawableRes val Forward = R.drawable.ic_forward
+    @DrawableRes val Movie = R.drawable.ic_movie
 }
