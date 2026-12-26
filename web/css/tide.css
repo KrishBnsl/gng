@@ -29,9 +29,9 @@
 .filters { padding: 0 14px 10px; } .filters button { min-height: 32px; padding: 0 14px; border-radius: 99px; background: none; } .filters [aria-pressed="true"] { background: var(--ink); color: var(--canvas); }
 .today { margin: 0 14px 10px; border: 0; border-radius: 22px; padding: 12px 16px; } .free-now { display: flex; align-items: center; gap: 8px; margin: -2px 22px 10px; font-size: 13px; color: var(--muted); }
 .faces { display: flex; } .faces .avatar { width: 28px; height: 28px; font-size: 11px; box-shadow: 0 0 0 2px var(--canvas); } .faces .avatar + .avatar { margin-inline-start: -8px; }
-.chat-list { padding: 12px 0 108px; gap: 0; overflow-x: clip; scrollbar-width: none; } .chat-list h2 { padding: 14px 22px 8px; } .ghost { height: 110px; border-radius: 32px 32px 0 0; margin-bottom: -6px; }
+.chat-list { padding: 12px 10px 108px; gap: 0; } .chat-list h2 { padding: 14px 12px 8px; } .ghost { height: 110px; border-radius: 32px 32px 0 0; margin-bottom: -6px; }
 .chat-item { --lap: 30px; margin-top: calc(-1 * var(--lap)); } .chat-list > :first-child, .chat-list > :not(.chat-item) + .chat-item { margin-top: 0; }
-.chat-item .chat-row { align-items: flex-start; gap: 14px; height: 108px; padding: 11px 22px 0; border-radius: 32px; background: var(--bg); transition: background-color 0.2s, padding 0.4s var(--spring); }
+.chat-item .chat-row { align-items: flex-start; gap: 14px; height: 108px; padding: 11px 20px 0; border-radius: 32px; background: var(--bg); transition: background-color 0.2s, padding 0.4s var(--spring); }
 .chat-item .avatar { width: 46px; height: 46px; background: var(--g); color: var(--gi); } .chat-item .chat-text { gap: 2px; padding-top: 2px; }
 .chat-item strong { font: 800 22px/1.25 var(--title); letter-spacing: -0.02em; } .chat-item .last-line { font-size: 14.5px; } .chat-item .unread .last-line { color: var(--ink); font-weight: 600; }
 .chat-item .badge { background: var(--g); color: var(--gi); min-width: 24px; height: 24px; border-radius: 12px; font-size: 13px; } .chat-item .badge.quiet { background: var(--well); color: var(--muted); }
@@ -45,7 +45,8 @@
 /* The open chat is pulled a little way out of the stack, at a slight tilt; the next card still lies on it. However wide
    the list is, its ends only move 5px, so it never covers what the card above says. */
 @media (min-width: 761px) {
-  .chat-item { transition: translate 0.4s var(--spring), rotate 0.4s var(--spring); }
+  .chat-item { transition: scale 0.4s var(--spring), translate 0.4s var(--spring), rotate 0.4s var(--spring); }
+  .chat-list:has(.lifted) .chat-item:not(.lifted) { scale: 0.96 1; }
   .chat-item.lifted { translate: 0 -6px; rotate: atan2(10px, var(--list)); } .chat-item.lifted .chat-row { box-shadow: 0 -9px 20px -5px light-dark(rgb(18 13 10 / 0.34), rgb(0 0 0 / 0.9)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.16)); }
   .chat-item.pop { animation: pop-out 0.4s var(--spring); }
 }
@@ -76,7 +77,9 @@
 .hub { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 0.42s var(--out), visibility 0.42s; } .hub.shown { grid-template-rows: 1fr; visibility: visible; } .hub > div { overflow: hidden; }
 .hub .tile-grid { padding: 2px 16px 12px; grid-template-columns: repeat(3, 1fr); } .hub .tile-button { background: color-mix(in srgb, var(--gi) 11%, transparent); } .hub .tile-button small { color: inherit; }
 .paper { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-radius: 36px 36px 0 0; overflow: clip; position: relative; }
-.pinned, .going, .searchbar { padding-inline-start: 14px; } .messages { padding-top: 24px; } .scroller { touch-action: pan-y; }
+.pinned, .going, .searchbar { padding-inline-start: 14px; } .messages { padding-top: 24px; }
+/* The chat takes all the room there is; only a single message stops short of it, so long ones stay readable. */
+.messages, .typing, .context, .composer { max-width: none; } .stack { max-width: min(78%, 720px); } .scroller { touch-action: pan-y; }
 .bubble { border-radius: 22px; padding: 10px 16px; } .bubble.mine { color: var(--gi); } .last .bubble { border-end-start-radius: 8px; } .last .bubble.mine { border-end-start-radius: 22px; border-end-end-radius: 8px; } .bubble.image { padding: 4px; } .photo img { border-radius: 18px; }
 .bubble.mine :focus-visible { outline-color: currentColor; } .bubble.mine .primary { background: var(--gi); color: var(--g); } .bubble.mine .error, .bubble.mine .bad { color: inherit; }
 .option > i > i { background: var(--g); } .pinned, .pinned strong { color: var(--ink); } .voice .play { position: static; width: 38px; height: 38px; margin: 0; background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
@@ -93,7 +96,7 @@
 .pad-say { text-align: center; color: var(--muted); } .pad-dots { display: flex; justify-content: center; gap: 16px; padding: 4px 0 10px; } .pad-dots i { width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 2px var(--ink); } .pad-dots .on { background: var(--ink); } .shake { animation: shake 0.4s ease-out; }
 .actions .primary:has(.icon) { display: inline-flex; align-items: center; gap: 8px; }
 
-@keyframes pop-out { from { translate: none; rotate: 0deg; } }
+@keyframes pop-out { from { scale: 0.96 1; translate: none; rotate: 0deg; } }
 @keyframes rise-up { from { transform: translateY(40px); opacity: 0; } }
 @keyframes shake { 20% { transform: translateX(-12px); } 45% { transform: translateX(10px); } 70% { transform: translateX(-6px); } }
 @media (hover: hover) {
