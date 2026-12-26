@@ -85,6 +85,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "gng_cache.db", nu
     suspend fun clearGroup(groupId: String) = io {
         writableDatabase.delete("messages", "group_id = ?", arrayOf(groupId))
         writableDatabase.delete("reactions", "group_id = ?", arrayOf(groupId))
+        writableDatabase.delete("kv", "k = ?", arrayOf("votes:$groupId"))
     }
 
     private fun prune(groupId: String) {
@@ -175,7 +176,7 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "gng_cache.db", nu
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 
-    private companion object {
+    companion object {
         const val KEEP_PER_GROUP = 1500
     }
 }

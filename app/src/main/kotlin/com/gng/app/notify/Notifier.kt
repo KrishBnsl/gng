@@ -54,6 +54,11 @@ class Notifier(private val context: Context) {
             nm.createNotificationChannel(NotificationChannel(CH_ONGOING, "Ongoing call", NotificationManager.IMPORTANCE_LOW))
             nm.createNotificationChannel(NotificationChannel(CH_MISSED, "Missed calls", NotificationManager.IMPORTANCE_DEFAULT))
             nm.createNotificationChannel(
+                NotificationChannel(CH_REMINDERS, "Reminders", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "Plans you're in on, and exams tomorrow"
+                },
+            )
+            nm.createNotificationChannel(
                 NotificationChannel(CH_UPDATES, "App updates", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "When gng updates itself, or needs a tap to finish"
                 },
@@ -316,6 +321,28 @@ class Notifier(private val context: Context) {
             .build()
     }
 
+    // --- reminders -----------------------------------------------------------------
+
+    /** "Lunch in 28 min": one per plan or exam ([refId]); tap to open the gang. */
+    @SuppressLint("MissingPermission")
+    fun showReminder(groupId: String, refId: String, title: String, text: String, gang: String?) {
+        if (!canPost()) return
+        val id = "reminder:$refId".hashCode()
+        manager.notify(
+            id,
+            NotificationCompat.Builder(context, CH_REMINDERS)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setSubText(gang)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(openChat(groupId, id))
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
     // --- updates ------------------------------------------------------------------
 
     /** Android wants a tap to install this update (the first one, or on older Android). */
@@ -388,6 +415,7 @@ class Notifier(private val context: Context) {
         private const val ALERT_GAP_MS = 3_000L
         @Volatile private var lastAlert = 0L
         const val CH_MISSED = "missed_calls"
+        const val CH_REMINDERS = "reminders"
         private const val UPDATE_ID = 2
         private const val GROUP = "gng-messages"
         private const val SUMMARY_ID = 1

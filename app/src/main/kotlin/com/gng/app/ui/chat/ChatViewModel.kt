@@ -10,19 +10,34 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
+import com.gng.app.call.CallPhase
 import com.gng.app.data.ChatMessage
+import com.gng.app.data.ExtraEvent
 import com.gng.app.data.LiveEvent
 import com.gng.app.data.MediaRef
 import com.gng.app.data.Payload
+import com.gng.app.data.PollInfo
+import com.gng.app.data.PollVoteRow
 import com.gng.app.data.ReadState
 import com.gng.app.data.SendState
+import com.gng.app.data.VoiceInfo
 import com.gng.app.data.parseInstant
 import com.gng.app.ui.friendly
 import com.gng.app.ui.group.GroupContext
+import com.gng.app.voice.VoiceClip
+import com.gng.app.voice.VoiceRecorder
+import com.gng.core.PollDraft
+import com.gng.core.Polls
+import com.gng.core.TextSearch
+import com.gng.core.Waveform
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -73,7 +88,28 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         private set
     private var draftSave: Job? = null
     private var loadingOlder = false
+    private val historyLock = Mutex()
+    /** Poll votes: messageId -> (userId -> the options they picked). */
+    var votes by mutableStateOf<Map<Long, Map<String, List<Int>>>>(emptyMap())
+        private set
+    private val voteLock = Mutex()
+    private var votesInFlight = 0
+    /** Pinned messages, newest pin first. */
+    var pinned by mutableStateOf<List<ChatMessage>>(emptyList())
+        private set
     private var visible = false
+    /** The voice note being recorded, or finished and not sent yet. */
+    var recording by mutableStateOf<RecordingUi?>(null)
+        private set
+    private val recorder = VoiceRecorder(c.appContext)
+    private var recordedClip: VoiceClip? = null
+    private var recordingLoop: Job? = null
+    /** Searching this chat; null when the search bar is closed. */
+    var search by mutableStateOf<ChatSearchUi?>(null)
+        private set
+    private var searchJob: Job? = null
+    /** Where "Search older" goes on from (null: from the newest message). */
+    private var searchBefore: Long? = null
 
     init {
         viewModelScope.launch {
@@ -81,6 +117,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             hidden = c.chat.hiddenIds(groupId)
             messages = sorted(c.chat.cached(groupId))
             reactions = c.chat.cachedReactions(groupId)
+            votes = c.chat.cachedVotes(groupId)
             if (messages.isNotEmpty()) loaded = true
             // 2. Catch up with the server.
             runCatching {
@@ -94,8 +131,19 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             }.onFailure { if (messages.isEmpty()) error = it.friendly() }
             loaded = true
             markSeen()
+            refreshVotes()
         }
         viewModelScope.launch { listen() }
+        viewModelScope.launch { listenExtras() }
+        // A call needs the microphone and the speaker: stop recording (keeping it) and pause playback.
+        viewModelScope.launch {
+            c.calls.state.collect { call ->
+                if (call != null && call.phase != CallPhase.Ended) {
+                    finishRecording()
+                    c.voicePlayer.pause()
+                }
+            }
+        }
         viewModelScope.launch { initialDraft = c.chat.draftText(groupId) }
         viewModelScope.launch {
             runCatching {
@@ -126,6 +174,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             delay(2_500)
             runCatching { merge(c.chat.syncNewer(groupId, myId)) }
             markSeen()
+            refreshVotes()
+            refreshPins()
         }
     }
 
@@ -171,6 +221,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                                     val oldest = messages.firstOrNull { it.id > 0 }?.id ?: 0
                                     reactions = c.chat.syncReactions(groupId, oldest, myId)
                                 }
+                                refreshVotes()
                             }
                         }
                     }
@@ -182,12 +233,88 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
+    /** Pins and votes: refreshed whenever the channel (re)connects, then on every change. */
+    private suspend fun listenExtras() {
+        while (true) {
+            refreshPins()
+            runCatching {
+                c.chat.liveExtras(groupId).collect { event ->
+                    when (event) {
+                        ExtraEvent.PinsChanged -> refreshPins()
+                        is ExtraEvent.VoteChanged -> onVote(event.row)
+                    }
+                }
+            }
+            delay(5_000)
+            refreshVotes()
+        }
+    }
+
+    // --- polls ------------------------------------------------------------------------
+
+    private suspend fun refreshVotes(since: Long = messages.firstOrNull { it.id > 0 }?.id ?: 0) {
+        // Separate from the main sync: a server without polls yet must not hold up messages.
+        runCatching { c.chat.syncVotes(groupId, since, myId) }.onSuccess { if (votesInFlight == 0) votes = it }
+    }
+
+    private suspend fun onVote(row: PollVoteRow) {
+        // An echo of my own vote while I'm still tapping would undo the newer tap.
+        if (row.userId == myId && votesInFlight > 0) return
+        val picks = c.chat.applyVote(row, myId) ?: return
+        showVote(row.messageId, row.userId, picks)
+    }
+
+    private fun showVote(messageId: Long, userId: String, picks: List<Int>) {
+        val forMessage = votes[messageId].orEmpty()
+        votes = votes + (messageId to if (picks.isEmpty()) forMessage - userId else forMessage + (userId to picks))
+    }
+
+    fun sendPoll(draft: PollDraft, multiple: Boolean) {
+        send(withReply(Payload("text", text = Polls.asText(draft), poll = PollInfo(draft.question, draft.options, multiple))))
+    }
+
+    /** Shown straight away; quick taps are sent one after another, each with the latest picks. */
+    fun vote(m: ChatMessage, option: Int) {
+        val poll = m.payload.poll ?: return
+        if (m.isPending) return
+        showVote(m.id, myId, Polls.toggle(votes[m.id]?.get(myId).orEmpty(), option, poll.multiple))
+        votesInFlight++
+        viewModelScope.launch {
+            val result = voteLock.withLock {
+                runCatching { c.chat.vote(groupId, m.id, myId, votes[m.id]?.get(myId).orEmpty()) }
+            }
+            votesInFlight--
+            result.onFailure {
+                error = it.friendly()
+                // Back to the last vote the server accepted.
+                if (votesInFlight == 0) showVote(m.id, myId, c.chat.cachedVotes(groupId)[m.id]?.get(myId).orEmpty())
+            }
+        }
+    }
+
+    // --- pinned messages ---------------------------------------------------------------
+
+    private suspend fun refreshPins() {
+        // Offline (or a server without pins yet): keep showing what we have.
+        runCatching { c.chat.pins(groupId, myId) }
+            .onSuccess { list -> pinned = list.filter { !it.payload.isDeleted && it.id !in hidden } }
+    }
+
+    fun setPinned(m: ChatMessage, pin: Boolean) = viewModelScope.launch {
+        runCatching { c.chat.setMessagePinned(m.id, pin) }
+            .onSuccess { refreshPins() }
+            .onFailure { error = it.friendly() }
+    }
+
     fun onVisible(isVisible: Boolean) {
         visible = isVisible
         c.inbox.openConversation = if (isVisible) groupId else null
         if (isVisible) {
             c.notifier.clearConversation(groupId)
             markSeen()
+        } else {
+            // Android mutes the microphone for apps in the background: keep what was said so far.
+            finishRecording()
         }
     }
 
@@ -201,27 +328,116 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
+    // --- search ----------------------------------------------------------------------
+
+    fun openSearch() {
+        if (search == null) search = ChatSearchUi()
+    }
+
+    fun closeSearch() {
+        searchJob?.cancel()
+        search = null
+    }
+
+    fun setSearchQuery(query: String) {
+        if (search == null) return
+        searchJob?.cancel()
+        search = ChatSearchUi(query = query)
+        val words = TextSearch.words(query)
+        if (words.isEmpty()) return
+        searchJob = viewModelScope.launch {
+            delay(250) // until you pause typing
+            val page = c.chat.searchSaved(groupId, words)
+            searchBefore = page.nextBefore
+            search = search?.copy(hits = page.hits.filter { it !in hidden }, index = 0)
+        }
+    }
+
+    /** +1: the next older match, -1: the next newer one. */
+    fun stepSearch(by: Int) {
+        search = search?.let { it.copy(index = (it.index + by).coerceIn(0, maxOf(0, it.hits.lastIndex))) }
+    }
+
+    /** Goes further back than this phone has saved, until something turns up (or for a while). */
+    fun searchOlder() {
+        val start = search ?: return
+        val words = TextSearch.words(start.query)
+        if (start.busy || start.complete || words.isEmpty()) return
+        val previous = searchJob
+        searchJob = viewModelScope.launch {
+            previous?.join() // the saved messages come first
+            search = search?.copy(busy = true)
+            try {
+                for (i in 1..MAX_SEARCH_PAGES) {
+                    val page = c.chat.searchOlder(groupId, searchBefore, words, myId)
+                    searchBefore = page.nextBefore
+                    val now = search ?: break
+                    val found = page.hits.filter { it !in hidden && it !in now.hits }
+                    search = now.copy(
+                        hits = now.hits + found,
+                        // Move on to the first new match.
+                        index = if (found.isNotEmpty()) now.hits.size else now.index,
+                        complete = page.nextBefore == null,
+                    )
+                    if (found.isNotEmpty() || page.nextBefore == null) break
+                }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                error = e.friendly()
+            }
+            search = search?.copy(busy = false)
+        }
+    }
+
     // --- history -------------------------------------------------------------------
 
     fun loadOlder() {
         if (loadingOlder || reachedStart || !loaded) return
-        val first = messages.firstOrNull { it.id > 0 }?.id ?: return
         loadingOlder = true
         viewModelScope.launch {
-            runCatching {
+            runCatching { loadPage() }
+            loadingOlder = false
+        }
+    }
+
+    /** One more page of history. The lock keeps scrolling and jumping from fetching the same page twice. */
+    private suspend fun loadPage() {
+        historyLock.withLock {
+            val first = messages.firstOrNull { it.id > 0 }?.id
+            if (first != null) {
                 val older = c.chat.older(groupId, first, myId)
                 if (older.isEmpty()) reachedStart = true
                 merge(older)
-                older.firstOrNull()?.let { reactions = c.chat.syncReactions(groupId, it.id, myId) }
+                older.firstOrNull()?.let {
+                    reactions = c.chat.syncReactions(groupId, it.id, myId)
+                    if (older.any { m -> m.payload.poll != null }) refreshVotes(it.id)
+                }
             }
-            loadingOlder = false
         }
+    }
+
+    /** Loads history back to message [id], so the chat can jump to it. False if it can't be shown. */
+    suspend fun loadUntil(id: Long): Boolean {
+        repeat(MAX_JUMP_PAGES) {
+            if (messages.any { it.id == id }) return true
+            val first = messages.firstOrNull { it.id > 0 }?.id ?: return false
+            // Already loaded past where it would be: it was removed or hidden.
+            if (reachedStart || first <= id) return false
+            runCatching { loadPage() }.onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                return false
+            }
+        }
+        return messages.any { it.id == id }
     }
 
     private fun merge(incoming: List<ChatMessage>) {
         if (incoming.isEmpty()) return
         val byId = incoming.associateBy { it.id }
         val clientIds = incoming.mapNotNull { it.clientId }.toSet()
+        if (pinned.any { it.id in byId }) {
+            pinned = pinned.map { byId[it.id] ?: it }.filterNot { it.payload.isDeleted }
+        }
         messages = sorted(
             messages.filterNot { it.id in byId || (it.isPending && it.clientId in clientIds && incoming.any { n -> n.clientId == it.clientId && !n.isPending }) } +
                 incoming.filterNot { n -> n.isPending && messages.any { it.clientId == n.clientId && !it.isPending } },
@@ -281,7 +497,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     // --- edit & delete ----------------------------------------------------------------
 
     /** Your own text messages, for 15 minutes (the server enforces this too). */
-    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" &&
+    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" && m.payload.poll == null &&
         m.createdAt.isAfter(Instant.now().minusSeconds(EDIT_WINDOW_S - 15))
 
     /** Your own messages, for 2 days. */
@@ -315,6 +531,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         c.chat.deleteForMe(m)
         hidden = hidden + m.id
         messages = messages.filterNot { it.id == m.id }
+        pinned = pinned.filterNot { it.id == m.id }
     }
 
     // Uploads take a while, so each of these takes the reply target when you hit send, not when the upload finishes.
@@ -346,6 +563,86 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     fun sendSticker(file: File) {
         val base = withReply(Payload("sticker"))
         upload { base.copy(media = c.media.uploadSticker(groupId, file.readBytes())) }
+    }
+
+    // --- voice notes --------------------------------------------------------------------
+
+    /** False if it couldn't start (a call is on, or the microphone is busy). */
+    fun startRecording(): Boolean {
+        if (recording != null) return false
+        val call = c.calls.state.value
+        if (call != null && call.phase != CallPhase.Ended) {
+            error = "You can't record during a call"
+            return false
+        }
+        c.voicePlayer.pause()
+        runCatching { recorder.start() }.onFailure {
+            error = it.friendly()
+            return false
+        }
+        recording = RecordingUi()
+        recordingLoop = viewModelScope.launch {
+            while (true) {
+                delay(100)
+                val level = recorder.sample() / 32_767f
+                recording = recording?.copy(elapsedMs = recorder.elapsedMs, level = kotlin.math.sqrt(level))
+                if (recorder.elapsedMs >= VoiceRecorder.MAX_MS) {
+                    finishRecording()
+                    break
+                }
+            }
+        }
+        return true
+    }
+
+    fun lockRecording() {
+        recording = recording?.copy(locked = true)
+    }
+
+    /** Stops the microphone but keeps the recording, to be sent or deleted. */
+    private fun finishRecording() {
+        val current = recording ?: return
+        if (current.done) return
+        recordingLoop?.cancel()
+        val clip = recorder.stop()
+        recordedClip = clip
+        recording = clip?.let { current.copy(elapsedMs = it.durationMs, level = 0f, done = true) }
+    }
+
+    fun cancelRecording() {
+        recordingLoop?.cancel()
+        recorder.cancel()
+        recordedClip?.file?.delete()
+        recordedClip = null
+        recording = null
+    }
+
+    fun sendRecording() {
+        if (recording == null) return
+        finishRecording()
+        val clip = recordedClip
+        recordedClip = null
+        recording = null
+        if (clip == null) {
+            error = "Hold to record, or tap once to record hands-free"
+            return
+        }
+        val base = withReply(Payload("file"))
+        upload {
+            try {
+                val bytes = withContext(Dispatchers.IO) { clip.file.readBytes() }
+                val ref = c.media.upload(groupId, bytes, "audio/mp4", "Voice message.m4a")
+                clip.file.delete()
+                base.copy(media = ref, voice = VoiceInfo(clip.durationMs, Waveform.encode(clip.levels)))
+            } catch (e: Exception) {
+                // What you said shouldn't be lost to a bad connection: offer it again, unless you've started another.
+                if (recording == null) {
+                    recordedClip = clip
+                    recording = RecordingUi(elapsedMs = clip.durationMs, done = true)
+                }
+                throw e
+            }
+        }
     }
 
     private fun upload(build: suspend () -> Payload) {
@@ -517,6 +814,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         // The view model's scope is gone; leave the typing channel from the app's side instead.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { typingRoom.close() } }
         if (c.inbox.openConversation == groupId) c.inbox.openConversation = null
+        cancelRecording()
+        c.voicePlayer.stop()
     }
 
     companion object {
@@ -525,6 +824,10 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
         private val DAY_TIME = DateTimeFormatter.ofPattern("d MMM, h:mm a")
         const val EDIT_WINDOW_S = 15 * 60L
+        /** How far back a jump goes looking (60 messages a page). */
+        private const val MAX_JUMP_PAGES = 60
+        /** How many pages (200 messages each) one tap on "Search older" goes through at most. */
+        private const val MAX_SEARCH_PAGES = 10
         private const val TYPING_PING_MS = 3_000L
         private const val TYPING_TIMEOUT_MS = 6_000L
         /** Marks "@all" among the picked tags. */

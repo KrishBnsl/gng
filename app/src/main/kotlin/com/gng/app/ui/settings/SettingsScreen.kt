@@ -79,6 +79,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
     val push by c.settings.push.collectAsStateWithLifecycle(true)
     val previews by c.settings.previews.collectAsStateWithLifecycle(true)
     val receipts by c.settings.readReceipts.collectAsStateWithLifecycle(true)
+    val reminders by c.settings.reminders.collectAsStateWithLifecycle(true)
     val autoUpdate by c.settings.autoUpdate.collectAsStateWithLifecycle(true)
     val context = LocalContext.current
     // Re-checked whenever you come back from the system settings page.
@@ -95,6 +96,8 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
             onFixFullScreen = { DeliveryRestrictions.fixFullScreen(context) },
             onPush = { scope.launch { c.settings.setPush(it) } },
             onPreviews = { scope.launch { c.settings.setPreviews(it) } },
+            reminders = reminders,
+            onReminders = { scope.launch { c.settings.setReminders(it) } },
             onReadReceipts = { scope.launch { c.settings.setReadReceipts(it) } },
         ),
         updateState = updateState, updateActions = updates.actions(),
@@ -225,6 +228,18 @@ fun SettingsContent(
             }
             ListItem(
                 colors = clear,
+                leadingContent = { GngIcon(GngIcons.Event, null) },
+                headlineContent = { Text("Plan and exam reminders") },
+                supportingContent = { Text("30 minutes before plans you're in on, and the evening before exams") },
+                trailingContent = {
+                    Switch(
+                        checked = privacy.reminders && privacy.push && privacy.pushAvailable, onCheckedChange = privacy.onReminders,
+                        enabled = privacy.push && privacy.pushAvailable,
+                    )
+                },
+            )
+            ListItem(
+                colors = clear,
                 leadingContent = { GngIcon(GngIcons.Visibility, null) },
                 headlineContent = { Text("Message previews") },
                 supportingContent = { Text("Show who said what in notifications") },
@@ -312,6 +327,8 @@ data class PrivacySettings(
     val onPush: (Boolean) -> Unit = {},
     val onPreviews: (Boolean) -> Unit = {},
     val onReadReceipts: (Boolean) -> Unit = {},
+    val reminders: Boolean = true,
+    val onReminders: (Boolean) -> Unit = {},
 )
 
 /** Phone settings that make pushes and calls arrive late or quietly. */

@@ -211,6 +211,7 @@ fun GroupHomeScreen(
     // Coming back from group settings: pick up whatever changed.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load(me) }
     var tab by rememberSaveable { mutableIntStateOf(GroupTab.Chat.ordinal) }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var safetyCode by remember { mutableStateOf<String?>(null) }
     var pendingCall by remember { mutableStateOf<Boolean?>(null) }
     val context = LocalContext.current
@@ -249,7 +250,8 @@ fun GroupHomeScreen(
         ctx = ctx,
         error = vm.error,
         tab = GroupTab.entries[tab],
-        onTab = { tab = it.ordinal },
+        onTab = { tab = it.ordinal; searching = false },
+        onSearch = { tab = GroupTab.Chat.ordinal; searching = true },
         onBack = onBack,
         onTimetable = onTimetable,
         onSettings = onSettings,
@@ -269,7 +271,10 @@ fun GroupHomeScreen(
                 OngoingCallBar(call) { context.startActivity(CallActivity.intent(context, call.callId, CallActivity.ACTION_SHOW)) }
             }
             when (if (ctx.isDm) GroupTab.Chat else current) {
-                GroupTab.Chat -> ChatScreen(ctx, onOpenEvent = { m -> tab = tabForEvent(m.kind).ordinal }, onClosed = onBack)
+                GroupTab.Chat -> ChatScreen(
+                    ctx, onOpenEvent = { m -> tab = tabForEvent(m.kind).ordinal; searching = false }, onClosed = onBack,
+                    searching = searching, onSearchClosed = { searching = false },
+                )
                 GroupTab.Plans -> PlansTab(ctx)
                 GroupTab.Map -> MapTab(ctx, onOpenSquad = { tab = GroupTab.Squad.ordinal }, onMessage = onMessage)
                 GroupTab.Squad -> SquadTab(ctx, onTimetable, onMessage)
@@ -324,6 +329,7 @@ fun GroupScaffold(
     onMute: (Duration?) -> Unit = {},
     onCall: ((video: Boolean) -> Unit)? = null,
     onVerify: () -> Unit = {},
+    onSearch: (() -> Unit)? = null,
     content: @Composable (GroupTab) -> Unit,
 ) {
     val dm = ctx?.isDm == true
@@ -390,6 +396,13 @@ fun GroupScaffold(
                     Box {
                         IconButton(onClick = { menu = true }) { GngIcon(GngIcons.MoreVert, "More") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                            if (onSearch != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Search chat") },
+                                    leadingIcon = { GngIcon(GngIcons.Search, null) },
+                                    onClick = { menu = false; onSearch() },
+                                )
+                            }
                             if (!dm) {
                                 DropdownMenuItem(
                                     text = { Text("Group settings") },

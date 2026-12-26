@@ -8,6 +8,8 @@ import com.gng.app.crypto.Aead
 import com.gng.app.crypto.E2ee
 import com.gng.app.crypto.b64
 import com.gng.app.crypto.unb64
+import com.gng.core.Polls
+import com.gng.core.TextSearch
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -28,7 +30,12 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
@@ -43,6 +50,12 @@ sealed interface LiveEvent {
     data class ReactionChanged(val row: ReactionRow) : LiveEvent
     data class Receipt(val state: ReadState) : LiveEvent
     data object KeysChanged : LiveEvent
+}
+
+/** Changes from the newer tables, on their own channel (see [ChatRepository.liveExtras]). */
+sealed interface ExtraEvent {
+    data object PinsChanged : ExtraEvent
+    data class VoteChanged(val row: PollVoteRow) : ExtraEvent
 }
 
 /**
@@ -374,6 +387,148 @@ class ChatRepository(
         }
     }
 
+    /**
+     * Changes to things that came with migration 0013. On a channel of their own: if a server doesn't
+     * have those tables yet, only this channel fails, and messages keep arriving on [live].
+     */
+    fun liveExtras(groupId: String): Flow<ExtraEvent> = flow {
+        val channel = client.channel("chat-extras-$groupId-${UUID.randomUUID()}")
+        val pins = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+            table = "message_pins"
+            filter("group_id", FilterOperator.EQ, groupId)
+        }
+        val votes = channel.postgresChangeFlow<PostgresAction>(schema = "public") {
+            table = "poll_votes"
+            filter("group_id", FilterOperator.EQ, groupId)
+        }
+        channel.subscribe()
+        try {
+            emitAll(
+                merge(
+                    pins.map { ExtraEvent.PinsChanged },
+                    votes.mapNotNull { (it as? HasRecord)?.decodeRecord<PollVoteRow>()?.let(ExtraEvent::VoteChanged) },
+                ),
+            )
+        } finally {
+            withContext(NonCancellable) { client.realtime.removeChannel(channel) }
+        }
+    }
+
+    // --- poll votes (one encrypted row per person per poll) ----------------------------
+
+    private val votesLock = Mutex()
+    private val votesSerializer =
+        MapSerializer(Long.serializer(), MapSerializer(String.serializer(), ListSerializer(Int.serializer())))
+
+    /** messageId -> (userId -> the options they picked), as last seen on this phone. */
+    suspend fun cachedVotes(groupId: String): Map<Long, Map<String, List<Int>>> =
+        cache.getRaw(votesKey(groupId))?.let { runCatching { json.decodeFromString(votesSerializer, it) }.getOrNull() }.orEmpty()
+
+    suspend fun syncVotes(groupId: String, sinceMessageId: Long, myId: String): Map<Long, Map<String, List<Int>>> =
+        withContext(Dispatchers.IO) {
+            val rows = client.from("poll_votes").select {
+                filter {
+                    eq("group_id", groupId)
+                    gte("message_id", sinceMessageId)
+                }
+            }.decodeList<PollVoteRow>().map { it to openVote(it, myId) }
+            updateVotes(groupId) { all ->
+                rows.forEach { (row, picks) -> if (picks != null) all.put(row.messageId, row.userId, picks) }
+            }
+        }
+
+    /** Decrypts and remembers a vote; null if this phone doesn't have the key for it (yet). */
+    suspend fun applyVote(row: PollVoteRow, myId: String): List<Int>? {
+        val picks = openVote(row, myId) ?: return null
+        updateVotes(row.groupId) { it.put(row.messageId, row.userId, picks) }
+        return picks
+    }
+
+    /** Sets my vote; no picks takes it back. */
+    suspend fun vote(groupId: String, messageId: Long, myId: String, picks: List<Int>) = withContext(Dispatchers.IO) {
+        val key = if (picks.isEmpty()) null else e2ee.sendingKey(groupId, myId)
+        client.from("poll_votes").upsert(buildJsonObject {
+            put("message_id", messageId)
+            put("group_id", groupId)
+            if (key == null) {
+                put("epoch", JsonNull)
+                put("ciphertext", JsonNull)
+            } else {
+                put("epoch", key.epoch)
+                put("ciphertext", Aead.seal(key.key, Polls.encode(picks).toByteArray(), voteAad(groupId, messageId, myId)).b64())
+            }
+            put("updated_at", Instant.now().toString())
+        }) { onConflict = "message_id,user_id" }
+        updateVotes(groupId) { it.put(messageId, myId, picks) }
+    }
+
+    private suspend fun openVote(row: PollVoteRow, myId: String): List<Int>? {
+        if (row.ciphertext == null || row.epoch == null) return emptyList()
+        val key = e2ee.keyFor(row.groupId, row.epoch, myId) ?: return null
+        return runCatching {
+            Polls.decode(Aead.open(key, row.ciphertext.unb64(), voteAad(row.groupId, row.messageId, row.userId)).decodeToString())
+        }.getOrNull()
+    }
+
+    private suspend fun updateVotes(
+        groupId: String,
+        change: (MutableMap<Long, Map<String, List<Int>>>) -> Unit,
+    ): Map<Long, Map<String, List<Int>>> = votesLock.withLock {
+        val all = cachedVotes(groupId).toMutableMap()
+        change(all)
+        cache.putRaw(votesKey(groupId), json.encodeToString(votesSerializer, all))
+        all
+    }
+
+    private fun MutableMap<Long, Map<String, List<Int>>>.put(messageId: Long, userId: String, picks: List<Int>) {
+        val forMessage = this[messageId].orEmpty()
+        this[messageId] = if (picks.isEmpty()) forMessage - userId else forMessage + (userId to picks)
+    }
+
+    private fun votesKey(groupId: String) = "votes:$groupId"
+
+    // --- search (on this phone: the server can't read messages) --------------------------
+
+    /** Matching message ids, newest first, and the id to go on from ([nextBefore]; null: nothing older). */
+    class SearchPage(val hits: List<Long>, val nextBefore: Long?)
+
+    /** Searches the messages saved on this phone. [SearchPage.nextBefore] is null if there are none. */
+    suspend fun searchSaved(groupId: String, words: List<String>): SearchPage {
+        val saved = cache.latest(groupId, ChatCache.KEEP_PER_GROUP).filter { it.id > 0 }
+        return withContext(Dispatchers.Default) { SearchPage(matching(saved, words), saved.firstOrNull()?.id) }
+    }
+
+    /**
+     * Searches one page of older messages from the server, decrypting them here. They aren't saved:
+     * the cache has to stay an unbroken stretch of the newest messages.
+     */
+    suspend fun searchOlder(groupId: String, beforeId: Long?, words: List<String>, myId: String): SearchPage =
+        withContext(Dispatchers.IO) {
+            val rows = fetch(groupId, beforeId = beforeId, desc = true, limit = SEARCH_PAGE).reversed()
+            SearchPage(matching(rows.map { decrypt(it, myId) }, words), if (rows.size < SEARCH_PAGE) null else rows.first().id)
+        }
+
+    /** [messages] oldest first. */
+    private fun matching(messages: List<ChatMessage>, words: List<String>): List<Long> =
+        messages.asReversed().filter { m -> m.payload.searchText()?.let { TextSearch.matches(words, it) } == true }.map { it.id }
+
+    // --- pinned messages --------------------------------------------------------------
+
+    /** This chat's pinned messages, newest pin first. */
+    suspend fun pins(groupId: String, myId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
+        client.from("message_pins").select {
+            filter {
+                eq("group_id", groupId)
+                exact("unpinned_at", null)
+            }
+            order("pinned_at", Order.DESCENDING)
+        }.decodeList<PinRow>().mapNotNull { fetchOne(it.messageId, myId) }
+    }
+
+    suspend fun setMessagePinned(messageId: Long, pinned: Boolean) {
+        client.postgrest.rpc(if (pinned) "pin_message" else "unpin_message", buildJsonObject { put("p_id", messageId) })
+    }
+
     // --- typing… --------------------------------------------------------------------
 
     /**
@@ -513,8 +668,11 @@ class ChatRepository(
 
     private fun reactionAad(groupId: String, messageId: Long, userId: String) = "gng-react-v1|$groupId|$messageId|$userId"
 
+    private fun voteAad(groupId: String, messageId: Long, userId: String) = "gng-vote-v1|$groupId|$messageId|$userId"
+
     private companion object {
         const val PAGE = 60L
+        const val SEARCH_PAGE = 200L
         const val REPAIR_WINDOW = 200L
         const val MAX_CATCH_UP = 500L
         const val KEY_CONVERSATIONS = "conversations"

@@ -54,6 +54,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +76,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.activity.compose.BackHandler
@@ -127,8 +129,12 @@ import com.gng.app.ui.gngViewModel
 import com.gng.app.ui.group.GroupContext
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.stickers.StickerMakerDialog
+import com.gng.core.PollDraft
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -152,6 +158,14 @@ data class ChatUiState(
     val typing: List<String> = emptyList(),
     /** What you'd typed here last time and didn't send (null while loading). */
     val initialDraft: String? = null,
+    /** Pinned messages, newest pin first. */
+    val pinned: List<ChatMessage> = emptyList(),
+    /** Poll votes: messageId -> (userId -> the options they picked). */
+    val votes: Map<Long, Map<String, List<Int>>> = emptyMap(),
+    /** The voice note being recorded, if any. */
+    val recording: RecordingUi? = null,
+    /** The search in this chat, while its bar is open. */
+    val search: ChatSearchUi? = null,
 )
 
 /** What the chat can do. Defaults do nothing, for previews. */
@@ -185,14 +199,31 @@ data class ChatActions(
     val onDraftChanged: (String) -> Unit = {},
     /** Exact delivered/seen times per person, for the Info sheet. */
     val loadReceipts: suspend (ChatMessage) -> List<Pair<String, String>> = { emptyList() },
+    /** Pin (true) or unpin a message for everyone in the chat. */
+    val onPin: (ChatMessage, Boolean) -> Unit = { _, _ -> },
+    /** Loads history back to a message id; false if it isn't there any more. */
+    val loadUntil: suspend (Long) -> Boolean = { false },
+    val onPoll: (PollDraft, Boolean) -> Unit = { _, _ -> },
+    /** Tapped an option (its index) of a poll. */
+    val onVote: (ChatMessage, Int) -> Unit = { _, _ -> },
+    val voice: VoiceActions = VoiceActions(),
+    val search: SearchActions = SearchActions(),
 )
 
 @Composable
-fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: () -> Unit = {}) {
+fun ChatScreen(
+    ctx: GroupContext,
+    onOpenEvent: (ChatMessage) -> Unit,
+    onClosed: () -> Unit = {},
+    /** Whether the search bar is open; the menu that opens it is outside the chat. */
+    searching: Boolean = false,
+    onSearchClosed: () -> Unit = {},
+) {
     val c = LocalContext.current.container
     val vm = gngViewModel(key = "chat-${ctx.group.id}") { ChatViewModel(it, ctx) }
     val context = LocalContext.current
     MessageEffect(vm.error, vm::dismissError)
+    LaunchedEffect(searching) { if (searching) vm.openSearch() else vm.closeSearch() }
 
     // Read receipts follow whether you can actually see the chat.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -225,10 +256,15 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
         if (ok && id != null) vm.joinCall(id, ::openCallScreen) else if (!ok) vm.error = "Calls need the microphone"
     }
 
+    val askVoice = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        vm.error = if (ok) "Hold the mic to record, or tap it to record hands-free" else "Voice messages need the microphone"
+    }
+
     val media = remember(vm) {
         object : MediaAccess {
             override fun cached(ref: MediaRef) = vm.cachedMedia(ref)
             override suspend fun load(ref: MediaRef) = vm.mediaFile(ref)
+            override val voice = c.voicePlayer
         }
     }
 
@@ -240,6 +276,10 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             editing = vm.editing,
             typing = vm.typing,
             initialDraft = vm.initialDraft,
+            pinned = vm.pinned,
+            votes = vm.votes,
+            recording = vm.recording,
+            search = vm.search,
         ),
         media = media,
         stickers = c.stickers,
@@ -278,6 +318,26 @@ fun ChatScreen(ctx: GroupContext, onOpenEvent: (ChatMessage) -> Unit, onClosed: 
             onDeleteForMe = { vm.deleteForMe(it) },
             loadReceipts = vm::exactReceipts,
             onDraftChanged = vm::onDraftChanged,
+            onPin = { m, pin -> vm.setPinned(m, pin) },
+            loadUntil = vm::loadUntil,
+            onPoll = vm::sendPoll,
+            onVote = vm::vote,
+            voice = VoiceActions(
+                onStart = {
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        vm.startRecording()
+                    } else {
+                        askVoice.launch(Manifest.permission.RECORD_AUDIO)
+                        false
+                    }
+                },
+                onLock = vm::lockRecording,
+                onCancel = vm::cancelRecording,
+                onSend = vm::sendRecording,
+            ),
+            search = SearchActions(
+                onQuery = vm::setSearchQuery, onStep = vm::stepSearch, onOlder = vm::searchOlder, onClose = onSearchClosed,
+            ),
         ),
     )
 }
@@ -381,6 +441,8 @@ fun ChatContent(
         keyboard?.show()
     }
     var deleting by remember { mutableStateOf<ChatMessage?>(null) }
+    var writingPoll by rememberSaveable { mutableStateOf(false) }
+    var votesFor by remember { mutableStateOf<ChatMessage?>(null) }
     // Pick up where you left off: last time's unsent text comes back into the box.
     var draftRestored by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state.initialDraft) {
@@ -397,21 +459,45 @@ fun ChatContent(
     LaunchedEffect(nearTop, rows.size) { if (nearTop) actions.onLoadOlder() }
     val scrolledUp by remember { derivedStateOf { listState.firstVisibleItemIndex > 4 } }
 
+    // Jumping to a message (a quote, a pin): loads older history first if it isn't on screen yet.
+    val latestRows by rememberUpdatedState(reversed)
+    var jump by remember { mutableStateOf<Job?>(null) }
+    var jumping by remember { mutableStateOf(false) }
     fun jumpTo(id: Long) {
-        val index = reversed.indexOfFirst { it is ChatRow.Msg && it.m.id == id }
-        if (index < 0) {
-            actions.onNotice("That message is further back, scroll up to load it")
-            return
-        }
-        scope.launch {
-            listState.animateScrollToItem(index)
+        jump?.cancel()
+        highlighted = null
+        jump = scope.launch {
+            fun indexOf() = latestRows.indexOfFirst { it is ChatRow.Msg && it.m.id == id }
+            if (indexOf() < 0) {
+                jumping = true
+                val found = try {
+                    actions.loadUntil(id)
+                } finally {
+                    jumping = false
+                }
+                // The rows are rebuilt on the next frame after the messages arrive.
+                if (found) withTimeoutOrNull(2_000) { snapshotFlow { indexOf() }.first { it >= 0 } }
+                if (indexOf() < 0) {
+                    actions.onNotice("Couldn't find that message")
+                    return@launch
+                }
+                delay(50) // let the list measure the new rows before scrolling to one
+            }
+            listState.animateScrollToItem(indexOf())
             highlighted = id
             delay(1500)
             highlighted = null
         }
     }
+    BackHandler(enabled = state.search != null) { actions.search.onClose() }
+    // Go to the match the arrows are on.
+    LaunchedEffect(state.search?.current) { state.search?.current?.let { jumpTo(it) } }
+    val canPin = ctx.canSendMessages && !state.incomingRequest
 
     Column(Modifier.fillMaxSize().imePadding()) {
+        if (state.search != null) ChatSearchBar(state.search, actions.search)
+        else PinnedBar(state.pinned, ctx, canUnpin = canPin, onJump = ::jumpTo, onUnpin = { actions.onPin(it, false) })
+        if (jumping) LinearProgressIndicator(Modifier.fillMaxWidth())
         Box(Modifier.weight(1f)) {
             if (state.loaded && state.messages.isEmpty()) {
                 EmptyState(
@@ -451,6 +537,9 @@ fun ChatContent(
                                     onOpenFile = actions.onOpenFile,
                                     onRetry = { actions.onRetry(m) },
                                     onShowReactions = { reactionsFor = m },
+                                    poll = m.payload.poll?.let {
+                                        PollUi(state.votes[m.id].orEmpty(), onVote = { i -> actions.onVote(m, i) }, onShowVotes = { votesFor = m })
+                                    },
                                 )
                             }
                         }
@@ -532,6 +621,9 @@ fun ChatContent(
                 onFocused = { stickersOpen = false },
                 onPhotos = actions.onPhotos,
                 onFile = actions.onFile,
+                onPoll = { writingPoll = true },
+                recording = state.recording,
+                voice = actions.voice,
                 onSend = {
                     actions.onSend(draft.text, tagged.toList())
                     draft = TextFieldValue("")
@@ -565,6 +657,8 @@ fun ChatContent(
             canEdit = actions.canEdit(m),
             onEdit = { actions.onEdit(m); actionsFor = null },
             onDelete = { deleting = m; actionsFor = null },
+            pinned = if (canPin) state.pinned.any { it.id == m.id } else null,
+            onPin = { actions.onPin(m, it); actionsFor = null },
         )
     }
     deleting?.let { m ->
@@ -587,6 +681,15 @@ fun ChatContent(
                 onDismiss = { reactionsFor = null },
             )
         }
+    }
+    if (writingPoll) {
+        NewPollSheet(onDismiss = { writingPoll = false }) { draft, multiple ->
+            writingPoll = false
+            actions.onPoll(draft, multiple)
+        }
+    }
+    votesFor?.let { m ->
+        m.payload.poll?.let { PollVotesSheet(it, state.votes[m.id].orEmpty(), ctx, onDismiss = { votesFor = null }) }
     }
     infoFor?.let { m ->
         // Rough statuses straight away, exact times once the server answers.
@@ -747,15 +850,19 @@ private fun Composer(
     onToggleStickers: () -> Unit,
     onPhotos: () -> Unit,
     onFile: () -> Unit,
+    onPoll: () -> Unit,
     onSend: () -> Unit,
     focusRequester: FocusRequester = remember { FocusRequester() },
     onFocused: () -> Unit = {},
     editing: Boolean = false,
+    recording: RecordingUi? = null,
+    voice: VoiceActions = VoiceActions(),
 ) {
     val scheme = MaterialTheme.colorScheme
     var attach by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-        Box {
+        if (recording != null) RecordingStrip(recording, onDiscard = voice.onCancel, modifier = Modifier.weight(1f))
+        else Box {
             IconButton(onClick = { attach = true }, modifier = Modifier.padding(bottom = 4.dp)) { GngIcon(GngIcons.Add, "Attach") }
             DropdownMenu(attach, onDismissRequest = { attach = false }) {
                 DropdownMenuItem(
@@ -766,9 +873,13 @@ private fun Composer(
                     text = { Text("File") }, leadingIcon = { GngIcon(GngIcons.AttachFile, null) },
                     onClick = { attach = false; onFile() },
                 )
+                DropdownMenuItem(
+                    text = { Text("Poll") }, leadingIcon = { GngIcon(GngIcons.BarChart, null) },
+                    onClick = { attach = false; onPoll() },
+                )
             }
         }
-        Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
+        if (recording == null) Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
             TextField(
                 value = draft,
                 onValueChange = onDraft,
@@ -790,8 +901,14 @@ private fun Composer(
             )
         }
         Spacer(Modifier.width(8.dp))
-        FilledIconButton(onClick = onSend, enabled = draft.text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) {
-            if (editing) GngIcon(GngIcons.Check, "Save edit") else GngIcon(GngIcons.Send, "Send")
+        when {
+            recording != null && (recording.locked || recording.done) ->
+                FilledIconButton(onClick = voice.onSend, modifier = Modifier.padding(bottom = 8.dp)) { GngIcon(GngIcons.Send, "Send voice message") }
+            // Also while it's being held: the button has to stay put for the gesture to go on.
+            recording != null || (draft.text.isBlank() && !editing) -> MicButton(voice, Modifier.padding(bottom = 8.dp))
+            else -> FilledIconButton(onClick = onSend, enabled = draft.text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) {
+                if (editing) GngIcon(GngIcons.Check, "Save edit") else GngIcon(GngIcons.Send, "Send")
+            }
         }
     }
 }
@@ -996,6 +1113,9 @@ private fun MessageActionsSheet(
     canEdit: Boolean = false,
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
+    /** Whether it's pinned now, or null if you can't pin here. */
+    pinned: Boolean? = null,
+    onPin: (Boolean) -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     val deleted = m.payload.isDeleted
@@ -1029,6 +1149,9 @@ private fun MessageActionsSheet(
         }
         if (!m.isPending && !deleted) SheetAction(GngIcons.Reply, "Reply", onReply)
         if (canEdit) SheetAction(GngIcons.Edit, "Edit", onEdit)
+        if (pinned != null && !m.isPending && !deleted) {
+            SheetAction(if (pinned) GngIcons.PushPinFill else GngIcons.PushPin, if (pinned) "Unpin" else "Pin") { onPin(!pinned) }
+        }
         if (reactionCount > 0 && !deleted) SheetAction(GngIcons.AddReaction, "Reactions ($reactionCount)", onShowReactions)
         m.payload.text?.takeIf { it.isNotBlank() && !deleted }?.let { text ->
             SheetAction(GngIcons.ContentCopy, "Copy") { clipboard.setText(AnnotatedString(text)); onDismiss() }

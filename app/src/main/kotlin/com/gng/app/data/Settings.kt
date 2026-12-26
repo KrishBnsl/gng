@@ -35,6 +35,7 @@ class SettingsStore(private val context: Context) {
     private val pushKey = booleanPreferencesKey("push")
     private val previewsKey = booleanPreferencesKey("previews")
     private val receiptsKey = booleanPreferencesKey("read_receipts")
+    private val remindersKey = booleanPreferencesKey("reminders")
     private val autoUpdateKey = booleanPreferencesKey("auto_update")
 
     /** Push notifications on this phone. Off = the token is removed from the server, so nothing is sent. */
@@ -45,6 +46,10 @@ class SettingsStore(private val context: Context) {
 
     /** Let others see "Read" (like iMessage). Delivered is always shared. */
     val readReceipts: Flow<Boolean> = context.dataStore.data.map { it[receiptsKey] ?: true }
+
+    /** Remind me before plans I'm in on, and the evening before exams. */
+    val reminders: Flow<Boolean> = context.dataStore.data.map { it[remindersKey] ?: true }
+    suspend fun setReminders(on: Boolean) = context.dataStore.edit { it[remindersKey] = on }
 
     suspend fun setPush(on: Boolean) = context.dataStore.edit { it[pushKey] = on }
     suspend fun setPreviews(on: Boolean) = context.dataStore.edit { it[previewsKey] = on }

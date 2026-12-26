@@ -82,6 +82,22 @@ object SampleData {
         },
         msg(13, esha.id, "wait it's today?? HBD", minutesAgo = 4),
     )
+    val voiceNotes = listOf(diya.id to 21_000L, me.id to 6_000L).mapIndexed { i, (who, ms) ->
+        msg(20L + i, who, "", minutesAgo = 2L - i).let {
+            it.copy(
+                payload = Payload(
+                    "file",
+                    media = com.gng.app.data.MediaRef("g1/x$i", "", "voice$i", "audio/mp4", "Voice message.m4a"),
+                    voice = com.gng.app.data.VoiceInfo(ms, com.gng.core.Waveform.encode(List(60) { n -> (n * 7919 + i * 31) % 20_000 })),
+                ),
+            )
+        }
+    }
+    val poll = msg(14, esha.id, "Where's the birthday dinner?", minutesAgo = 2).let {
+        it.copy(payload = it.payload.copy(poll = com.gng.app.data.PollInfo("Where's the birthday dinner?", listOf("Domino's", "Mic Mac", "Haldiram's"))))
+    }
+    val pollVotes: Map<Long, Map<String, List<Int>>> =
+        mapOf(14L to mapOf(aarav.id to listOf(0), diya.id to listOf(2), me.id to listOf(2), chirag.id to listOf(2)))
     /** messageId -> (userId -> tapback) */
     val reactions: Map<Long, Map<String, String>> = mapOf(
         10L to mapOf(aarav.id to "😂", bhavya.id to "😂", me.id to "🔥"),

@@ -169,3 +169,13 @@ call_missed
 add_call
 phone_callback
 person_search
+
+# polls
+bar_chart
+
+# voice notes
+play_arrow
+pause
+
+# chat search
+expand_less

@@ -19,11 +19,13 @@ About 15 minutes, all free.
    `0010_gang_preview.sql` (see a gang before joining it from a QR code or invite link),
    `0011_edit_delete_receipts.sql` (edit / delete for everyone, exact "Seen" times) and `0012_calls_tidy.sql`
    (one chat entry per call, missed calls, the "typing…" channel).
+   Then `0013_chat_features.sql` (pinned messages and polls) and `0014_reminders.sql` (reminders before plans and
+   exams; it turns on the `pg_cron` extension, and needs push from §3 to send anything).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Invite page** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
    or offers the download. If you fork, change `LINK_BASE` in `core/.../InviteCodes.kt` and the host in the manifest.
-   All six can be run again safely if you're unsure whether you did; run them in order.
+   All of them from `0003` on can be run again safely if you're unsure whether you did; run them in order.
    ⚠️ After `0005` the server only accepts encrypted chat messages, so everyone needs the new app. Its first run also resets reactions.
 3. **Authentication → Providers → Email**: keep it enabled.
    For a friends-only app it's easiest to turn **Confirm email** *off*. Otherwise everyone has to click a link in their inbox before logging in.
@@ -46,7 +48,15 @@ From the terminal instead:
 
 ```bash
 ./gradlew :core:test          # unit tests for the logic module
+./gradlew :app:testDebugUnitTest  # unit tests for the app module
 ./gradlew :app:assembleDebug  # APK at app/build/outputs/apk/debug/app-debug.apk
+```
+
+The backend has tests too. They use made-up data and never touch your Supabase project:
+
+```bash
+supabase/tests/run.sh         # migrations, permissions and reminders, on a throwaway Postgres (needs Docker)
+deno test --no-lock --allow-env --allow-read supabase/functions/tests  # the push function (needs Deno)
 ```
 
 ### Run on an emulator, with a design gallery
@@ -59,9 +69,9 @@ every screen with sample data, so you can review the design without a backend or
 adb shell am start -n com.gng.app/.debug.GalleryActivity --es screen chat --ez dark true --ez dynamic false
 ```
 
-`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `plans`,
+`--es screen` takes `auth-signup`, `auth-login`, `profile-new`, `profile-edit`, `groups`, `groups-empty`, `chat`, `chat-pinned`, `chat-poll`, `chat-voice`, `chat-recording`, `chat-search`, `plans`,
 `squad`, `study`, `timetable`, `settings`, or a sheet: `sheet-plan`, `sheet-lunch`, `sheet-gang`, `sheet-join`, `sheet-pin`,
-`sheet-exam`, `sheet-material`, `sheet-class`, `sheet-group-edit`. Also `map`, `map-selected`, `map-empty`,
+`sheet-exam`, `sheet-material`, `sheet-class`, `sheet-poll`, `sheet-group-edit`. Also `map`, `map-selected`, `map-empty`,
 `group-settings`, `group-settings-member` (the read-only view a regular member gets), `chat-locked`,
 `dm-chat`, `sheet-new-message`, and the update cards `update-available`,
 `update-downloading`, `update-permission` and `update-failed`. `--ez dark` switches to dark theme and `--ez dynamic` to wallpaper colours.
@@ -100,6 +110,13 @@ Without this the app still works; you just only get notified while gng is open.
 Pushes never contain readable message text: they carry the still-encrypted message (when it fits in a push), plus
 names and unread counts, and the phone decrypts it itself. After pulling a new version of `supabase/functions/push`,
 deploy it again (`supabase functions deploy push --no-verify-jwt`).
+
+**Reminders** come from the server: `0014_reminders.sql` checks every 5 minutes for plans starting within half an hour
+and, from 7 pm IST, for exams tomorrow. Deploy the current `push` function *before* running it: an older one ignores
+reminders, and each is only sent once. Unlike messages, reminder pushes do contain the plan's title and place or the
+exam's subject, which aren't end-to-end encrypted in the database either. To check that it's running:
+`select status, return_message, start_time from cron.job_run_details order by start_time desc limit 5;`
+To stop it: `select cron.unschedule('gng-reminders');`
 
 If notifications still arrive late on a phone, open gng's **Settings**: it shows a "Get notifications on time" row
 when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo, Realme and Samsung).
