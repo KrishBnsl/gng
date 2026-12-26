@@ -110,3 +110,24 @@ export async function cameraFor(app) {
 }
 
 export const faces = (people) => h("span.faces", { ariaHidden: "true" }, people.slice(0, 3).map((p) => avatar(p.display_name, p.avatar_url, p.id, "small")));
+
+/** The edge of the chat list: drag it, or use the arrow keys. A double click puts it back. [save] gets the width, or null. */
+export function edge(list, save) {
+  const LEAST = 300, page = document.documentElement, most = () => Math.max(LEAST, innerWidth - 400), width = () => Math.round(list.getBoundingClientRect().width);
+  const el = h("div.edge", { role: "separator", tabIndex: 0, title: "Drag to resize, double-click to reset", ariaLabel: "Width of the chat list", ariaOrientation: "vertical", ariaValueMin: String(LEAST) });
+  const say = () => { el.ariaValueMax = String(most()); el.ariaValueNow = String(width()); };
+  const set = (px) => { const w = Math.round(Math.min(most(), Math.max(LEAST, px))); page.style.setProperty("--side", w + "px"); say(); return w; };
+  let grabbed = null;
+  el.onpointerdown = (e) => { if (e.button) return; e.preventDefault(); el.focus({ focusVisible: false }); el.setPointerCapture(e.pointerId); grabbed = { by: e.clientX - width(), moved: null }; page.classList.add("resizing"); };
+  el.onpointermove = (e) => { if (grabbed) grabbed.moved = set(e.clientX - grabbed.by); };
+  el.onpointerup = el.onpointercancel = () => { if (grabbed?.moved) save(grabbed.moved); grabbed = null; page.classList.remove("resizing"); };
+  el.ondblclick = () => { page.style.removeProperty("--side"); save(null); say(); };
+  el.onkeydown = (e) => {
+    const to = { ArrowLeft: width() - 24, ArrowRight: width() + 24, Home: LEAST, End: most() }[e.key];
+    if (to == null) return;
+    e.preventDefault();
+    save(set(to));
+  };
+  el.onfocus = say;
+  return el;
+}

@@ -94,19 +94,31 @@ inBrowser("hidden chats: too many wrong codes have to wait", async (p) => {
   await p.see(".pad-say", "Too many tries"); await code(p, "2468"); await p.see(".pad-say", "Too many tries"); await p.gone(row, C);
 });
 
-inBrowser("the open chat pops out of the stack, once, and the others step back", async (p) => {
+inBrowser("cards are one stack, all the same size; the open one is pulled a little way out, once", async (p) => {
   await p.start();
-  const of = (name) => p.run((n) => { const e = $t(".chat-list .chat-item", n), s = getComputedStyle(e); return { lifted: e.matches(".lifted"), pop: e.matches(".pop"), scale: Number(s.scale === "none" ? 1 : s.scale) }; }, name);
-  assert.deepEqual([(await of(C)).lifted, (await of("Bilal Khan")).scale], [false, 1]);
-  await p.open(C); await p.still();
-  const open = await of(C); assert.ok(open.lifted && open.scale > 1, JSON.stringify(open)); assert.ok((await of("Bilal Khan")).scale < 1);
-  const stack = await p.run(() => {
-    const all = [...document.querySelectorAll(".chat-item")], box = (e) => e.getBoundingClientRect(), at = all.findIndex((e) => e.matches(".lifted")), a = box(all[at]);
-    return { overlaps: all.slice(1).every((e, i) => box(e).top < box(all[i]).bottom - 10), inFront: !!document.elementFromPoint(a.x + a.width / 2, a.bottom - 8).closest(".lifted"), readable: !all[at + 1] || box(all[at + 1].querySelector("strong")).top >= a.bottom };
+  const look = () => p.run(() => {
+    const all = [...document.querySelectorAll(".chat-item")], box = (e) => e.getBoundingClientRect();
+    return { heights: new Set(all.map((e) => e.offsetHeight)).size, stacked: all.slice(1).every((e, i) => { const b = box(e); return b.top < box(all[i]).bottom - 10 && document.elementFromPoint(b.x + b.width / 2, b.top + 6).closest(".chat-item") === e; }),
+      out: all.filter((e) => e.matches(".lifted")).map((e) => [e.querySelector("strong").textContent, getComputedStyle(e).translate, box(e).width > Math.max(0, ...all.filter((x) => x !== e).map((x) => box(x).width))]) };
   });
-  assert.deepEqual(stack, { overlaps: true, inFront: true, readable: true }, "still a stack, with this one on top");
-  await new Promise((r) => setTimeout(r, 500)); await p.says("Asha", "again"); await p.see(".chat-item.lifted", "again"); assert.equal((await of(C)).pop, false);
-  await p.open("Bilal Khan"); await p.still(); assert.deepEqual([(await of(C)).lifted, (await of("Bilal Khan")).lifted], [false, true]);
-  const heights = () => p.run(() => [...document.querySelectorAll(".chat-item")].map((e, i, all) => e.offsetHeight - (all[i - 1]?.matches(".lifted") ? 30 : 0))); // 30 of the one after the open one is under it
-  assert.equal(new Set(await heights()).size, 1, "all the same size, the open one too");
+  assert.deepEqual(await look(), { heights: 1, stacked: true, out: [] });
+  await p.open(C); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, out: [[C, "0px -9px", true]] });
+  await new Promise((r) => setTimeout(r, 500)); await p.says("Asha", "again"); await p.see(".chat-item.lifted", "again"); assert.equal(await p.run(() => document.querySelectorAll(".pop").length), 0);
+  await p.open("Bilal Khan"); await p.still(); assert.deepEqual(await look(), { heights: 1, stacked: true, out: [["Bilal Khan", "0px -9px", true]] });
+});
+
+inBrowser("the chat list is as wide as you drag it, within reason, and stays so", async (p) => {
+  await p.start(C);
+  const width = () => p.run(() => Math.round(document.querySelector(".sidebar").getBoundingClientRect().width)), mouse = (type, x, more) => p.cdp("Input.dispatchMouseEvent", { type, x, y: 300, button: "left", clickCount: 1, ...more });
+  const drag = async (to) => { const x = await width(); await mouse("mousePressed", x); await mouse("mouseMoved", (x + to) / 2, { buttons: 1 }); await mouse("mouseMoved", to, { buttons: 1 }); await mouse("mouseReleased", to); };
+  assert.equal(await width(), 372);
+  await drag(560); assert.equal(await width(), 560);
+  await p.reload(); await p.see(".chat"); assert.equal(await width(), 560, "kept");
+  await drag(50); assert.equal(await width(), 300); await drag(1270); assert.equal(await width(), 880, "the chat keeps its room");
+  await p.tool("Plans and exams"); await p.see(".panel"); await p.still(); assert.ok(await width() <= 532, "and with a panel open too"); await p.click(".panel [aria-label=Close]");
+  await p.size(900, 800); assert.equal(await width(), 500); await p.size(1280, 800);
+  await p.run(() => document.querySelector(".edge").focus()); const key = (k) => p.run((n) => document.querySelector(".edge").dispatchEvent(new KeyboardEvent("keydown", { key: n, bubbles: true, cancelable: true })), k);
+  await key("Home"); await key("ArrowRight"); assert.deepEqual([await width(), await p.run(() => document.querySelector(".edge").ariaValueNow)], [324, "324"]);
+  await p.run(() => document.querySelector(".edge").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))); assert.equal(await width(), 372);
+  await p.size(390, 800, true); await p.gone(".edge");
 });

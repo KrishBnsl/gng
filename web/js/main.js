@@ -9,7 +9,7 @@ import * as library from "./library.js";
 import { infoPanel } from "./gang.js";
 import { personCard, profileForm, squadPanel } from "./people.js";
 import { GANG_ICONS, iconPick } from "./picks.js";
-import { cameraFor, colours, faces, growFrom, narrow, todayDrawer } from "./tide.js";
+import { cameraFor, colours, edge, faces, growFrom, narrow, todayDrawer } from "./tide.js";
 import { Hidden, hideSheet, unlockSheet } from "./hidden.js";
 import { attempt, avatar, busyButton, confirmSheet, field, friendly, gangAvatar, h, icon, iconButton, keepChildren, longPresses, mark, menu, sheet, toast } from "./ui.js";
 
@@ -215,6 +215,8 @@ class App {
         ["person_search", "Message someone", () => this.findPeople()], ["group_add", "Start a gang", () => this.newGang()], ["key", "Join with a code", () => this.joinSheet()],
       ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.todayBox, this.free, this.filters, this.offline, this.chatList,
     this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), h("div.dock", this.dockLeft, h("button.shoot", { type: "button", ariaLabel: "Send a photo", title: "Send a photo", onclick: () => attempt(() => cameraFor(this)) }, icon("photo_camera")), this.meButton)), this.main, this.side);
+    const sidebar = root.querySelector(".sidebar");
+    sidebar.append(edge(sidebar, (side) => saveSettings({ side })));
     this.emptyMain();
     this.closePanel();
     this.onLock();
