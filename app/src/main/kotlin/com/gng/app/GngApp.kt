@@ -35,13 +35,15 @@ class GngApp : Application() {
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0
             override fun onActivityStarted(activity: Activity) {
-                if (started++ == 0 && Supabase.isConfigured) scope.launch { container.auth.onForeground() }
+                if (started++ == 0 && Supabase.isConfigured) scope.launch { container.auth.onForeground(); container.hidden.sync() }
+                if (started == 1) container.hidden.onForeground()
                 container.foreground = true
             }
 
             override fun onActivityStopped(activity: Activity) {
                 started--
                 container.foreground = started > 0
+                if (started == 0 && !activity.isChangingConfigurations) container.hidden.onBackground()
                 // Just left the app: a downloaded update can install now without interrupting anything.
                 if (started == 0) AutoUpdate.onAppBackgrounded(this@GngApp)
             }

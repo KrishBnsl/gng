@@ -208,7 +208,7 @@ private fun Screen(name: String) {
         "update-permission" -> UpdateDemo(UpdateState.NeedsInstallPermission(sampleUpdate, File("x.apk")))
         "update-failed" -> UpdateDemo(UpdateState.Failed("This update is signed with a different key than your installed app. Uninstall gng and install the new version once.", sampleUpdate))
         "update-live" -> UpdateLive()
-        "sheet-plan" -> NewPlanSheet(PlanKind.Lunch, "g1", {}, {})
+        "sheet-plan" -> NewPlanSheet(PlanKind.Lunch, "g1", {}) {}
         "sheet-lunch" -> LunchSheet({}, { _, _, _ -> })
         "sheet-gang" -> NewGangSheet(GangSheetMode.Start, false, null, {}, { _, _ -> }, {})
         "sheet-join" -> NewGangSheet(GangSheetMode.Join, false, null, {}, { _, _ -> }, {})

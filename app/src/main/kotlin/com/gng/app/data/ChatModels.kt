@@ -129,6 +129,32 @@ data class HomeChat(
     val quiet: Boolean,
 )
 
+/**
+ * How far you've read a chat, kept on this phone. With read receipts off the server isn't told, so its count would
+ * never go down. [unread] and [mentions] are what the server counted for the messages up to [upto].
+ */
+@Serializable
+data class LocalRead(val upto: Long, val unread: Long = 0, val mentions: Long = 0)
+
+/** What's really unread, and [reads] brought up to date with what the server says now. */
+fun List<Conversation>.withLocalReads(reads: Map<String, LocalRead>): Pair<List<Conversation>, Map<String, LocalRead>> {
+    val now = reads.toMutableMap()
+    val list = map { c ->
+        val r = reads[c.id] ?: return@map c
+        when {
+            // Nothing new since.
+            (c.lastMessageId ?: 0) <= r.upto -> {
+                now[c.id] = r.copy(unread = c.unreadCount, mentions = c.unreadMentions)
+                c.copy(unreadCount = 0, unreadMentions = 0)
+            }
+            // The server knows more than this phone: read on another one, or receipts are back on.
+            c.unreadCount < r.unread -> { now -= c.id; c }
+            else -> c.copy(unreadCount = c.unreadCount - r.unread, unreadMentions = (c.unreadMentions - r.mentions).coerceAtLeast(0))
+        }
+    }
+    return list to now
+}
+
 /** Folds channels into their gangs, most recently active first. */
 fun List<Conversation>.homeChats(): List<HomeChat> {
     val channels = filter { it.isChannel }.groupBy { it.parentId }

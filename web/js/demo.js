@@ -8,10 +8,10 @@ const DEFAULT_KEYS = {
   profiles: ["id"], user_keys: ["user_id"], group_members: ["group_id", "user_id"], conversation_keys: ["group_id", "epoch", "recipient_id"],
   reactions: ["message_id", "user_id"], poll_votes: ["message_id", "user_id"], read_states: ["group_id", "user_id"],
   plan_rsvps: ["plan_id", "user_id"], message_pins: ["message_id"], web_links: ["user_id", "id"],
-  material_votes: ["material_id", "user_id"], locations: ["user_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
+  material_votes: ["material_id", "user_id"], locations: ["user_id"], hidden_chats: ["user_id", "group_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
   attendance: ["user_id", "day", "starts", "subject"], attendance_subjects: ["user_id", "subject"], bored: ["user_id", "group_id"],
 };
-const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "sticker_keys", "stickers", "attendance", "attendance_subjects"]; // user_id defaults to the caller
+const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "sticker_keys", "stickers", "attendance", "attendance_subjects", "hidden_chats"]; // user_id defaults to the caller
 
 export class DemoServer {
   constructor() {
@@ -129,7 +129,7 @@ class DemoClient {
   canSee(table, row) {
     if (table === "web_links") return row.user_id === this.userId;
     if (table === "groups") return this.member(row.id);
-    if (["locations", "stickers", "sticker_keys", "attendance", "attendance_subjects"].includes(table)) return row.user_id === this.userId;
+    if (["locations", "stickers", "sticker_keys", "attendance", "attendance_subjects", "hidden_chats"].includes(table)) return row.user_id === this.userId;
     return row.group_id == null || this.member(row.group_id);
   }
   from(table) { return new Query(this, table); }

@@ -310,13 +310,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
-    private suspend fun photoPayload(base: Payload, uri: Uri, caption: String, once: Boolean): Payload {
-        val image = c.media.prepareImage(c.media.read(uri).bytes)
-        val ref = c.media.upload(groupId, image.bytes, "image/jpeg", "photo.jpg", image.width, image.height, image.thumb.takeUnless { once })
-        if (!once) return base.copy(media = ref, text = caption.ifBlank { null })
-        c.media.forget(ref)
-        return base.copy(t = "text", text = OnceInfo.FALLBACK, once = OnceInfo(ref, caption.ifBlank { null }))
-    }
+    private suspend fun photoPayload(base: Payload, uri: Uri, caption: String, once: Boolean): Payload = c.outbox.photo(groupId, uri, caption, once, base)
 
     private suspend fun onVote(row: PollVoteRow) {
         // An echo of my own vote while I'm still tapping would undo the newer tap.
@@ -385,8 +379,10 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         if (incomingRequest) return
         val latest = messages.lastOrNull { it.id > 0 }?.id ?: return
         viewModelScope.launch {
-            val read = if (visible && c.settings.readReceipts.first()) latest else null
-            runCatching { c.chat.markSeen(groupId, latest, read) }
+            runCatching {
+                if (visible) c.chat.markRead(groupId, latest, receipts = c.settings.readReceipts.first())
+                else c.chat.markSeen(groupId, latest, null)
+            }
         }
     }
 

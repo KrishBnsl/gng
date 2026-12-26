@@ -50,6 +50,13 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "gng_cache.db", nu
             groupId, beforeId.toString()).reversed()
     }
 
+    /** Photos and videos in these chats, newest first. Not view-once ones: they're kept nowhere. */
+    suspend fun photos(groupIds: List<String>): List<ChatMessage> = io {
+        if (groupIds.isEmpty()) return@io emptyList()
+        query("select * from messages where group_id in (${groupIds.joinToString(",") { "?" }}) and id > 0 and (payload like '{\"t\":\"image\"%' or payload like '%\"video\":{%') order by id desc", *groupIds.toTypedArray())
+            .filter { it.payload.media != null && (it.payload.t == "image" || it.payload.video != null) }
+    }
+
     suspend fun get(id: Long): ChatMessage? = io { query("select * from messages where id = ?", id.toString()).firstOrNull() }
 
     suspend fun maxId(groupId: String): Long = io {

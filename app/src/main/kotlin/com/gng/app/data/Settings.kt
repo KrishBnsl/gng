@@ -32,6 +32,8 @@ class SettingsStore(private val context: Context) {
     private val skippedVersionKey = stringPreferencesKey("skipped_update_version")
     private val sharingKey = stringPreferencesKey("sharing")
     private val liveUntilKey = longPreferencesKey("live_until")
+    private val dmSpotsKey = stringPreferencesKey("dm_spots")
+    private val dmSpotsUsedKey = booleanPreferencesKey("dm_spots_used")
     private val pushKey = booleanPreferencesKey("push")
     private val linkPreviewsKey = booleanPreferencesKey("link_previews")
     private val previewsKey = booleanPreferencesKey("previews")
@@ -87,6 +89,20 @@ class SettingsStore(private val context: Context) {
     suspend fun setTheme(mode: ThemeMode) {
         context.dataStore.edit { it[themeKey] = mode.name }
     }
+
+    /** Hidden chats, for the account [me]. Not in the message cache, which can be cleared: that would show them again. */
+    suspend fun hidden(me: String): String? = context.dataStore.data.first()[stringPreferencesKey("hidden_$me")]
+    suspend fun setHidden(me: String, json: String) { context.dataStore.edit { it[stringPreferencesKey("hidden_$me")] = json } }
+
+    /** DMs you share your spot in (group ids), and whether the server was ever told "only there". */
+    val dmSpots: Flow<Set<String>> = context.dataStore.data.map { it[dmSpotsKey]?.split(',')?.filter(String::isNotBlank)?.toSet().orEmpty() }
+    suspend fun setDmSpot(id: String, on: Boolean) = context.dataStore.edit {
+        val now = it[dmSpotsKey]?.split(',')?.filter(String::isNotBlank)?.toSet().orEmpty()
+        it[dmSpotsKey] = (if (on) now + id else now - id).joinToString(",")
+        if (on) it[dmSpotsUsedKey] = true
+    }
+    suspend fun clearDmSpots() { context.dataStore.edit { it.remove(dmSpotsKey) } }
+    suspend fun dmSpotsUsed(): Boolean = context.dataStore.data.first()[dmSpotsUsedKey] == true
 
     suspend fun lastUpdateCheck(): Long = context.dataStore.data.first()[lastUpdateCheckKey] ?: 0L
 

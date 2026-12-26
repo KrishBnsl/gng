@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,10 +92,12 @@ fun Avatar(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
     colorKey: String = name,
+    /** Instead of the colour [colorKey] picks. */
+    color: com.gng.app.ui.theme.ChatColor? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val palette = remember(scheme) { avatarColors(scheme) }
-    val color = pickAvatarColor(palette, colorKey)
+    val color = color?.let { com.gng.app.ui.theme.AvatarColor(it.color, it.ink) } ?: pickAvatarColor(palette, colorKey)
     Box(
         modifier.size(size).clip(CircleShape).background(color.container),
         contentAlignment = Alignment.Center,
@@ -267,7 +270,9 @@ fun EmptyState(
 
 @Composable
 fun Loading(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    // Most things are on the phone already: a spinner for a blink is worse than none.
+    val slow by androidx.compose.runtime.produceState(false) { kotlinx.coroutines.delay(350); value = true }
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { if (slow) CircularProgressIndicator() }
 }
 
 /** A small rounded label, used for times, places, counts and urgency. */

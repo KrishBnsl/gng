@@ -387,8 +387,14 @@ export class Backend extends EventTarget {
 
   /** Gangs, DMs and the gangs' channels (which have a parent_id). A server from before channels just has none. */
   async conversations() {
-    const [chats, channels] = await Promise.all([must(this.db.rpc("my_conversations")), must(this.db.rpc("my_channels")).catch((e) => { console.warn("channels:", e.message); return []; })]);
-    return [...chats, ...channels];
+    const [chats, channels, hidden] = await Promise.all([
+      must(this.db.rpc("my_conversations")), must(this.db.rpc("my_channels")).catch((e) => { console.warn("channels:", e.message); return []; }),
+      // Hidden on your phone, where the code to open them is: not here at all. If this can't be read, nothing is shown rather than too much,
+      // except on a server that has no hidden chats yet.
+      must(this.db.from("hidden_chats").select("group_id")).catch((e) => { if (/hidden_chats/.test(e.message)) return []; throw e; }),
+    ]);
+    const away = new Set(hidden.map((h) => h.group_id));
+    return [...chats, ...channels].filter((c) => !away.has(c.id) && !away.has(c.parent_id));
   }
   createChannel(gang, name, adminsOnly) { return must(this.db.rpc("create_channel", { p_gang: gang, p_name: name, p_admins_only: adminsOnly })); }
   renameChannel(id, name) { return must(this.db.rpc("update_group_info", { p_group: id, p_name: name })); }
@@ -529,7 +535,10 @@ export class Backend extends EventTarget {
   myLocation() { return must(this.db.from("locations").select("*").eq("user_id", this.me).maybeSingle()); }
   /** Always writes every column, so going from live to spot-only wipes the coordinates. */
   shareLocation(mode, { zone = null, lat = null, lng = null, until = null } = {}) {
-    return must(this.db.from("locations").upsert({ user_id: this.me, mode, zone_id: zone, lat, lng, live_until: until, updated_at: new Date().toISOString() }, { onConflict: "user_id" }));
+    const row = { user_id: this.me, mode, zone_id: zone, lat, lng, live_until: until, updated_at: new Date().toISOString() };
+    const put = (r) => must(this.db.from("locations").upsert(r, { onConflict: "user_id" }));
+    // The phone may have been sharing with one person only: from here it's your gangs.
+    return put({ ...row, dm_only: false }).catch((e) => { if (/dm_only/.test(e.message ?? "")) return put(row); throw e; });
   }
 
   // --- calls: the server only passes the handshake along (see calls.js) --------------------------------------------------

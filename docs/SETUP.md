@@ -25,6 +25,8 @@ About 15 minutes, all free.
    (channels; every gang gets its announcements channel straight away). After 0017, deploy the `push` function again, so
    notifications say which gang a channel is in.
    Then `0018_everyday.sql` (attendance, shared expenses, "I'm bored" and key backups), and deploy `push` once more.
+   Then `0019_request_privacy.sql` (a message request shows nobody's location or classes until it's accepted).
+   Then `0020_hidden_and_spots.sql` (hidden chats on all your devices, and sharing your spot with one person).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,

@@ -1,5 +1,6 @@
 package com.gng.app.ui.chat
 
+import com.gng.app.ui.theme.LocalChatColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -193,7 +194,7 @@ internal fun MicButton(actions: VoiceActions, modifier: Modifier = Modifier) {
     val latest by rememberUpdatedState(actions)
     val towardsText = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 1f else -1f
     Box(
-        modifier.size(40.dp).clip(CircleShape).background(scheme.primary)
+        modifier.size(40.dp).clip(CircleShape).background(LocalChatColor.current.color)
             .semantics {
                 role = Role.Button
                 contentDescription = "Record a voice message"
@@ -233,7 +234,7 @@ internal fun MicButton(actions: VoiceActions, modifier: Modifier = Modifier) {
                 }
             },
         contentAlignment = Alignment.Center,
-    ) { GngIcon(GngIcons.Mic, null, tint = scheme.onPrimary) }
+    ) { GngIcon(GngIcons.Mic, null, tint = LocalChatColor.current.ink) }
 }
 
 private const val TAP_MS = 350L

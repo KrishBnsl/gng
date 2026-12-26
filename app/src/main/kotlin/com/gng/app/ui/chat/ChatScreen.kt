@@ -1,5 +1,14 @@
 package com.gng.app.ui.chat
 
+import com.gng.app.ui.theme.LocalTide
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import com.gng.app.ui.camera.GngCamera
+import com.gng.app.ui.theme.LocalIsDark
+import com.gng.app.ui.theme.LocalChatColor
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.layout.heightIn
 import android.Manifest
@@ -240,6 +249,7 @@ fun ChatScreen(
     val vm = gngViewModel(key = "chat-${ctx.group.id}") { ChatViewModel(it, ctx) }
     val context = LocalContext.current
     MessageEffect(vm.error, vm::dismissError)
+    val stepOut = c.hidden::stepOut
     LaunchedEffect(searching) { if (searching) vm.openSearch() else vm.closeSearch() }
 
     // Read receipts follow whether you can actually see the chat.
@@ -266,16 +276,16 @@ fun ChatScreen(
     // The camera's photo (or one picked to be seen once) is looked at before it's sent.
     var review by rememberSaveable { mutableStateOf<String?>(null) }
     var reviewOnce by rememberSaveable { mutableStateOf(false) }
-    var shot by rememberSaveable { mutableStateOf<String?>(null) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken -> if (taken) { reviewOnce = false; review = shot } else shot?.let { vm.discardShot(android.net.Uri.parse(it)) } }
-    fun openCamera() {
-        val file = File(File(context.cacheDir, "shared").apply { mkdirs() }, "camera-${System.currentTimeMillis()}.jpg")
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        shot = uri.toString()
-        runCatching { takePhoto.launch(uri) }.onFailure { vm.error = "Couldn't open the camera" }
-    }
+    var camera by rememberSaveable { mutableStateOf(false) }
+    fun openCamera() { camera = true }
     // Android asks this of apps that use the camera themselves, as gng does for calls.
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) openCamera() else vm.error = "Allow the camera for gng to take photos" }
+    if (camera) {
+        GngCamera(
+            to = if (ctx.group.isChannel) ctx.group.channelTitle else ctx.title, fromDock = false, onDismiss = { camera = false },
+            onSend = { uri, caption, once -> camera = false; vm.sendPhoto(uri, caption, once) },
+        )
+    }
     val pickOnce = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { reviewOnce = true; review = uri.toString() } }
     var reviewCaption by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(vm.unsentPhoto) {
@@ -333,19 +343,19 @@ fun ChatScreen(
             onRetry = { vm.retry(it) },
             onDiscard = { vm.discard(it) },
             onLoadOlder = vm::loadOlder,
-            onPhotos = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
+            onPhotos = { stepOut(); pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
             onCamera = {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
                 else askCamera.launch(Manifest.permission.CAMERA)
             },
-            onOncePhoto = { pickOnce.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onOncePhoto = { stepOut(); pickOnce.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onceState = vm::onceState,
             openOnce = vm::openOnce,
             onOnceClosed = vm::closeOnce,
-            onFile = { pickFile.launch(arrayOf("*/*")) },
+            onFile = { stepOut(); pickFile.launch(arrayOf("*/*")) },
             onSticker = vm::sendSticker,
             onGif = { vm.sendGif(it) },
-            onOpenFile = { vm.openFile(context, it) },
+            onOpenFile = { stepOut(); vm.openFile(context, it) },
             onSaveMedia = { vm.saveMedia(it) },
             onSaveSticker = { vm.saveSticker(it) },
             onForward = vm::forward,
@@ -466,6 +476,11 @@ fun ChatContent(
     var opening by rememberSaveable { mutableStateOf<Long?>(null) }
     var highlighted by remember { mutableStateOf<Long?>(null) }
     var stickersOpen by rememberSaveable { mutableStateOf(false) }
+    // The message you tapped: the message box is its emoji for a moment.
+    var reacting by remember { mutableStateOf<Long?>(null) }
+    var reactAny by remember { mutableStateOf<ChatMessage?>(null) }
+    BackHandler(enabled = reacting != null) { reacting = null }
+    LaunchedEffect(listState) { snapshotFlow { listState.isScrollInProgress }.collect { if (it) reacting = null } }
 
     val rows = remember(state.messages, today) { buildRows(state.messages, ctx.me.id, today) }
     val reversed = remember(rows) { rows.asReversed() }
@@ -600,6 +615,8 @@ fun ChatContent(
                                     onShowReactions = { reactionsFor = m },
                                     once = m.payload.once?.let { actions.onceState(m) },
                                     onOpenOnce = { opening = m.id },
+                                    onTap = { focusManager.clearFocus(); keyboard?.hide(); stickersOpen = false; reacting = if (reacting == m.id) null else m.id },
+                                    faded = reacting != null && reacting != m.id,
                                     poll = m.payload.poll?.let {
                                         PollUi(state.votes[m.id].orEmpty(), onVote = { i -> actions.onVote(m, i) }, onShowVotes = { votesFor = m })
                                     },
@@ -662,7 +679,16 @@ fun ChatContent(
                     tagged += person?.id ?: ChatViewModel.EVERYONE
                 }
             }
-            Composer(
+            val target = reacting?.let { id -> state.messages.firstOrNull { it.id == id } }
+            androidx.compose.animation.AnimatedContent(
+                target != null, label = "strip",
+                transitionSpec = { (fadeIn(androidx.compose.animation.core.tween(160, 40)) + androidx.compose.animation.scaleIn(com.gng.app.ui.tide.Motion.snap(), initialScale = 0.94f)) togetherWith fadeOut(androidx.compose.animation.core.tween(90)) },
+            ) { strip ->
+            if (strip) ReactionStrip(
+                mine = target?.let { state.reactions[it.id]?.get(ctx.me.id) },
+                onReact = { e -> target?.let { actions.onReact(it, e) }; reacting = null }, onAny = { reactAny = target; reacting = null },
+                onMore = { actionsFor = target; reacting = null }, onClose = { reacting = null },
+            ) else Composer(
                 draft = draft,
                 onDraft = {
                     if (it.text.length <= 4000) {
@@ -697,9 +723,17 @@ fun ChatContent(
                     tagged.clear()
                 },
             )
+            }
             if (stickers != null) {
                 AnimatedVisibility(stickersOpen) {
-                    StickersAndGifs(giphy, onSend = { actions.onGif(it); stickersOpen = false }) {
+                    StickersAndGifs(
+                        giphy, onSend = { actions.onGif(it); stickersOpen = false },
+                        onEmoji = { e ->
+                            val at = draft.selection
+                            val text = draft.text.replaceRange(at.min, at.max, e)
+                            if (text.length <= 4000) { draft = TextFieldValue(text, TextRange(at.min + e.length)); actions.onDraftChanged(text) }
+                        },
+                    ) {
                         StickerPanel(stickers, onSend = { actions.onSticker(it); stickersOpen = false })
                     }
                 }
@@ -712,6 +746,7 @@ fun ChatContent(
         }
     }
 
+    reactAny?.let { m -> EmojiPickerSheet(onDismiss = { reactAny = null }) { reactAny = null; actions.onReact(m, it) } }
     actionsFor?.let { m ->
         MessageActionsSheet(
             m = m, ctx = ctx, myReaction = state.reactions[m.id]?.get(ctx.me.id),
@@ -925,6 +960,25 @@ private fun ReadOnlyBar(text: String) {
     }
 }
 
+/** The message box, while you're reacting to a message. Swipe for more; everything else you can do is behind the dots. */
+@Composable
+private fun ReactionStrip(mine: String?, onReact: (String) -> Unit, onAny: () -> Unit, onMore: () -> Unit, onClose: () -> Unit) {
+    val tide = LocalTide.current
+    val quick = listOfNotNull(mine?.takeIf { it !in QUICK_REACTIONS }) + QUICK_REACTIONS
+    Surface(shape = RoundedCornerShape(30.dp), color = tide.well, contentColor = tide.ink, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp)) {
+        Row(Modifier.height(60.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            LazyRow(Modifier.weight(1f).clip(CircleShape)) {
+                items(quick) { e ->
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(if (e == mine) LocalChatColor.current.color else Color.Transparent).clickable { onReact(e) }, contentAlignment = Alignment.Center) { Text(e, fontSize = 26.sp) }
+                }
+            }
+            IconButton(onClick = onAny, modifier = Modifier.width(42.dp)) { GngIcon(GngIcons.AddReaction, "Any emoji") }
+            IconButton(onClick = onMore, modifier = Modifier.width(42.dp)) { GngIcon(GngIcons.MoreHoriz, "Reply, forward and more") }
+            IconButton(onClick = onClose, modifier = Modifier.width(42.dp)) { GngIcon(GngIcons.Close, "Back to writing") }
+        }
+    }
+}
+
 @Composable
 private fun Composer(
     draft: TextFieldValue,
@@ -945,63 +999,58 @@ private fun Composer(
     voice: VoiceActions = VoiceActions(),
 ) {
     val scheme = MaterialTheme.colorScheme
+    val tide = LocalTide.current
+    val chat = LocalChatColor.current
     var attach by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
-        if (recording != null) RecordingStrip(recording, onDiscard = voice.onCancel, modifier = Modifier.weight(1f))
-        else Box {
-            IconButton(onClick = { attach = true }, modifier = Modifier.padding(bottom = 4.dp)) { GngIcon(GngIcons.Add, "Attach") }
-            DropdownMenu(attach, onDismissRequest = { attach = false }) {
-                DropdownMenuItem(
-                    text = { Text("Photos and videos") }, leadingIcon = { GngIcon(GngIcons.PhotoLibrary, null) },
-                    onClick = { attach = false; onPhotos() },
-                )
-                DropdownMenuItem(
-                    text = { Text("View-once photo") }, leadingIcon = { GngIcon(GngIcons.Timer, null) },
-                    onClick = { attach = false; onOncePhoto() },
-                )
-                DropdownMenuItem(
-                    text = { Text("File") }, leadingIcon = { GngIcon(GngIcons.AttachFile, null) },
-                    onClick = { attach = false; onFile() },
-                )
-                DropdownMenuItem(
-                    text = { Text("Poll") }, leadingIcon = { GngIcon(GngIcons.BarChart, null) },
-                    onClick = { attach = false; onPoll() },
-                )
-            }
-        }
-        if (recording == null) Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.weight(1f)) {
-            TextField(
-                value = draft,
-                onValueChange = onDraft,
-                placeholder = { Text(placeholder) },
-                maxLines = 5,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-                trailingIcon = {
-                    Row {
-                        IconButton(onClick = onToggleStickers) {
-                            GngIcon(GngIcons.Mood, if (stickersOpen) "Hide stickers and GIFs" else "Stickers and GIFs", tint = if (stickersOpen) scheme.primary else scheme.onSurfaceVariant)
+    // One pill with everything in it: it's what the dock turned into.
+    Surface(shape = RoundedCornerShape(30.dp), color = tide.well, contentColor = tide.ink, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 14.dp)) {
+        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.Bottom) {
+            if (recording != null) RecordingStrip(recording, onDiscard = voice.onCancel, modifier = Modifier.weight(1f).padding(vertical = 2.dp))
+            else {
+                IconButton(onClick = onToggleStickers, modifier = Modifier.padding(vertical = 6.dp)) {
+                    GngIcon(GngIcons.Mood, if (stickersOpen) "Hide emoji and stickers" else "Emoji, stickers and GIFs", tint = if (stickersOpen) scheme.primary else tide.ink)
+                }
+                BasicTextField(
+                    value = draft, onValueChange = onDraft, maxLines = 5,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = tide.ink, fontSize = 17.sp),
+                    cursorBrush = androidx.compose.ui.graphics.SolidColor(scheme.primary),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences),
+                    modifier = Modifier.weight(1f).align(Alignment.CenterVertically).padding(vertical = 17.dp).focusRequester(focusRequester)
+                        .onFocusChanged { if (it.isFocused) onFocused() },
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (draft.text.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp), color = tide.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            field()
                         }
-                        // Out of the way once you're writing, like WhatsApp's.
-                        if (draft.text.isBlank() && !editing) IconButton(onClick = onCamera) { GngIcon(GngIcons.PhotoCamera, "Camera", tint = scheme.onSurfaceVariant) }
+                    },
+                )
+                Box {
+                    IconButton(onClick = { attach = true }, modifier = Modifier.padding(vertical = 6.dp).width(42.dp)) { GngIcon(GngIcons.AttachFile, "Attach") }
+                    DropdownMenu(attach, onDismissRequest = { attach = false }) {
+                        @Composable
+                        fun entry(icon: Int, label: String, then: () -> Unit) = DropdownMenuItem(text = { Text(label) }, leadingIcon = { GngIcon(icon, null) }, onClick = { attach = false; then() })
+                        entry(GngIcons.PhotoLibrary, "Photos and videos", onPhotos)
+                        entry(GngIcons.Timer, "View-once photo", onOncePhoto)
+                        entry(GngIcons.AttachFile, "File", onFile)
+                        entry(GngIcons.BarChart, "Poll", onPoll)
                     }
-                },
-                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
-                    .onFocusChanged { if (it.isFocused) onFocused() },
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        when {
-            recording != null && (recording.locked || recording.done) ->
-                FilledIconButton(onClick = voice.onSend, modifier = Modifier.padding(bottom = 8.dp)) { GngIcon(GngIcons.Send, "Send voice message") }
-            // Also while it's being held: the button has to stay put for the gesture to go on.
-            recording != null || (draft.text.isBlank() && !editing) -> MicButton(voice, Modifier.padding(bottom = 8.dp))
-            else -> FilledIconButton(onClick = onSend, enabled = draft.text.isNotBlank(), modifier = Modifier.padding(bottom = 4.dp)) {
-                if (editing) GngIcon(GngIcons.Check, "Save edit") else GngIcon(GngIcons.Send, "Send")
+                }
+                // Out of the way once you're writing.
+                AnimatedVisibility(draft.text.isBlank() && !editing) {
+                    IconButton(onClick = onCamera, modifier = Modifier.padding(vertical = 6.dp).width(42.dp)) { GngIcon(GngIcons.PhotoCamera, "Camera") }
+                }
+            }
+            Box(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp).size(44.dp), contentAlignment = Alignment.Center) {
+                val colors = IconButtonDefaults.filledIconButtonColors(containerColor = chat.color, contentColor = chat.ink)
+                when {
+                    recording != null && (recording.locked || recording.done) ->
+                        FilledIconButton(onClick = voice.onSend, colors = colors, modifier = Modifier.size(44.dp)) { GngIcon(GngIcons.Send, "Send voice message") }
+                    // Also while it's being held: the button has to stay put for the gesture to go on.
+                    recording != null || (draft.text.isBlank() && !editing) -> MicButton(voice)
+                    else -> FilledIconButton(onClick = onSend, enabled = draft.text.isNotBlank(), colors = colors, modifier = Modifier.size(44.dp)) {
+                        if (editing) GngIcon(GngIcons.Check, "Save edit") else GngIcon(GngIcons.Send, "Send")
+                    }
+                }
             }
         }
     }
@@ -1072,6 +1121,7 @@ const val ALL_TAG = "all"
 @Composable
 private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
     val packs by store.packs.collectAsState()
+    val stepOut = LocalContext.current.container.hidden::stepOut
     val progress by store.progress.collectAsState()
     val scope = rememberCoroutineScope()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1119,7 +1169,7 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
                                 scope.launch { message = store.syncWhatsApp()?.describe() ?: if (store.importing) "Still bringing them in…" else "Couldn't read WhatsApp's folder" }
                             } else {
                                 message = "Tap \"Use this folder\" on the next screen to bring in all your WhatsApp stickers"
-                                importFolder.launch(StickerStore.WHATSAPP_STICKERS_URI)
+                                stepOut(); importFolder.launch(StickerStore.WHATSAPP_STICKERS_URI)
                             }
                         },
                         label = { Text(if (linked) "Sync WhatsApp" else "From WhatsApp") },
@@ -1129,13 +1179,13 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
                 item {
                     FilterChip(
                         selected = false,
-                        onClick = { pickForSticker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onClick = { stepOut(); pickForSticker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         label = { Text("Make sticker") }, leadingIcon = { GngIcon(GngIcons.AutoAwesome, null, size = 18.dp) },
                     )
                 }
                 item {
                     FilterChip(
-                        selected = false, onClick = { importFiles.launch(arrayOf("application/zip", "application/octet-stream", "image/*")) },
+                        selected = false, onClick = { stepOut(); importFiles.launch(arrayOf("application/zip", "application/octet-stream", "image/*")) },
                         label = { Text("Pack or images") }, leadingIcon = { GngIcon(GngIcons.UploadFile, null, size = 18.dp) },
                     )
                 }
@@ -1222,22 +1272,19 @@ private fun MessageActionsSheet(
     var pickAny by remember { mutableStateOf(false) }
     GngSheet(title = m.payload.preview().take(60).ifBlank { "Message" }, onDismiss = onDismiss) {
         if (!m.isPending && !deleted) {
-            // Tapbacks, one per person: the usual ones, whatever you reacted with, and + for any emoji.
-            val quick = (listOfNotNull(myReaction?.takeIf { it !in QUICK_REACTIONS }) + QUICK_REACTIONS).take(QUICK_REACTIONS.size)
-            Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    quick.forEach { e ->
-                        Box(
-                            Modifier.weight(1f).aspectRatio(1f).clip(CircleShape)
-                                .background(if (e == myReaction) scheme.secondaryContainer else Color.Transparent)
-                                .clickable { onReact(e) },
-                            contentAlignment = Alignment.Center,
-                        ) { Text(e, fontSize = 22.sp) }
+            // Tapbacks, one per person: whatever you reacted with, the usual ones (swipe for more), and + for any emoji.
+            val quick = listOfNotNull(myReaction?.takeIf { it !in QUICK_REACTIONS }) + QUICK_REACTIONS
+            Surface(shape = CircleShape, color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LazyRow(Modifier.weight(1f).clip(CircleShape)) {
+                        items(quick) { e ->
+                            Box(
+                                Modifier.size(50.dp).clip(CircleShape).background(if (e == myReaction) scheme.secondaryContainer else Color.Transparent).clickable { onReact(e) },
+                                contentAlignment = Alignment.Center,
+                            ) { Text(e, fontSize = 25.sp) }
+                        }
                     }
-                    Box(
-                        Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).clickable { pickAny = true },
-                        contentAlignment = Alignment.Center,
-                    ) { GngIcon(GngIcons.AddReaction, "Any emoji", tint = scheme.onSurfaceVariant) }
+                    Box(Modifier.size(50.dp).clip(CircleShape).clickable { pickAny = true }, contentAlignment = Alignment.Center) { GngIcon(GngIcons.AddReaction, "Any emoji", tint = scheme.onSurfaceVariant) }
                 }
             }
             Spacer(Modifier.height(8.dp))
@@ -1265,22 +1312,37 @@ private fun MessageActionsSheet(
 }
 
 /** The tapbacks one tap away; anything else is under +. */
-private val QUICK_REACTIONS = listOf("❤️", "😂", "👍", "😮", "😢", "🔥", "🙏")
+private val QUICK_REACTIONS = listOf("❤️", "😂", "👍", "😭", "🔥", "🙏", "😮", "💀", "👀", "🎉", "💯", "😢", "👎", "🤡", "🫡", "😡")
 
 /** Every emoji, with categories, recents and skin tones (AndroidX's picker). */
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun EmojiGrid(modifier: Modifier = Modifier, onPick: (String) -> Unit) {
+    val pick by rememberUpdatedState(onPick)
+    val dark = LocalIsDark.current
+    AndroidView(
+        factory = { base ->
+            // It goes by the phone's theme; this makes it gng's.
+            val context = android.view.ContextThemeWrapper(base, if (dark) android.R.style.Theme_DeviceDefault_NoActionBar else android.R.style.Theme_DeviceDefault_Light_NoActionBar).apply {
+                applyOverrideConfiguration(android.content.res.Configuration().apply { uiMode = if (dark) android.content.res.Configuration.UI_MODE_NIGHT_YES else android.content.res.Configuration.UI_MODE_NIGHT_NO })
+            }
+            EmojiPickerView(context).apply {
+                emojiGridColumns = 8
+                setOnEmojiPickedListener { pick(it.emoji) }
+            }
+        },
+        modifier = modifier,
+    )
+}
+
+/** Not a bottom sheet: those take the finger for themselves, and the emoji couldn't be scrolled. */
 @Composable
 private fun EmojiPickerSheet(onDismiss: () -> Unit, onPick: (String) -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        AndroidView(
-            factory = { context ->
-                EmojiPickerView(context).apply {
-                    emojiGridColumns = 8
-                    setOnEmojiPickedListener { onPick(it.emoji) }
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(420.dp).nestedScroll(rememberNestedScrollInteropConnection()),
-        )
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Close", onClick = onDismiss), contentAlignment = Alignment.BottomCenter) {
+            Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(34.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                EmojiGrid(Modifier.fillMaxWidth().height(420.dp).padding(8.dp), onPick)
+            }
+        }
     }
 }
 
@@ -1365,7 +1427,7 @@ private fun InfoSheet(
 }
 
 @Composable
-private fun ImageViewer(ref: MediaRef, media: MediaAccess, onSave: () -> Unit, onDismiss: () -> Unit) {
+internal fun ImageViewer(ref: MediaRef, media: MediaAccess, onSave: () -> Unit, onDismiss: () -> Unit) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }

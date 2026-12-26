@@ -168,4 +168,9 @@ object GngIcons {
     @DrawableRes val ReceiptLong = R.drawable.ic_receipt_long
     @DrawableRes val Forward = R.drawable.ic_forward
     @DrawableRes val Movie = R.drawable.ic_movie
+    @DrawableRes val Fingerprint = R.drawable.ic_fingerprint
+    @DrawableRes val Backspace = R.drawable.ic_backspace
+    @DrawableRes val FlashOn = R.drawable.ic_flash_on
+    @DrawableRes val FlashOff = R.drawable.ic_flash_off
+    @DrawableRes val LockOpen = R.drawable.ic_lock_open
 }

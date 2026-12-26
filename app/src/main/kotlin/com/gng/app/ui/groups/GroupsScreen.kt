@@ -5,119 +5,155 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.core.content.ContextCompat
-import com.gng.app.call.CallActivity
-import com.gng.app.call.CallPhase
-import com.gng.app.call.CallUi
-import com.gng.app.container
-import com.gng.app.data.parseInstant
-import com.gng.app.ui.dm.inboxTime
-import kotlinx.coroutines.flow.first
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import com.gng.app.data.Group
-import com.gng.app.AppContainer
-import com.gng.app.data.Conversation
-import com.gng.app.ui.components.Avatar
-import com.gng.app.ui.dm.NewMessageSheet
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.debounce
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import com.gng.app.AppContainer
+import com.gng.app.call.CallActivity
+import com.gng.app.call.CallPhase
+import com.gng.app.call.CallUi
+import com.gng.app.container
+import com.gng.app.data.Attended
+import com.gng.app.data.Conversation
+import com.gng.app.data.Group
+import com.gng.app.data.IST
+import com.gng.app.data.balances
+import com.gng.app.ui.group.GroupTab
+import com.gng.app.ui.group.HubLines
+import com.gng.core.hhmm
+import androidx.compose.foundation.verticalScroll
+import com.gng.app.ui.camera.GngCamera
+import com.gng.app.data.CodeCheck
+import com.gng.app.ui.theme.Accent
+import com.gng.app.ui.theme.LocalIsDark
+import com.gng.app.ui.theme.TideHidden
+import com.gng.app.ui.theme.accentScheme
+import com.gng.app.ui.tide.HidePanel
+import com.gng.app.ui.tide.NewCodePanel
+import com.gng.app.ui.tide.UnlockPanel
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import com.gng.app.data.Profile
+import com.gng.app.data.TodayData
+import com.gng.app.data.homeChats
+import com.gng.app.ui.components.AvatarInfo
+import com.gng.app.ui.components.AvatarStack
 import com.gng.app.ui.components.Choice
 import com.gng.app.ui.components.EmptyState
 import com.gng.app.ui.components.GngIcon
-import com.gng.app.ui.components.GroupAvatar
 import com.gng.app.ui.components.GngSheet
 import com.gng.app.ui.components.IconPicker
-import com.gng.app.ui.components.InfoChip
 import com.gng.app.ui.components.Loading
 import com.gng.app.ui.components.SegmentedChoice
-import com.gng.app.data.homeChats
+import com.gng.app.ui.dm.NewMessageSheet
 import com.gng.app.ui.friendly
 import com.gng.app.ui.gngViewModel
-import com.gng.app.ui.timetable.TodayCard
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.icons.GroupIcons
+import com.gng.app.ui.invite.scanInvite
+import com.gng.app.ui.theme.ChatColor
+import com.gng.app.ui.theme.LocalChatColor
+import com.gng.app.ui.theme.LocalTide
+import com.gng.app.ui.theme.NameFont
+import com.gng.app.ui.theme.assignColors
+import com.gng.app.ui.theme.chatColor
+import com.gng.app.ui.tide.CARD_TUCK
+import com.gng.app.ui.tide.CardBody
+import com.gng.app.ui.tide.CardKind
+import com.gng.app.ui.tide.ChatCard
+import com.gng.app.ui.tide.DOCK_HEIGHT
+import com.gng.app.ui.tide.Dock
+import com.gng.app.ui.tide.DockPanel
+import com.gng.app.ui.tide.OpenChat
+import com.gng.app.ui.tide.PanelGrid
+import com.gng.app.ui.tide.PanelTile
+import com.gng.app.ui.tide.PanelTitle
+import com.gng.app.ui.tide.Stage
+import com.gng.app.ui.tide.StageState
+import com.gng.app.ui.tide.kindOf
+import com.gng.app.ui.tide.rememberStage
 import com.gng.app.ui.update.UpdateActions
-import com.gng.app.ui.update.actions
 import com.gng.app.ui.update.UpdateCard
+import com.gng.app.ui.update.actions
 import com.gng.app.update.UpdateState
 import com.gng.core.InviteCodes
-import com.gng.app.ui.invite.scanInvite
-import androidx.compose.runtime.rememberCoroutineScope
+import com.gng.core.Today
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** One line of the home list: a gang or a DM, with what to show for it. */
@@ -131,6 +167,10 @@ data class ConversationRow(
     val parts: List<Conversation> = listOf(conversation),
     /** Everything unread is in something you muted. */
     val quiet: Boolean = conversation.isMuted,
+    /** The channel the last message is in ("#lunch"), if it isn't the gang's main chat. */
+    val channel: String? = null,
+    /** The gang, DM or channel to open: wherever the talking is. */
+    val openId: String = conversation.id,
 )
 
 @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -155,6 +195,9 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     var loaded by mutableStateOf(false)
         private set
     private var latest: List<Conversation> = emptyList()
+    /** Each gang's and DM's place in the palette. */
+    var colors by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
 
     init {
         viewModelScope.launch {
@@ -203,14 +246,14 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     }
 
     /** Builds rows from what's on the phone only (never waits on the network). */
-    private suspend fun build(list: List<Conversation>): List<ConversationRow> = list.homeChats().map { chat ->
+    private suspend fun build(list: List<Conversation>): List<ConversationRow> = list.homeChats().also { chats -> colors = c.chat.chatColors(chats.map { it.summary.id }) }.map { chat ->
         val conv = chat.summary
         val members = c.chat.cachedMembers(conv.id).orEmpty().associate { it.userId to it.profiles }
         val other = conv.otherUserId?.takeIf { conv.isDm }?.let { id ->
             members[id] ?: profileCache[id] ?: c.chat.cachedProfile(id)?.also { profileCache[id] = it }
         }
         ConversationRow(conv, if (conv.isDm) other?.displayName ?: "Direct message" else conv.name,
-            (if (chat.newest.isChannel) "${chat.newest.channelTitle} · " else "") + preview(conv, members), other, chat.parts, chat.quiet)
+            preview(conv, members), other, chat.parts, chat.quiet, chat.newest.channelTitle.takeIf { chat.newest.isChannel }, chat.newest.id)
     }
 
     /** DM partners we've never seen: look them up once, save them, and redraw. */
@@ -248,10 +291,12 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     }
 
     fun markRead(row: ConversationRow) = viewModelScope.launch {
+        // Straight away; the server catches up.
+        rows = rows?.map { if (it.conversation.id == row.conversation.id) it.copy(conversation = it.conversation.copy(unreadCount = 0, unreadMentions = 0)) else it }
         val receipts = c.settings.readReceipts.first()
         row.parts.filter { it.unreadCount > 0 }.forEach { part ->
             val last = part.lastMessageId ?: return@forEach
-            runCatching { c.chat.markSeen(part.id, last, if (receipts) last else null) }
+            runCatching { c.chat.markRead(part.id, last, receipts) }.onFailure { error = it.friendly() }
             c.notifier.clearConversation(part.id)
         }
         refresh()
@@ -274,6 +319,18 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
         // Message text is encrypted on the server; show it only if this phone has already decrypted it.
         val cached = c.cache.get(id)?.payload?.takeIf { it.t != "locked" }
         return who + (cached?.preview() ?: conv.lastMessageBody ?: "New message")
+    }
+
+    /** What I'm owed (or owe, below zero) in each gang and DM, in paise. */
+    var balances by mutableStateOf<Map<String, Long>>(emptyMap())
+        private set
+    fun loadBalances() = viewModelScope.launch {
+        runCatching { c.expenses.everything().groupBy { it.groupId }.mapValues { (_, e) -> e.balances()[me.id] ?: 0L } }.onSuccess { balances = it }
+    }
+
+    /** Tells whoever is free in that gang. */
+    fun imBored(gangId: String) = viewModelScope.launch {
+        error = runCatching { c.bored.ask(gangId) }.fold({ r -> if (r.asked == 0) "Everyone's in class right now. They'll see it later." else "Told ${r.asked} ${if (r.asked == 1) "person who's" else "people who are"} free." }, { it.friendly() })
     }
 
     fun loadPeople() = viewModelScope.launch {
@@ -302,12 +359,19 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
 }
 
 @Composable
-fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, onJoinCode: (String) -> Unit = {}, onTimetable: () -> Unit = {}) {
+fun GroupsScreen(
+    me: Profile, stage: StageState, onSettings: () -> Unit, onJoinCode: (String) -> Unit = {}, onTimetable: () -> Unit = {},
+    /** A photo from the camera, to send to someone. */
+    onPhoto: (android.net.Uri, caption: String, once: Boolean) -> Unit = { _, _, _ -> },
+    chat: @Composable (OpenChat) -> Unit,
+) {
     val context = LocalContext.current
     val c = context.container
     val scope = rememberCoroutineScope()
     val vm = gngViewModel { GroupsViewModel(it, me) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh(); vm.refreshToday() }
+    // Whatever you just read isn't unread any more.
+    LaunchedEffect(stage.current) { if (stage.current == null) vm.refresh() }
     val today by c.today.state.collectAsStateWithLifecycle()
     val now by produceState(java.time.Instant.now()) { while (true) { delay(20_000); value = java.time.Instant.now() } }
     var sheet by remember { mutableStateOf<GangSheetMode?>(null) }
@@ -326,21 +390,39 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
         else if (!ok) vm.showError("Calls need the microphone")
     }
 
-    val all = vm.rows
+    // The camera on the dock: take it first, then say who it's for.
+    var camera by rememberSaveable { mutableStateOf(false) }
+    fun openCamera() { camera = true }
+    if (camera) GngCamera(to = null, fromDock = true, onDismiss = { camera = false }, onSend = { uri, caption, once -> camera = false; onPhoto(uri, caption, once) })
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) openCamera() else vm.showError("Allow the camera for gng to take photos") }
+
+    // Hidden chats are only here once they're unlocked, and then nothing else is.
+    val hidden by c.hidden.state.collectAsStateWithLifecycle()
+    val inside by c.hidden.unlocked.collectAsStateWithLifecycle()
+    LaunchedEffect(me.id) { c.hidden.load(); c.hidden.sync() }
+    fun belongs(id: String?) = hidden?.let { (id in it.ids) == inside } == true
+    LaunchedEffect(hidden, inside) { if (hidden != null && stage.current != null && !belongs(stage.cardId)) stage.drop() }
+
+    val all = vm.rows?.takeIf { hidden != null }?.filter { belongs(it.conversation.id) }
     GroupsContent(
         me = me,
         rows = all?.filterNot { it.conversation.isRequestFor(me.id) },
         refreshing = vm.refreshing, error = vm.error, onDismissError = vm::dismissError,
-        onRefresh = { vm.refresh() }, onOpen = { onOpen(it.conversation.toGroup()) }, onSettings = onSettings,
+        onRefresh = { vm.refresh() }, onOpen = { stage.open(it.openId, card = it.conversation.id) }, onSettings = onSettings,
         onNewMessage = { vm.loadPeople(); picker = true },
         onStart = { sheet = GangSheetMode.Start }, onJoin = { sheet = GangSheetMode.Join },
         updateState = updateState, updateActions = updates.actions(),
         requests = all.orEmpty().filter { it.conversation.isRequestFor(me.id) },
         loaded = vm.loaded,
-        today = today?.takeIf { it.me == me.id }?.let { data -> { TodayCard(data, now, onTimetable, vm::markClass, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) } },
+        today = today?.takeIf { it.me == me.id }?.without(hidden?.ids.orEmpty()), now = now, onTimetable = onTimetable, onMarkClass = vm::markClass,
+        balances = vm.balances, onToday = { vm.loadBalances() }, onBored = { vm.imBored(it) },
+        onTool = { row, tool -> stage.open(row.conversation.id, tool = tool.name) },
         pinned = vm.pinned,
         activeCalls = activeCalls.keys,
-        ongoing = ongoing?.takeIf { it.phase != CallPhase.Ended && it.phase != CallPhase.Ringing },
+        ongoing = ongoing?.takeIf { it.phase != CallPhase.Ended && it.phase != CallPhase.Ringing }?.let { call ->
+            val at = vm.rows?.firstOrNull { r -> r.parts.any { it.id == call.groupId } }?.conversation?.id
+            if (inside || at == null || at !in hidden?.ids.orEmpty()) call else call.copy(title = "gng")
+        },
         onReturnToCall = { ongoing?.let { openCall(it.callId) } },
         onJoinCall = { row ->
             joining = row
@@ -358,13 +440,29 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
                     .onFailure { vm.showError(it.message ?: "Couldn't scan that") }
             }
         },
+        onCamera = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+            else askCamera.launch(Manifest.permission.CAMERA)
+        },
+        colors = vm.colors, stage = stage, chat = { open -> if (belongs(open.card)) chat(open) },
+        hiding = Hiding(
+            inside = inside, hasCode = hidden?.hasCode == true,
+            onHide = { row, quiet -> scope.launch { c.hidden.hide(row.conversation.id, quiet); c.notifier.forget(row.parts.map { it.id }) } },
+            onShow = { row -> scope.launch { c.hidden.show(row.conversation.id) } },
+            onCode = { code -> scope.launch { c.hidden.setCode(code) } },
+            onTry = { c.hidden.tryCode(it) },
+            onRecognised = { scope.launch { c.hidden.openWithoutCode() } },
+            onPassword = { typed -> runCatching { c.auth.confirm(typed) }.isSuccess.also { if (it) c.hidden.openWithoutCode() } },
+            onLock = c.hidden::close,
+        ),
     )
 
+    fun openMade(g: Group) { stage.open(g.id) }
     sheet?.let { mode ->
         NewGangSheet(
             initial = mode, busy = vm.busy, error = vm.error,
             onDismiss = { sheet = null; vm.dismissError() },
-            onCreate = { name, icon -> vm.create(name, icon) { sheet = null; onOpen(it) } },
+            onCreate = { name, icon -> vm.create(name, icon) { sheet = null; openMade(it) } },
             // Typed or scanned, show the gang first and join from there.
             onJoin = { code -> sheet = null; onJoinCode(code) },
             onScan = {
@@ -379,7 +477,7 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
     if (picker) {
         NewMessageSheet(
             vm.people, onDismiss = { picker = false },
-            onPick = { userId -> vm.openDm(userId) { picker = false; onOpen(it) } },
+            onPick = { userId -> vm.openDm(userId) { picker = false; openMade(it) } },
             search = vm::search,
         )
     }
@@ -387,14 +485,24 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
 
 enum class GangSheetMode { Start, Join }
 
-/** Which chats the home list shows. */
+/** Hiding chats, and getting back to them. Defaults do nothing, for previews. */
+data class Hiding(
+    val inside: Boolean = false,
+    val hasCode: Boolean = false,
+    val onHide: (ConversationRow, quiet: Boolean) -> Unit = { _, _ -> },
+    val onShow: (ConversationRow) -> Unit = {},
+    val onCode: (String) -> Unit = {},
+    val onTry: suspend (String) -> CodeCheck = { CodeCheck.Wrong },
+    val onRecognised: () -> Unit = {},
+    val onPassword: suspend (String) -> Boolean = { false },
+    val onLock: () -> Unit = {},
+)
+
+/** Which chats a search looks through. */
 private enum class ChatFilter(val label: String) { All("All"), Unread("Unread"), Gangs("Gangs"), Dms("DMs") }
 
-/**
- * The home list, WhatsApp style: a plain top bar (it doesn't jump or collapse), search, filter
- * chips, and flat rows. Pinned chats first; a bar to get back to a call you're in.
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+/** Home: your chats as cards on top of each other, the dock, and whichever chat is open. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GroupsContent(
     me: Profile,
@@ -413,8 +521,16 @@ fun GroupsContent(
     /** DMs from people you don't share a gang with, waiting for you to accept. */
     requests: List<ConversationRow> = emptyList(),
     loaded: Boolean = true,
-    /** Your next class, above the chats. */
-    today: (@Composable () -> Unit)? = null,
+    /** Your classes, plans and who's free. */
+    today: TodayData? = null,
+    now: java.time.Instant = java.time.Instant.now(),
+    onTimetable: () -> Unit = {},
+    onMarkClass: (com.gng.app.data.TimetableSlot, String) -> Unit = { _, _ -> },
+    balances: Map<String, Long> = emptyMap(),
+    /** The Today panel was opened. */
+    onToday: () -> Unit = {},
+    onBored: (gangId: String) -> Unit = {},
+    onTool: (ConversationRow, GroupTab) -> Unit = { _, _ -> },
     pinned: Set<String> = emptySet(),
     /** Conversations with a call going on right now. */
     activeCalls: Set<String> = emptySet(),
@@ -426,22 +542,28 @@ fun GroupsContent(
     onMute: (ConversationRow) -> Unit = {},
     onMarkRead: (ConversationRow) -> Unit = {},
     onScan: () -> Unit = {},
+    onCamera: () -> Unit = {},
+    colors: Map<String, Int> = remember(rows) { assignColors(emptyMap(), rows.orEmpty().map { it.conversation.id }) },
+    stage: StageState = rememberStage(),
+    startPanel: DockPanel = DockPanel.Buttons,
+    hiding: Hiding = Hiding(),
+    chat: @Composable (OpenChat) -> Unit = {},
 ) {
-    val scheme = MaterialTheme.colorScheme
     val snackbar = remember { SnackbarHostState() }
     var showRequests by rememberSaveable { mutableStateOf(false) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(ChatFilter.All) }
-    var newMenu by remember { mutableStateOf(false) }
-    var menuFor by remember { mutableStateOf<ConversationRow?>(null) }
+    var panel by rememberSaveable { mutableStateOf(startPanel) }
+    var held by rememberSaveable { mutableStateOf<String?>(if (startPanel == DockPanel.Card) rows?.firstOrNull()?.conversation?.id else null) }
     LaunchedEffect(error) {
         if (error != null && rows != null) {
             snackbar.showSnackbar(error)
             onDismissError()
         }
     }
-    BackHandler(enabled = searching) { searching = false; query = "" }
+    fun stopSearching() { searching = false; query = ""; filter = ChatFilter.All }
+    BackHandler(enabled = searching && stage.current == null) { stopSearching() }
 
     val shown = remember(rows, query, filter, pinned) {
         rows.orEmpty()
@@ -456,150 +578,331 @@ fun GroupsContent(
             }
             .sortedByDescending { it.conversation.id in pinned } // stable: keeps recency order within each part
     }
+    fun colorOf(id: String?): ChatColor = chatColor(id?.let { colors[it] ?: it.hashCode() })
+    val scope = rememberCoroutineScope()
+    val inside = hiding.inside
+    // What was chosen on "Hide this chat?", while a code is being picked for the first time.
+    var quietly by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    fun hide(row: ConversationRow, quiet: Boolean) {
+        hiding.onHide(row, quiet)
+        panel = DockPanel.Buttons
+        scope.launch { snackbar.showSnackbar("Hidden. Hold gng to find it.") }
+    }
+    // Going in or out closes whatever was open.
+    LaunchedEffect(inside) { if (panel != startPanel) panel = DockPanel.Buttons; stopSearching() }
+    BackHandler(enabled = inside && stage.current == null) { hiding.onLock() }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (searching) {
-                        val focus = remember { FocusRequester() }
-                        LaunchedEffect(Unit) { focus.requestFocus() }
-                        TextField(
-                            query, { query = it }, placeholder = { Text("Search chats") }, singleLine = true,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                            ),
-                            modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                        )
-                    } else {
-                        Text("gng", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = scheme.primary)
-                    }
-                },
-                navigationIcon = {
-                    if (searching) IconButton(onClick = { searching = false; query = "" }) { GngIcon(GngIcons.ArrowBack, "Close search") }
-                },
-                actions = {
-                    if (!searching) {
-                        IconButton(onClick = onScan) { GngIcon(GngIcons.QrCodeScanner, "Scan a gang's QR code") }
-                        IconButton(onClick = { searching = true }) { GngIcon(GngIcons.Search, "Search") }
-                        IconButton(onClick = onSettings) { Avatar(me.displayName, me.avatarUrl, size = 32.dp, colorKey = me.id) }
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            Box {
-                FloatingActionButton(onClick = { newMenu = true }) { GngIcon(GngIcons.AddComment, "New chat") }
-                DropdownMenu(newMenu, onDismissRequest = { newMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text("New message") }, leadingIcon = { GngIcon(GngIcons.ChatBubble, null) },
-                        onClick = { newMenu = false; onNewMessage() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New gang") }, leadingIcon = { GngIcon(GngIcons.GroupAdd, null) },
-                        onClick = { newMenu = false; onStart() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Join a gang") }, leadingIcon = { GngIcon(GngIcons.QrCodeScanner, null) },
-                        onClick = { newMenu = false; onJoin() },
-                    )
+    CompositionLocalProvider(LocalTide provides if (inside) TideHidden else LocalTide.current, LocalIsDark provides (inside || LocalIsDark.current), LocalContentColor provides if (inside) TideHidden.ink else LocalContentColor.current) {
+    MaterialTheme(if (inside) remember { accentScheme(Accent.Default, true, TideHidden) } else MaterialTheme.colorScheme) {
+    Stage(
+        stage, colorOf = ::colorOf,
+        ghost = { id ->
+            val i = shown.indexOfFirst { it.conversation.id == id }
+            shown.getOrNull(i)?.let { row ->
+                val color = colorOf(id)
+                CompositionLocalProvider(LocalContentColor provides if (row.conversation.isDm) LocalTide.current.ink else color.ink) {
+                    CardBody(row, kindOf(row, i), color, id in pinned, inCall = false, onJoinCall = {}, named = false)
                 }
             }
         },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            ongoing?.let { OngoingCallBar(it, onReturnToCall) }
-            UpdateCard(updateState, updateActions, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-            if (rows != null && rows.isNotEmpty() && !searching) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(ChatFilter.entries) { f ->
-                        val count = if (f == ChatFilter.Unread) rows.count { it.conversation.unreadCount > 0 } else 0
-                        FilterChip(
-                            selected = filter == f, onClick = { filter = f },
-                            label = { Text(if (count > 0) "${f.label} $count" else f.label) },
-                            shape = CircleShape,
-                        )
+        chat = { open -> CompositionLocalProvider(LocalChatColor provides colorOf(stage.cardId)) { chat(open) } },
+        dock = {
+            val row = rows?.firstOrNull { it.conversation.id == held }
+            Dock(
+                panel = if (panel == DockPanel.Card && row == null) DockPanel.Buttons else panel, onPanel = { panel = it }, onCamera = onCamera, onYou = onSettings, stage = stage, onLock = if (inside) hiding.onLock else null,
+            ) { shown ->
+                when (shown) {
+                    DockPanel.Today -> {
+                        LaunchedEffect(Unit) { onToday() }
+                        TodayPanel(today, now, onTimetable = { panel = DockPanel.Buttons; onTimetable() }, onMarkClass, mine = rows.orEmpty().sumOf { balances[it.conversation.id] ?: 0L }, onPanel = { panel = it }) { groupId ->
+                            rows?.firstOrNull { it.conversation.id == groupId }?.let { panel = DockPanel.Buttons; onTool(it, GroupTab.Plans) }
+                        }
+                    }
+                    DockPanel.Owed -> PickPanel("Money", null, rows.orEmpty().sortedByDescending { kotlin.math.abs(balances[it.conversation.id] ?: 0L) }, ::colorOf, note = { HubLines.money(balances[it.conversation.id] ?: 0L, null).title }) { panel = DockPanel.Buttons; onTool(it, GroupTab.Money) }
+                    DockPanel.Maps -> PickPanel("Whose map?", null, rows.orEmpty().filterNot { it.conversation.isDm }, ::colorOf) { panel = DockPanel.Buttons; onTool(it, GroupTab.Map) }
+                    DockPanel.Bored -> PickPanel("Who should know?", "Tells everyone there who isn't in class.", rows.orEmpty().filterNot { it.conversation.isDm }, ::colorOf) { panel = DockPanel.Buttons; onBored(it.conversation.id) }
+                    DockPanel.Card -> row?.let {
+                        CardPanel(it, it.conversation.id in pinned, inside, { panel = DockPanel.Buttons }, onPin, onMute, onMarkRead, onHide = { panel = DockPanel.Hide }, onShow = hiding.onShow)
+                    }
+                    DockPanel.Hide -> row?.let { r ->
+                        HidePanel(r.title, colorOf(r.conversation.id), needsCode = !hiding.hasCode) { quiet -> if (hiding.hasCode) hide(r, quiet) else { quietly = quiet; panel = DockPanel.Code } }
+                    }
+                    DockPanel.Code -> NewCodePanel { code ->
+                        hiding.onCode(code)
+                        val quiet = quietly
+                        quietly = null
+                        if (row != null && quiet != null) hide(row, quiet) else { panel = DockPanel.Buttons; scope.launch { snackbar.showSnackbar("New code saved") } }
+                    }
+                    DockPanel.Unlock -> UnlockPanel(hiding.onTry, hiding.onRecognised, hiding.onPassword)
+                    else -> {
+                    fun pick(then: () -> Unit) = { panel = DockPanel.Buttons; then() }
+                    PanelTitle("New")
+                    PanelGrid(
+                        listOf(
+                            { m -> PanelTile(GngIcons.ChatBubble, "Message", pick(onNewMessage), m) },
+                            { m -> PanelTile(GngIcons.GroupAdd, "Gang", pick(onStart), m) },
+                            { m -> PanelTile(GngIcons.Key, "Join by code", pick(onJoin), m) },
+                            { m -> PanelTile(GngIcons.QrCodeScanner, "Scan a code", pick(onScan), m) },
+                        ),
+                    )
                     }
                 }
             }
-            PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.weight(1f)) {
-                when {
-                    rows == null || (!loaded && rows.isEmpty() && error == null) -> Loading()
-                    rows.isEmpty() && requests.isEmpty() && error != null -> Column(
-                        Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+        },
+        home = {
+            Box(Modifier.fillMaxSize().then(if (inside) Modifier.background(TideHidden.bg) else Modifier)) {
+                PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
+                    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DOCK_HEIGHT + 28.dp
+                    LazyColumn(
+                        Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = bottom),
+                        verticalArrangement = Arrangement.spacedBy(-CARD_TUCK),
                     ) {
-                        EmptyState(
-                            GngIcons.WifiOff, "Can't reach the gang", "Check your internet and try again.",
-                            action = { Button(onClick = onRefresh) { Text("Retry") } },
-                        )
-                    }
-                    rows.isEmpty() && requests.isEmpty() -> Column(
-                        Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-                    ) {
-                        EmptyState(
-                            GngIcons.Groups, "No chats yet",
-                            "Start a gang and share its QR code, scan a friend's, or message anyone by their @username.",
-                            action = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Button(onClick = onStart) { Text("Start a gang") }
-                                    OutlinedButton(onClick = onJoin) { Text("Join one") }
-                                }
-                            },
-                        )
-                    }
-                    else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                        if (today != null && !searching) item(key = "today") { today() }
-                        if (requests.isNotEmpty() && !searching) {
-                            item(key = "requests") { RequestsHeader(requests.size, showRequests) { showRequests = !showRequests } }
-                            if (showRequests) {
-                                items(requests, key = { "r" + it.conversation.id }) { row ->
-                                    ConversationRowItem(row, pinned = false, inCall = false, onClick = { onOpen(row) }, onLongClick = {}, onJoinCall = {})
-                                }
-                            }
-                        }
-                        if (shown.isEmpty()) {
-                            item {
-                                Text(
-                                    if (query.isNotBlank()) "No chats match \"$query\"" else "Nothing here",
-                                    color = scheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(32.dp),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        // Things that aren't cards make up for the tuck themselves.
+                        item(key = "top") {
+                            Box(Modifier.padding(bottom = CARD_TUCK)) {
+                                if (searching) SearchTop(query, { query = it }, filter, { filter = it }, ::stopSearching)
+                                else HomeTop(
+                                    today, now, inside, onSearch = { searching = true }, hasChats = !rows.isNullOrEmpty(),
+                                    onNew = { quietly = null; panel = if (inside) DockPanel.Code else DockPanel.New },
+                                    onHold = { if (inside) hiding.onLock() else panel = DockPanel.Unlock },
                                 )
                             }
                         }
-                        items(shown, key = { it.conversation.id }) { row ->
-                            Box(Modifier.animateItem()) {
-                                ConversationRowItem(
-                                    row, pinned = row.conversation.id in pinned, inCall = row.parts.any { it.id in activeCalls },
-                                    onClick = { onOpen(row) }, onLongClick = { menuFor = row }, onJoinCall = { onJoinCall(row) },
+                        if (ongoing != null || updateState != UpdateState.Idle) {
+                            item(key = "notes") {
+                                Column(Modifier.padding(bottom = CARD_TUCK)) {
+                                    ongoing?.let { Box(Modifier.padding(bottom = 10.dp).clip(RoundedCornerShape(26.dp))) { OngoingCallBar(it, onReturnToCall) } }
+                                    UpdateCard(updateState, updateActions, Modifier.padding(bottom = 10.dp))
+                                }
+                            }
+                        }
+                        when {
+                            rows == null || (!loaded && rows.isEmpty() && error == null) -> item(key = "wait") { Box(Modifier.fillMaxWidth().height(320.dp)) { Loading() } }
+                            rows.isEmpty() && requests.isEmpty() && error != null -> item(key = "offline") {
+                                EmptyState(GngIcons.WifiOff, "Can't reach the gang", "Check your internet and try again.", Modifier.padding(top = 60.dp), action = { Button(onClick = onRefresh) { Text("Retry") } })
+                            }
+                            rows.isEmpty() && inside -> item(key = "bare") {
+                                Text("Nothing hidden. Hold any chat, then tap Hide chat.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 40.dp))
+                            }
+                            rows.isEmpty() && requests.isEmpty() -> item(key = "empty") {
+                                EmptyState(
+                                    GngIcons.Groups, "No chats yet",
+                                    "Start a gang and share its QR code, scan a friend's, or message anyone by their @username.", Modifier.padding(top = 60.dp),
+                                    action = {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            Button(onClick = onStart) { Text("Start a gang") }
+                                            OutlinedButton(onClick = onJoin) { Text("Join one") }
+                                        }
+                                    },
                                 )
-                                DropdownMenu(menuFor == row, onDismissRequest = { menuFor = null }) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (row.conversation.id in pinned) "Unpin" else "Pin to top") },
-                                        leadingIcon = { GngIcon(GngIcons.PushPin, null) },
-                                        onClick = { menuFor = null; onPin(row) },
-                                    )
-                                    if (row.conversation.unreadCount > 0) {
-                                        DropdownMenuItem(
-                                            text = { Text("Mark as read") }, leadingIcon = { GngIcon(GngIcons.DoneAll, null) },
-                                            onClick = { menuFor = null; onMarkRead(row) },
-                                        )
+                            }
+                            else -> {
+                                if (requests.isNotEmpty() && !searching) {
+                                    item(key = "requests") { RequestsHeader(requests.size, showRequests, last = shown.isEmpty() && !showRequests) { showRequests = !showRequests } }
+                                    if (showRequests) itemsIndexed(requests, key = { _, it -> "r" + it.conversation.id }) { i, row ->
+                                        ChatCard(row, CardKind.Person, colorOf(row.conversation.id), pinned = false, inCall = false, last = shown.isEmpty() && i == requests.lastIndex, stage = stage, onClick = { onOpen(row) }, onHold = {}, onJoinCall = {})
                                     }
-                                    DropdownMenuItem(
-                                        text = { Text(if (row.conversation.isMuted) "Unmute" else "Mute") },
-                                        leadingIcon = { GngIcon(if (row.conversation.isMuted) GngIcons.Notifications else GngIcons.NotificationsOff, null) },
-                                        onClick = { menuFor = null; onMute(row) },
+                                }
+                                if (shown.isEmpty()) item(key = "none") {
+                                    Text(
+                                        if (query.isNotBlank()) "No chats match \"$query\"" else "Nothing here", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth().padding(32.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    )
+                                }
+                                itemsIndexed(shown, key = { _, it -> it.conversation.id }) { i, row ->
+                                    ChatCard(
+                                        row, kindOf(row, i), colorOf(row.conversation.id), pinned = row.conversation.id in pinned, inCall = row.parts.any { it.id in activeCalls },
+                                        last = i == shown.lastIndex, stage = stage, onClick = { onOpen(row) },
+                                        onHold = { held = row.conversation.id; panel = DockPanel.Card }, onJoinCall = { onJoinCall(row) }, modifier = Modifier.animateItem(),
                                     )
                                 }
                             }
                         }
                     }
                 }
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = DOCK_HEIGHT + 20.dp))
             }
+        },
+    )
+    }
+    }
+}
+
+/** "gng", your next class, and who's free. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun HomeTop(today: TodayData?, now: java.time.Instant, inside: Boolean, onSearch: () -> Unit, onNew: () -> Unit, onHold: () -> Unit, hasChats: Boolean) {
+    val haptics = LocalHapticFeedback.current
+    val tide = LocalTide.current
+    Column(Modifier.statusBarsPadding().padding(start = 14.dp, end = 8.dp, top = 14.dp, bottom = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Holding it is the way in, and nothing says so.
+            Text(
+                if (inside) "Hidden" else "gng", fontFamily = NameFont, fontWeight = FontWeight.ExtraBold, fontSize = 48.sp, lineHeight = 52.sp, letterSpacing = (-0.04).em,
+                modifier = Modifier.combinedClickable(remember { MutableInteractionSource() }, null, onClick = {}, onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }),
+            )
+            Spacer(Modifier.weight(1f))
+            if (hasChats) RoundButton(GngIcons.Search, "Search", onSearch)
+            Spacer(Modifier.width(8.dp))
+            RoundButton(if (inside) GngIcons.Key else GngIcons.Add, if (inside) "Change the code" else "New chat", onNew)
+        }
+        if (inside) Text("Locks again when you leave gng", style = MaterialTheme.typography.titleMedium, color = tide.muted, modifier = Modifier.padding(top = 10.dp))
+        if (inside) return@Column
+        val at = java.time.LocalDateTime.ofInstant(now, IST)
+        val next = today?.current(at)
+        val free = today?.freeNow(at).orEmpty()
+        if (next != null || free.isNotEmpty()) {
+            Row(Modifier.padding(top = 8.dp, end = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    next?.let { listOfNotNull(it.subject, Today.whenLabel(it, at).replaceFirstChar(Char::lowercase)).joinToString(" ") } ?: "No more classes today",
+                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (free.isNotEmpty()) {
+                    AvatarStack(free.map { AvatarInfo(it, it, null) }, max = 2, size = 28.dp, ringColor = tide.bg)
+                    Text("free now", style = MaterialTheme.typography.bodyMedium, color = tide.muted, modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoundButton(icon: Int, label: String, onClick: () -> Unit) {
+    val tide = LocalTide.current
+    Surface(onClick = onClick, color = tide.person, contentColor = tide.ink, shape = CircleShape, modifier = Modifier.size(48.dp)) {
+        Box(contentAlignment = Alignment.Center) { GngIcon(icon, label) }
+    }
+}
+
+@Composable
+private fun SearchTop(query: String, onQuery: (String) -> Unit, filter: ChatFilter, onFilter: (ChatFilter) -> Unit, onClose: () -> Unit) {
+    val tide = LocalTide.current
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Column(Modifier.statusBarsPadding().padding(top = 14.dp, bottom = 16.dp)) {
+        Surface(color = tide.person, contentColor = tide.ink, shape = CircleShape) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose, modifier = Modifier.padding(start = 6.dp)) { GngIcon(GngIcons.ArrowBack, "Close search") }
+                TextField(
+                    query, onQuery, placeholder = { Text("Search chats") }, singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                )
+                if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }, modifier = Modifier.padding(end = 6.dp)) { GngIcon(GngIcons.Close, "Clear") }
+            }
+        }
+        Row(Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ChatFilter.entries.forEach { f ->
+                val on = f == filter
+                Surface(onClick = { onFilter(f) }, color = if (on) tide.ink else tide.person, contentColor = if (on) tide.bg else tide.ink, shape = CircleShape) {
+                    Text(f.label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 18.dp, vertical = 13.dp))
+                }
+            }
+        }
+    }
+}
+
+/** The dock grown into your day: the class you're in or going to, plans, who's free. */
+@Composable
+private fun TodayPanel(
+    today: TodayData?, now: java.time.Instant, onTimetable: () -> Unit, onMark: (com.gng.app.data.TimetableSlot, String) -> Unit,
+    mine: Long, onPanel: (DockPanel) -> Unit, onPlan: (groupId: String) -> Unit,
+) {
+    val tide = LocalTide.current
+    val at = java.time.LocalDateTime.ofInstant(now, IST)
+    val current = today?.current(at)
+    val unmarked = today?.toMark(at)
+    PanelTitle("Today")
+    if (current != null) {
+        Surface(onClick = onTimetable, color = LocalChatColor.current.color, contentColor = LocalChatColor.current.ink, shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
+                Text(current.subject, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(listOfNotNull(Today.whenLabel(current, at), current.room).joinToString(", "), style = MaterialTheme.typography.bodyLarge)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    if (unmarked != null) {
+        Surface(color = tide.dockTile, contentColor = tide.dockInk, shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Went to ${unmarked.subject}?", style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                listOf("Yes" to Attended.WENT, "No" to Attended.MISSED).forEach { (label, mark) ->
+                    Surface(onClick = { onMark(unmarked, mark) }, color = if (label == "Yes") tide.dockInk else Color.Transparent, contentColor = if (label == "Yes") tide.dock else tide.dockInk, shape = CircleShape) {
+                        Box(Modifier.height(50.dp).widthIn(min = 64.dp), contentAlignment = Alignment.Center) { Text(label, style = MaterialTheme.typography.labelLarge) }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+    val plan = today?.nextPlan(now)
+    val free = today?.freeNow(at).orEmpty()
+    PanelGrid(
+        listOfNotNull(
+            { m -> PanelTile(GngIcons.CalendarMonth, "Classes", onTimetable, m, note = today?.todays(at)?.size?.let { if (it == 0) "None today" else "$it today" }) },
+            { m -> PanelTile(GngIcons.CheckCircle, "Attendance", onTimetable, m, note = "Skips left") },
+            { m -> PanelTile(GngIcons.ReceiptLong, "Money", { onPanel(DockPanel.Owed) }, m, note = HubLines.money(mine, null).title) },
+            { m -> PanelTile(GngIcons.Map, "Map", { onPanel(DockPanel.Maps) }, m, note = "Who's where") },
+            { m -> PanelTile(GngIcons.SentimentSatisfied, "I'm bored", { onPanel(DockPanel.Bored) }, m, note = "Tell who's free") },
+            plan?.let { p -> { m -> PanelTile(GngIcons.Event, p.title, { onPlan(p.groupId) }, m, note = p.startsInstant.atZone(IST).toLocalTime().hhmm() + (p.place?.let { " at $it" } ?: "")) } },
+        ),
+    )
+    listOfNotNull(free.takeIf { it.isNotEmpty() }?.let { GngIcons.Groups to "Free now: " + Today.names(it) }).forEach { (icon, text) ->
+        Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            GngIcon(icon, null, size = 20.dp, tint = tide.dockMuted)
+            Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
+        }
+    }
+    if (free.isNotEmpty()) Spacer(Modifier.height(8.dp))
+}
+
+/** The dock grown into a short list of chats to pick from. */
+@Composable
+private fun PickPanel(title: String, about: String?, rows: List<ConversationRow>, colorOf: (String?) -> ChatColor, note: (ConversationRow) -> String? = { null }, onPick: (ConversationRow) -> Unit) {
+    PanelTitle(title, about)
+    if (rows.isEmpty()) Text("No gangs yet. Start one with the + on top.", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(start = 6.dp, bottom = 14.dp))
+    Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        rows.forEach { row ->
+            val color = colorOf(row.conversation.id)
+            Surface(onClick = { onPick(row) }, color = color.color, contentColor = color.ink, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(row.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    note(row)?.let { Text(it, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 12.dp)) }
+                }
+            }
+        }
+    }
+}
+
+/** The dock grown into what you can do with the card you're holding. */
+@Composable
+private fun CardPanel(row: ConversationRow, pinned: Boolean, hidden: Boolean, onDone: () -> Unit, onPin: (ConversationRow) -> Unit, onMute: (ConversationRow) -> Unit, onMarkRead: (ConversationRow) -> Unit, onHide: () -> Unit, onShow: (ConversationRow) -> Unit) {
+    fun pick(then: (ConversationRow) -> Unit) = { onDone(); then(row) }
+    PanelTitle(row.title)
+    PanelGrid(
+        listOfNotNull(
+            { m -> PanelTile(if (pinned) GngIcons.PushPinFill else GngIcons.PushPin, if (pinned) "Unpin" else "Pin to top", pick(onPin), m) },
+            { m -> PanelTile(if (row.conversation.isMuted) GngIcons.Notifications else GngIcons.NotificationsOff, if (row.conversation.isMuted) "Unmute" else "Mute", pick(onMute), m) },
+            if (row.conversation.unreadCount > 0) ({ m -> PanelTile(GngIcons.DoneAll, "Mark read", pick(onMarkRead), m) }) else null,
+            if (hidden) ({ m -> PanelTile(GngIcons.Visibility, "Stop hiding", pick(onShow), m) }) else ({ m -> PanelTile(GngIcons.VisibilityOff, "Hide chat", onHide, m) }),
+        ),
+    )
+}
+
+@Composable
+private fun RequestsHeader(count: Int, open: Boolean, last: Boolean, onClick: () -> Unit) {
+    val tide = LocalTide.current
+    Surface(onClick = onClick, color = tide.person, contentColor = tide.ink, shape = RoundedCornerShape(36.dp), modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 18.dp, end = 20.dp, top = 14.dp, bottom = 14.dp + if (last) 0.dp else CARD_TUCK), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(46.dp).clip(CircleShape).background(tide.well), contentAlignment = Alignment.Center) { GngIcon(GngIcons.Mail, null) }
+            Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+                Text("Message requests", style = MaterialTheme.typography.titleMedium)
+                Text("$count ${if (count == 1) "person wants" else "people want"} to message you", style = MaterialTheme.typography.bodyMedium, color = tide.muted)
+            }
+            GngIcon(if (open) GngIcons.ExpandMore else GngIcons.ChevronRight, null, tint = tide.muted)
         }
     }
 }
@@ -629,96 +932,6 @@ fun OngoingCallBar(call: CallUi, onClick: () -> Unit) {
 }
 
 val CALL_GREEN = Color(0xFF1FA855)
-
-@Composable
-private fun RequestsHeader(count: Int, open: Boolean, onClick: () -> Unit) {
-    val scheme = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(scheme.secondaryContainer), contentAlignment = Alignment.Center) {
-            GngIcon(GngIcons.Mail, null, tint = scheme.onSecondaryContainer)
-        }
-        Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
-            Text("Message requests", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "$count ${if (count == 1) "person wants" else "people want"} to message you",
-                style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant,
-            )
-        }
-        GngIcon(if (open) GngIcons.ExpandMore else GngIcons.ChevronRight, null, tint = scheme.onSurfaceVariant)
-    }
-}
-
-/** One chat in the list: avatar, name, last message, time, unread count. Flat, like WhatsApp. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun ConversationRowItem(
-    row: ConversationRow,
-    pinned: Boolean,
-    inCall: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onJoinCall: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val conv = row.conversation
-    val unread = conv.unreadCount > 0
-    Row(
-        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (conv.isDm) Avatar(row.title, row.other?.avatarUrl, size = 54.dp, colorKey = conv.otherUserId ?: conv.id)
-        else GroupAvatar(conv.emoji, conv.photoUrl, size = 54.dp, colorKey = conv.id)
-        Column(Modifier.padding(start = 14.dp).weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    row.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = if (unread) FontWeight.ExtraBold else FontWeight.SemiBold, modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    conv.lastMessageAt?.let { inboxTime(parseInstant(it)) }.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (unread && !row.quiet) scheme.primary else scheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    row.preview, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (unread) scheme.onSurface else scheme.onSurfaceVariant, modifier = Modifier.weight(1f),
-                )
-                if (conv.isMuted) GngIcon(GngIcons.NotificationsOff, "Muted", size = 16.dp, tint = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-                if (pinned) GngIcon(GngIcons.PushPinFill, "Pinned", size = 16.dp, tint = scheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-                if (conv.unreadMentions > 0) {
-                    Badge(containerColor = scheme.primary, modifier = Modifier.padding(start = 6.dp)) { Text("@") }
-                }
-                if (unread) {
-                    Badge(
-                        containerColor = if (row.quiet) scheme.outline else scheme.primary,
-                        contentColor = if (row.quiet) scheme.surface else scheme.onPrimary,
-                        modifier = Modifier.padding(start = 6.dp),
-                    ) { Text(if (conv.unreadCount > 99) "99+" else conv.unreadCount.toString(), modifier = Modifier.padding(horizontal = 2.dp)) }
-                }
-            }
-        }
-        if (inCall) {
-            Spacer(Modifier.width(10.dp))
-            FilledTonalButton(
-                onClick = onJoinCall,
-                colors = ButtonDefaults.filledTonalButtonColors(containerColor = CALL_GREEN, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-            ) {
-                GngIcon(GngIcons.Call, null, size = 16.dp, tint = Color.White)
-                Spacer(Modifier.width(4.dp))
-                Text("Join")
-            }
-        }
-    }
-}
 
 @Composable
 fun NewGangSheet(

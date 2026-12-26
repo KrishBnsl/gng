@@ -187,3 +187,10 @@ campaign
 receipt_long
 forward
 movie
+
+# hidden chats + camera
+fingerprint
+backspace
+flash_on
+flash_off
+lock_open
