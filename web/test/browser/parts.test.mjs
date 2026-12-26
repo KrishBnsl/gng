@@ -188,7 +188,7 @@ for (const dark of [false, true]) {
     await p.start("Chai Club");
     await p.write("mine https://example.com/x");
     await p.see(".when", "Sent");
-    await p.click(".chat-title"); await p.see(".panel .person");
+    await p.click(".chat-title"); await p.see(".about-person"); await p.still();
     const poor = await p.run(() => {
       const rgb = (s) => { const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = s; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
       const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };

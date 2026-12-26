@@ -12,36 +12,36 @@ const choose = (p, sel, name = "me.png", w = 900, h = 300) => p.run(async (s, n,
 }, sel, name, w, h);
 const close = (p) => p.click(".sheet [aria-label=Close]");
 /** Made an admin before opening the gang. */
-const asAdmin = async (p) => { await p.start(); await p.run((c) => { T.server.table("group_members").find((m) => m.group_id === T.chat(c).id && m.user_id === "me-id").role = "admin"; }, C); await p.open(C); await p.click(".chat-title"); };
+const asAdmin = async (p) => { await p.start(); await p.run((c) => { T.server.table("group_members").find((m) => m.group_id === T.chat(c).id && m.user_id === "me-id").role = "admin"; }, C); await p.open(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still(); };
 const gang = (p) => p.run((c) => { const g = T.chat(c) ?? T.server.table("groups").find((x) => x.kind === "gang"); return { name: g.name, emoji: g.emoji, photo: g.photo_url, edit: g.edit_permission, message: g.message_permission }; }, C);
 
 inBrowser("a gang's name, icon and photo", async (p) => {
-  await p.start(C); await p.click(".chat-title");
-  await p.click(".panel .list-item", "Edit name");
+  await p.start(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
+  await p.click(".about-button", "Edit gang");
   await p.fill(".sheet [name=gang]", "Maggi Club"); await p.click(".sheet .icon-pick [aria-label=Fire]");
   await choose(p, ".sheet input[type=file]"); await p.see(".sheet .avatar img");
   await p.click(".sheet .primary", "Save");
-  await p.see(".chat-title", "Maggi Club"); await p.see(".chat-title .avatar img"); await p.see(".chat-row .avatar img"); await p.see(".panel .hero .avatar img");
+  await p.see(".chat-title", "Maggi Club"); await p.see(".chat-title .avatar img"); await p.see(".chat-row .avatar img"); await p.see(".about .avatar img");
   const g = await gang(p);
   assert.deepEqual([g.name, g.emoji], ["Maggi Club", "local_fire_department"]);
   assert.deepEqual(await p.run(async (u) => { const b = await createImageBitmap(await (await fetch(u)).blob()); return [b.width, b.height]; }, g.photo), [300, 300]);
-  await p.click(".panel .list-item", "Edit name"); await p.click(".sheet .photo-pick button", "Remove"); await p.click(".sheet .primary", "Save");
+  await p.click(".about-button", "Edit gang"); await p.click(".sheet .photo-pick button", "Remove"); await p.click(".sheet .primary", "Save");
   await p.gone(".chat-title .avatar img");
   assert.equal((await gang(p)).photo, null);
 });
 
 inBrowser("who may do what: only admins change it, and it takes effect right away", async (p) => {
-  await p.start(C); await p.click(".chat-title");
-  await p.see(".panel .note", "Only admins can change these");
+  await p.start(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
+  await p.see(".about-rules", "Only admins can change these");
   assert.ok(await p.run(() => [...document.querySelectorAll(".rule button")].every((b) => b.disabled)));
-  await p.gone(".squad [aria-label^='Options for']");
+  await p.gone(".about [aria-label^='Options for']");
   await p.type("half a thou", ".composer textarea");
   await p.run(async (c) => { await (await T.friend("Asha Rao")).setPermissions(T.chat(c).id, { edit: "admins", message: "admins" }); }, C);
-  await p.gone(".composer textarea"); await p.gone(".panel .list-item", "Edit name");
+  await p.gone(".composer textarea"); await p.gone(".about-button", "Edit gang");
   await p.run(async (c) => { await (await T.friend("Asha Rao")).setPermissions(T.chat(c).id, { message: "everyone" }); }, C);
   await p.see(".composer textarea");
   await p.run(async (c) => { await (await T.friend("Asha Rao")).setRole(T.chat(c).id, "me-id", "admin"); }, C);
-  await p.click(".panel [aria-label=Close]"); await p.click(".chat-title");
+  await p.click(".chat-title"); await p.until(() => !document.querySelector(".about").offsetHeight); await p.click(".chat-title"); await p.see(".about-rules .segments button:enabled"); await p.still();
   await p.click(".rule button", "Only admins"); // the last one: sending messages
   await p.until(() => [...document.querySelectorAll(".rule [aria-pressed=true]")].every((b) => b.textContent === "Only admins"));
   assert.deepEqual([(await gang(p)).edit, (await gang(p)).message], ["admins", "admins"]);
@@ -53,9 +53,9 @@ inBrowser("making and removing admins", async (p) => {
   await asAdmin(p);
   const role = (n) => p.run((c, who) => T.server.table("group_members").find((m) => m.group_id === T.chat(c).id && m.user_id === T.find(who).id).role, C, n);
   await p.click("[aria-label='Options for Bilal Khan']"); await p.click(".menu button", "Make admin");
-  await p.see(".panel .person", "Bilal KhanAdmin"); assert.equal(await role("Bilal"), "admin");
+  await p.see(".about-person", "BilalAdmin"); assert.equal(await role("Bilal"), "admin");
   await p.click("[aria-label='Options for Bilal Khan']"); await p.click(".menu button", "Remove as admin");
-  await p.gone(".panel .person", "Bilal KhanAdmin"); assert.equal(await role("Bilal"), "member");
+  await p.gone(".about-person", "BilalAdmin"); assert.equal(await role("Bilal"), "member");
 });
 
 inBrowser("someone's card: who they are, their photo up close, messaging and calling", async (p) => {

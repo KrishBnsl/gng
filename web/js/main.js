@@ -6,7 +6,6 @@ import { browserKeystore } from "./keystore.js";
 import { Chat } from "./chat.js";
 import * as f from "./format.js";
 import * as library from "./library.js";
-import { infoPanel } from "./gang.js";
 import { personCard, profileForm, squadPanel } from "./people.js";
 import { GANG_ICONS, iconPick } from "./picks.js";
 import { cameraFor, colours, edge, faces, growFrom, narrow, todayDrawer } from "./tide.js";
@@ -349,7 +348,7 @@ class App {
       this.hidden.has(v) ? ["visibility", "Stop hiding", () => { this.hidden.show(v.id); this.drawChats(); }] : ["visibility_off", "Hide chat", () => hideSheet(this, v)],
     ]);
   }
-  setMute(v, until) { return attempt(async () => { await this.be.mute(v.id, until); await this.refreshChats(); if (this.panel === "info") this.refreshPanel(); }); }
+  setMute(v, until) { return attempt(async () => { await this.be.mute(v.id, until); await this.refreshChats(); this.chat?.renderTitle(); }); }
   muteMenu(anchor, mute) {
     const hours = (n) => new Date(Date.now() + n * 3600_000).toISOString();
     menu(anchor, [["schedule", "For 8 hours", () => mute(hours(8))], ["today", "For a week", () => mute(hours(168))], ["notifications_off", "Until I turn it back on", () => mute(hours(24 * 3650))]]);
@@ -540,7 +539,7 @@ class App {
     });
     on("receipt", (row) => { here(row)?.onReceipt(row); if (row.user_id === this.be.me && !here(row)) this.refreshSoon(); });
     on("pin", (row) => here(row)?.refreshPins());
-    on("group", (row) => { this.refreshSoon(); if (row.id && [this.chat?.id, this.chat?.gangId].includes(row.id)) return this.chat.refreshAccess().then(() => this.panel === "info" && this.refreshPanel()); });
+    on("group", (row) => { this.refreshSoon(); if (row.id && [this.chat?.id, this.chat?.gangId].includes(row.id)) return this.chat.refreshAccess(); });
     on("plan", (row) => { this.plannedAt = 0; if (this.chat?.gangId === row.group_id && this.panel === "plans") this.refreshPanel(); });
     on("note", (row) => { if (this.chat?.gangId === row.group_id && this.panel === "notes") this.refreshPanel(); });
     on("call", (row) => this.onCallRow(row));
@@ -654,7 +653,7 @@ class App {
 
   // --- the side panel: chat info, plans -------------------------------------------------------------------------------------------
 
-  togglePanel(which = "info", keepOpen) {
+  togglePanel(which, keepOpen) {
     if (!this.chat || (this.panel === which && !keepOpen)) return this.closePanel();
     this.map?.close();
     this.map = null;
@@ -662,9 +661,9 @@ class App {
     this.side.hidden = false;
     root.classList.add("with-panel");
     root.classList.toggle("with-map", which === "map");
-    const tabs = which !== "info" && h("div.segments.panel-tabs", { role: "group", ariaLabel: "Show" }, [["plans", "Plans"], ["squad", "Squad"], ["notes", "Notes"], ["classes", "Classes"], ["map", "Map"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(id === which), onclick: () => this.togglePanel(id, true) }, label)));
-    this.side.replaceChildren(h("header", h("h2", { info: "Chat info", plans: "Plans and exams", squad: "Squad", notes: "Notes and exams", classes: "Classes", map: "Campus map" }[which]), iconButton("close", "Close", () => this.closePanel())),
-      ...(tabs ? [tabs] : []), this.panelBody = h("div.panel-body", h("p.note", "Loading…")));
+    const tabs = h("div.segments.panel-tabs", { role: "group", ariaLabel: "Show" }, [["plans", "Plans"], ["squad", "Squad"], ["notes", "Notes"], ["classes", "Classes"], ["map", "Map"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(id === which), onclick: () => this.togglePanel(id, true) }, label)));
+    this.side.replaceChildren(h("header", h("h2", { plans: "Plans and exams", squad: "Squad", notes: "Notes and exams", classes: "Classes", map: "Campus map" }[which]), iconButton("close", "Close", () => this.closePanel())),
+      tabs, this.panelBody = h("div.panel-body", h("p.note", "Loading…")));
     this.refreshPanel();
   }
   closePanel() { this.map?.close(); this.map = this.panel = null; this.side.hidden = true; root.classList.remove("with-panel", "with-map"); }
@@ -683,7 +682,7 @@ class App {
       if (map && this.panelBody === panelBody && this.panel && !this.map) { this.map = map.mapPanel(this, chat); panelBody.replaceChildren(this.map.el); }
       return;
     }
-    const body = await attempt(async () => (panel === "plans" ? (await import("./plans.js")).plansPanel(this, chat) : panel === "info" ? infoPanel(this, chat) : panel === "squad" ? squadPanel(this, chat) : (await import("./study.js"))[panel === "notes" ? "notesPanel" : "classesPanel"](this, chat)));
+    const body = await attempt(async () => (panel === "plans" ? (await import("./plans.js")).plansPanel(this, chat) : panel === "squad" ? squadPanel(this, chat) : (await import("./study.js"))[panel === "notes" ? "notesPanel" : "classesPanel"](this, chat)));
     if (body && this.chat === chat && this.panelBody === panelBody) panelBody.replaceChildren(...body.flat(3).filter(Boolean));
   }
 
@@ -700,7 +699,7 @@ class App {
           const made = channel ? await this.be.renameChannel(channel.id, name.value.trim()) : await this.be.createChannel(chat.gangId, name.value, adminsOnly.checked);
           close();
           await this.refreshChats();
-          if (channel) { Object.assign(chat.conv, { name: made.name }); chat.renderTitle(); this.refreshPanel(); } else this.open(made.id);
+          if (channel) { Object.assign(chat.conv, { name: made.name }); chat.renderTitle(); } else this.open(made.id);
         });
       } }, field("Name", name), !channel && chat.isAdmin && h("label.switch", h("span", h("strong", "Only admins can post"), h("small", "Everyone in the gang can read it")), adminsOnly),
       !channel && h("p.muted", "Everyone in the gang is in it. They can mute it."), h("div.actions", h("button.primary", { type: "submit" }, channel ? "Save" : "Make channel")));

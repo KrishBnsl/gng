@@ -53,7 +53,7 @@ inBrowser("the camera on the list asks who it's for first", async (p) => {
   await p.key("Escape"); await p.gone(".sheet");
 });
 
-inBrowser("fingers: the top pulls down to the profile, and again to put the chat back; messages go sideways to the next channel", async (p) => {
+inBrowser("fingers: the top drags down to put a chat back, messages go sideways to the next channel", async (p) => {
   await p.size(390, 844, true); await p.start(C);
   await p.run(async () => { const a = await T.friend("Asha Rao"); return a; });
   await p.click(".channels [aria-label='New channel']"); await p.fill(".sheet input[type=text]", "lunch"); await p.click(".sheet .primary"); await p.see(".chat-title", "#lunch"); await p.still();
@@ -61,8 +61,6 @@ inBrowser("fingers: the top pulls down to the profile, and again to put the chat
   await p.still(); await swipe(p, [330, 450], [60, 460]); await p.see(".chat-title", "#lunch"); await p.still();
   await swipe(p, [60, 450], [90, 455]); await p.see(".chat-title", "#lunch"); // too short to mean it
   await swipe(p, [150, 30], [150, 80]); await p.still(); await p.see(".chat"); // so is this
-  assert.equal(await p.run(() => document.querySelector(".about").offsetHeight), 0);
-  await swipe(p, [150, 30], [150, 330]); await p.see(".about.shown", "3 members"); await p.still(); await p.see(".chat");
   await swipe(p, [150, 30], [150, 330]); await p.gone(".chat"); await p.see(row, C);
   assert.equal(await p.run(() => document.querySelector(".main").style.transform), "");
 });
@@ -164,22 +162,20 @@ inBrowser("a finger holds a channel to move it; without holding, it scrolls", as
   assert.deepEqual(await order(), ["Announcements", "General"]); await p.see(".chat-title", C);
 });
 
-inBrowser("the top of a chat pulls down: it stretches, and then shows the profile", async (p) => {
+inBrowser("the name opens everything about the chat, right under it, and closes it again", async (p) => {
   await p.start("Bilal Khan"); await p.still();
-  const look = () => p.run(() => { const a = document.querySelector(".about"); return { height: Math.round(a.offsetHeight), seen: Number(getComputedStyle(a.firstChild).opacity), shown: a.matches(".shown") }; });
-  const mouse = (type, y, more) => p.cdp("Input.dispatchMouseEvent", { type, x: 700, y, button: "left", clickCount: 1, ...more }), pull = async (from, ...to) => { await mouse("mousePressed", from); for (const y of to) await mouse("mouseMoved", y, { buttons: 1 }); };
-  assert.deepEqual(await look(), { height: 0, seen: 0, shown: false });
-  await pull(30, 50, 65); assert.deepEqual(await look(), { height: 35, seen: 0, shown: false }, "only longer at first");
-  await mouse("mouseReleased", 65); await p.until(() => !document.querySelector(".about").offsetHeight);
-  await pull(30, 60, 135); assert.ok((await look()).seen > 0.8, "then there's the profile"); await mouse("mouseReleased", 135); await p.still();
-  await p.see(".about.shown", "@bilal"); await p.see(".about .about-button", "Full profile"); assert.equal(await p.run(() => document.querySelectorAll(".panel h2").length), 0, "letting go didn't press the title");
-  await new Promise((r) => setTimeout(r, 500)); await p.click(".about-button", "Full profile"); await p.see(".sheet", "Bilal Khan"); await p.key("Escape"); await p.gone(".sheet");
-  await p.click(".more-tools"); await p.see(".hub.shown"); await p.until(() => !document.querySelector(".about").offsetHeight); await p.click(".more-tools"); // one at a time
-  await p.still(); await p.click(".handle"); await p.see(".about.shown"); await p.still(); assert.equal(await p.run(() => document.querySelector(".handle").ariaExpanded), "true");
-  await pull(30, 10, -60); await mouse("mouseReleased", -60); await p.until(() => !document.querySelector(".about").offsetHeight);
+  const height = () => p.run(() => document.querySelector(".about").offsetHeight), closed = () => p.until(() => !document.querySelector(".about").offsetHeight);
+  const mouse = (type, y, more) => p.cdp("Input.dispatchMouseEvent", { type, x: 800, y, button: "left", clickCount: 1, ...more });
+  await mouse("mousePressed", 30); for (const y of [60, 200]) await mouse("mouseMoved", y, { buttons: 1 }); assert.equal(await height(), 0, "dragging does nothing"); await mouse("mouseReleased", 200);
+  await p.click(".chat-title"); await p.see(".about.shown", "Full profile"); await p.still(); await p.gone(".panel h2");
+  assert.equal(await p.run(() => document.querySelector(".chat-top").innerText.split("Bilal Khan").length), 2, "the name is there once");
+  await p.click(".about-button", "Full profile"); await p.see(".sheet", "Bilal Khan"); await p.key("Escape"); await p.gone(".sheet");
+  await p.click(".more-tools"); await p.see(".hub.shown"); await closed(); await p.still(); // one at a time
+  await p.click(".hub .tile-button", "Info"); await p.see(".about.shown"); await p.until(() => !document.querySelector(".hub.shown")); await p.still();
+  await p.click(".chat-title"); await closed(); await p.still();
   // It slides both ways, also once it has settled.
-  const slides = () => p.run(async () => { const a = document.querySelector(".about"), all = []; document.querySelector(".handle").click(); for (const end = performance.now() + 600; performance.now() < end;) { await new Promise(requestAnimationFrame); all.push(a.offsetHeight); } const top = Math.max(...all); return { between: all.filter((x) => x > 4 && x < top - 4).length, last: all.at(-1), top }; });
+  const slides = () => p.run(async () => { const a = document.querySelector(".about"), all = []; document.querySelector(".chat-title").click(); for (const end = performance.now() + 600; performance.now() < end;) { await new Promise(requestAnimationFrame); all.push(a.offsetHeight); } const top = Math.max(...all); return { between: all.filter((x) => x > 4 && x < top - 4).length, last: all.at(-1), top }; });
   const out = await slides(), back = await slides();
   assert.ok(out.between > 3 && out.last === out.top, JSON.stringify(out)); assert.ok(back.between > 3 && back.last === 0, JSON.stringify(back));
-  await p.open(C); await p.still(); await p.click(".handle"); await p.see(".about.shown .about-people", "Bilal"); await p.see(".about-button", "Invite");
+  await p.open(C); await p.still(); await p.click(".chat-title"); await p.see(".about.shown .about-people", "Bilal"); await p.see(".about-button", "Leave gang");
 });

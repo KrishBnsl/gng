@@ -99,11 +99,12 @@ inBrowser("joining with a code", async (p) => {
 
 inBrowser("chat info: members, muting, leaving", async (p) => {
   await p.start(C);
-  await p.click(".chat-title");
-  await p.see(".panel h4", "3 members");
-  await p.see(".panel .person", "Asha RaoAdmin");
-  await p.click(".panel .list-item", "Mute"); await p.click(".menu button", "For 8 hours");
-  await p.see(".panel .list-item", "Unmute");
+  await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
+  await p.see(".chat-title", "3 members"); await p.gone(".about", "Chai Club"); // the bar says it already
+  await p.gone(".panel h2");
+  await p.see(".about-person", "AshaAdmin");
+  await p.click(".about-button", "Mute"); await p.click(".menu button", "For 8 hours");
+  await p.see(".about-button", "Unmute");
   const until = await p.run((c) => T.server.table("group_members").find((m) => m.group_id === T.chat(c).id && m.user_id === "me-id").muted_until, C);
   assert.ok(Math.abs(new Date(until) - Date.now() - 8 * 3600_000) < 60_000);
   await p.open("Bilal Khan");
@@ -111,22 +112,21 @@ inBrowser("chat info: members, muting, leaving", async (p) => {
   await p.says("Asha", "quiet");
   await p.see(".chat-row .badge.quiet");
   assert.equal(await p.run(() => document.title), title, "muted chats don't count");
-  await p.open(C);
-  await p.click(".panel .list-item", "Unmute");
-  await p.see(".panel .list-item", "Mute");
-  await p.click(".panel .list-item", "Leave gang");
+  await p.open(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
+  await p.click(".about-button", "Unmute");
+  await p.see(".about-button", "Mute");
+  await p.click(".about-button", "Leave gang");
   await p.click(".sheet .danger", "Leave");
   await p.gone(".chat-row", C);
-  await p.gone(".panel");
 });
 
 inBrowser("checking a friend's safety code, and messaging from the member list", async (p) => {
   await p.start(C);
   await p.tool("Chat info");
-  await p.click(".panel .person", "Asha Rao");
+  await p.click(".about-person", "Asha");
   await p.click(".sheet .reach button", "Message");
   await p.see(".chat-title", "Asha Rao");
-  await p.click(".panel .list-item", "Verify encryption");
+  await p.click(".chat-title"); await p.see(".about.shown"); await p.still(); await p.click(".about-button", "Verify encryption");
   await p.see(".sheet .code");
   assert.equal(await p.text(".sheet .code"), await p.run(async () => (await T.friend("Asha Rao")).safetyCode("me-id")));
 });
@@ -208,7 +208,7 @@ inBrowser("notifications: only when away, not for muted chats unless you're tagg
   await p.until(() => shown.length === 1);
   assert.deepEqual(await p.run(() => shown[0]), [C, "Asha: are you there"]);
   await p.run(() => T.hide(false));
-  await p.open(C); await p.click(".chat-title"); await p.click(".panel .list-item", "Mute"); await p.click(".menu button", "For a week"); await p.see(".panel", "Unmute");
+  await p.open(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still(); await p.click(".about-button", "Mute"); await p.click(".menu button", "For a week"); await p.see(".about-button", "Unmute");
   await p.run(() => T.hide(true));
   await p.says("Asha", "shh");
   await p.run(async (c) => { await T.people.say(await T.friend("Asha Rao"), T.chat(c), { t: "text", text: "@Me Myself!", mentions: ["me-id"] }); }, C);

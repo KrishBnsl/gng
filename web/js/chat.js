@@ -3,7 +3,8 @@ import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, ic
 import * as f from "./format.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
-import { aboutChat, arrange, gestures, hubTiles, narrow } from "./tide.js";
+import { aboutChat } from "./gang.js";
+import { arrange, gestures, hubTiles, narrow } from "./tide.js";
 import { viewPhoto } from "./viewer.js";
 import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
@@ -43,7 +44,7 @@ export class Chat {
   // --- building the screen ------------------------------------------------------------------------
 
   build() {
-    this.title = h("button.chat-title", { type: "button", onclick: () => this.app.togglePanel() });
+    this.title = h("button.chat-title", { type: "button", ariaExpanded: "false", onclick: () => this.toggleAbout() });
     this.bar = h("div");
     this.list = h("div.messages", { role: "log", ariaLabel: "Messages" });
     this.scroller = h("div.scroller", { onscroll: () => this.onScroll() }, this.list);
@@ -56,10 +57,9 @@ export class Chat {
     this.moreButton = iconButton("add", "Plans, map and notes", () => this.toggleHub(), "more-tools");
     this.moreButton.ariaExpanded = "false";
     this.about = h("section.about", { ariaLabel: "Profile" }, h("div"));
-    this.handle = h("button.handle", { type: "button", ariaLabel: "Profile", ariaExpanded: "false", title: "Pull down for the profile", onclick: () => this.toggleAbout() });
-    const top = h("div.chat-top", h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
+    const top = h("div.chat-top", h("i.handle", { ariaHidden: "true" }), h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
         this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
-        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub, this.about, this.handle);
+        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub, this.about);
     this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
     gestures(this, top, this.scroller);
     arrange(this.strip, (ids) => this.app.orderTabs(this.app.gangOf(this.conv).id, ids), () => this.renderChannels());
@@ -134,7 +134,14 @@ export class Chat {
     if (could !== this.canSend) { this.renderCall(); this.renderComposer(); }
   }
 
-  fillAbout() { this.about.firstChild.replaceChildren(...aboutChat(this).filter(Boolean)); }
+  fillAbout() {
+    const now = h("div", aboutChat(this));
+    if (now.isEqualNode(this.about.firstChild)) return; // nothing new: leave it under the finger
+    const all = () => [...this.about.querySelectorAll("button")], at = all().indexOf(document.activeElement), top = this.about.firstChild.scrollTop;
+    this.about.firstChild.replaceChildren(...now.childNodes);
+    this.about.firstChild.scrollTop = top;
+    if (at >= 0) all()[at]?.focus(); // redrawn while the keyboard was on it
+  }
   toggleAbout(open = !this.about.classList.contains("shown")) {
     const el = this.about, now = el.offsetHeight;
     if (open) { this.toggleHub(false); this.fillAbout(); }
@@ -142,8 +149,9 @@ export class Chat {
     const full = el.firstChild.offsetHeight, to = open ? full : 0; // measured both ways: that's what makes the change start from where it is now
     el.classList.toggle("shown", open);
     el.style.height = to + "px";
-    this.handle.ariaExpanded = String(open);
+    this.title.ariaExpanded = String(open);
     clearTimeout(this.aboutTimer);
+    if (open) attempt(() => this.refreshAccess()); // roles and rules may have changed since
     if (open) this.aboutTimer = setTimeout(() => { el.style.height = "auto"; }, 450); // then as tall as what's in it
   }
   toggleHub(open = !this.hub.classList.contains("shown")) {
@@ -285,7 +293,7 @@ export class Chat {
     this.renderTyping();
     if (stick || m.userId === this.be.me) this.toBottom();
     this.markSeen();
-    if (m.kind === "system") this.be.members(this.id).then((x) => { this.members = x; this.renderTitle(); this.app.refreshPanel(); }).catch(() => {});
+    if (m.kind === "system") this.be.members(this.id).then((x) => { this.members = x; this.renderTitle(); }).catch(() => {});
   }
   onChanged(m) {
     if (this.messages.some((x) => x.id === m.id)) { this.merge([m]); this.render(); }
