@@ -2,11 +2,50 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>gng</title>
-  <meta http-equiv="refresh" content="0; url=https://github.com/KrishBnsl/gng/releases/latest">
+  <meta name="description" content="End-to-end encrypted chats for you and your gang, on the web and Android.">
+  <!-- This page holds people's keys: nothing may run here except our own files. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: blob: data:; media-src blob:; connect-src 'self' https: wss: blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/app.css">
+  <script defer src="vendor/supabase.js"></script>
+  <script type="module" src="js/main.js"></script>
 </head>
-<body style="font-family: system-ui, sans-serif; padding: 16px;">
-  <a href="https://github.com/KrishBnsl/gng/releases/latest">Get gng for Android</a>
+<body>
+  <div id="app"><noscript>gng needs JavaScript.</noscript></div>
+
+  <template id="welcome">
+    <main class="welcome">
+      <section class="pitch">
+        <div class="brand"><svg class="mark" viewBox="24 20 60 68" aria-hidden="true"><path d="M68,32V68A12,12 0,0 1,45.6 74" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><circle cx="54" cy="48" r="18" fill="currentColor"/><circle class="dot" cx="42.5" cy="48" r="3.2"/><circle class="dot" cx="49.5" cy="48" r="3.8"/><circle class="dot" cx="56.5" cy="48" r="3.2"/></svg>gng</div>
+        <h1>Your gang's chat, now in the browser</h1>
+        <p>Messages, voice notes, polls and plans. End-to-end encrypted, and in sync with gng on your phone.</p>
+        <div class="talk" aria-hidden="true">
+          <p>anyone free after OS lab?</p>
+          <p class="me">yes please, finishing the lab</p>
+          <p>also it's my birthday so someone is paying <b>😂 2</b></p>
+          <p class="me">happy birthday!! chai on me</p>
+        </div>
+      </section>
+      <section class="door">
+        <form>
+          <h2>Log in</h2>
+          <label class="field"><span>Email</span><input type="email" name="email" id="email" autocomplete="email" required></label>
+          <label class="field"><span>Password</span><input type="password" name="password" id="password" minlength="6" required></label>
+          <p class="error" role="alert"></p>
+          <button class="primary" type="submit">Log in</button>
+          <button class="text swap" type="button">Create an account</button>
+          <hr>
+          <button class="tonal demo" type="button">Try the demo</button>
+          <a class="get" href="https://github.com/KrishBnsl/gng/releases/latest">Get gng for Android</a>
+        </form>
+      </section>
+    </main>
+  </template>
 </body>
 </html>

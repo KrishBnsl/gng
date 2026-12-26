@@ -3,6 +3,7 @@
 A private hangout app for our DTU friend group. It's like Discord, but it knows where lunch is.
 
 - **Chat**: end-to-end encrypted group chat with replies, tapbacks, photos, files, voice notes, polls, pinned messages, search, WhatsApp stickers, iMessage-style Delivered / Read, and plans, exams and notes that post themselves
+- **In the browser**: the same chats on a computer, linked to your phone with a QR code
 - **DMs**: encrypted one-to-one chats with anyone you share a gang with, right in the home list next to your gangs
 - **Calls**: voice and video, one-to-one or with the gang
 - **Notifications**: push notifications you can switch off or mute per chat, with reply from the notification; reminders before plans you're in on and the evening before exams
@@ -47,6 +48,7 @@ Android (Kotlin + Jetpack Compose) on a Supabase backend. Multiple gangs with gr
 ```
 app/        Android app (Compose UI, encryption, calls, push, Supabase repositories, location check-ins)
 core/       Pure Kotlin logic with unit tests (zones, timetables, birthdays, exams, polls, search)
-supabase/   Database schema, security policies, RPCs, triggers (migrations 0001 to 0014), and the `push` Edge Function
+supabase/   Database schema, security policies, RPCs, triggers (migrations 0001 to 0015), and the `push` Edge Function
+web/        gng in the browser, and the invite page (published to GitHub Pages)
 tools/      Icon and palette generators for the design system
 ```

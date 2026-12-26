@@ -1,6 +1,6 @@
-name: Invite page
+name: Website
 
-# Publishes web/ (the page invite links and QR codes open) to GitHub Pages.
+# Publishes web/ (gng in the browser, and the page invite links and QR codes open) to GitHub Pages.
 on:
   push:
     branches: [main]
@@ -17,13 +17,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    uses: ./.github/workflows/web-tests.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      # The same two secrets the Android build uses. Both are public by design: they end up in the app too.
+      - name: Connect it to Supabase
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          node -e '
+            const { SUPABASE_URL = "", SUPABASE_ANON_KEY = "" } = process.env;
+            if (!SUPABASE_URL || !SUPABASE_ANON_KEY) console.log("::warning::No Supabase secrets: only the demo will work");
+            require("fs").writeFileSync("web/js/config.js",
+              `export const SUPABASE_URL = ${JSON.stringify(SUPABASE_URL)};\nexport const SUPABASE_ANON_KEY = ${JSON.stringify(SUPABASE_ANON_KEY)};\n`);
+          '
+          rm -r web/test
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

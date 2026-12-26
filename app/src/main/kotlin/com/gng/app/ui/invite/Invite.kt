@@ -128,11 +128,17 @@ private fun copy(context: Context, code: String) {
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("gng code", code))
 }
 
+/** The invite code in a scanned QR code, or null if cancelled. Throws with a readable message otherwise. */
+suspend fun scanInvite(context: Context): String? {
+    val text = scanQr(context, "Couldn't open the scanner. Type the code instead.") ?: return null
+    return InviteCodes.fromScan(text) ?: throw IllegalStateException("That QR code isn't a gng invite")
+}
+
 /**
  * Opens Google's QR scanner (part of Play services: no camera permission, nothing to install) and
- * returns the invite code it read, or null if cancelled. Throws with a readable message otherwise.
+ * returns what it read, or null if cancelled. Throws [unavailable] if it can't open.
  */
-suspend fun scanInvite(context: Context): String? {
+suspend fun scanQr(context: Context, unavailable: String): String? {
     val scanner = GmsBarcodeScanning.getClient(
         context,
         GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).enableAutoZoom().build(),
@@ -141,9 +147,9 @@ suspend fun scanInvite(context: Context): String? {
         scanner.startScan().await()
     } catch (e: Exception) {
         if (e is kotlinx.coroutines.CancellationException || e.message?.contains("cancel", ignoreCase = true) == true) return null
-        throw IllegalStateException("Couldn't open the scanner. Type the code instead.")
+        throw IllegalStateException(unavailable)
     }
-    return InviteCodes.fromScan(result.rawValue.orEmpty()) ?: throw IllegalStateException("That QR code isn't a gng invite")
+    return result.rawValue.orEmpty()
 }
 
 /** "Join Hostel H4 Maggi Club? 12 members" before actually joining, from a scan or a link. */

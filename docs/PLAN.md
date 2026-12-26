@@ -55,6 +55,11 @@ Spots ("zones") are pinned by the gang itself: stand at the Library, tap **📌 
   current keys; if not (someone joined, left or got a new phone) it publishes a new epoch (`publish_epoch()`).
   So people who leave can't read what comes next. Older keys are re-wrapped by other members' phones for people who
   join later or get a new phone: new gang members can read the last 100 messages from before they joined (migration `0008`).
+* **Browsers** use the phone's identity key. The browser shows a QR code with a throwaway public key; the phone wraps its
+  own key for it (HPKE) and passes it through `web_links`. A browser never publishes a key for an account that already has
+  one, because that would lock the phone out. It stores the key as a non-extractable `CryptoKey`; decrypted messages stay
+  in memory only. Someone who has never used the app gets a key made in the browser. Linked browsers can't be removed one
+  by one from the phone: logging out there removes the key, and a new key (reinstalling the app) cuts them all off.
 * Attachments get their own random key, are encrypted before upload to the private `chat-media` bucket,
   and the key travels inside the encrypted message. The phone checks a SHA-256 before showing a download.
 * **What the server does see** (metadata): who is in which conversation, who sent a message and when, its size,
@@ -179,6 +184,8 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - [x] Voice notes: hold or tap to record, waveform, 1x / 1.5x / 2x
 - [x] Polls with one or several answers; votes are encrypted
 - [x] Pinned messages (up to 3 per chat) and search inside a chat (on the phone, since the server can't read messages)
+- [x] gng in the browser (`web/`): chats, DMs, voice notes, polls, pins, search, plans and exams. Calls, the map, timetables,
+  sticker sending and the notes stack are only in the app
 - [x] Reminders 30 minutes before plans and the evening before exams (`pg_cron`)
 
 ## 6. Roadmap

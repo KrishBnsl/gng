@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Join a gang on gng</title>
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
   <meta name="description" content="You've been invited to a gang on gng.">
   <meta name="robots" content="noindex">
   <style>
@@ -29,6 +30,7 @@
     <div class="code" id="code">······</div>
     <a class="button primary" id="open" href="#">Open in gng</a>
     <a class="button secondary" href="https://github.com/KrishBnsl/gng/releases/latest">Get gng for Android</a>
+    <a class="button secondary" id="web" href="../">Use gng in this browser</a>
     <small>No app yet? Install it, then come back to this link, or enter the code in gng › Join a gang.</small>
   </main>
   <script>
@@ -37,6 +39,7 @@
     var open = document.getElementById("open");
     if (code.length === 6) {
       document.getElementById("code").textContent = code;
+      document.getElementById("web").href = "../?join=" + code;
       var fallback = encodeURIComponent("https://github.com/KrishBnsl/gng/releases/latest");
       var intent = "intent://join/" + code + "#Intent;scheme=gng;package=com.gng.app;S.browser_fallback_url=" + fallback + ";end";
       open.href = /Android/i.test(navigator.userAgent) ? intent : "gng://join/" + code;

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.widget.Toast
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.gng.app.update.AutoUpdate
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,9 +56,12 @@ import com.gng.app.ui.components.Choice
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.components.SectionHeader
 import com.gng.app.ui.components.SegmentedChoice
+import com.gng.app.ui.friendly
 import com.gng.app.ui.icons.GngIcons
+import com.gng.app.ui.invite.scanQr
 import com.gng.app.ui.theme.DynamicColorSupported
 import com.gng.app.ui.theme.Accent
+import com.gng.core.LinkCodes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
@@ -88,6 +93,32 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
         restrictions = DeliveryRestrictions.of(context)
         onPauseOrDispose {}
     }
+    // The key of a browser that was just scanned, waiting for a yes.
+    var linkCode by remember { mutableStateOf<String?>(null) }
+    linkCode?.let { code ->
+        AlertDialog(
+            onDismissRequest = { linkCode = null },
+            icon = { GngIcon(GngIcons.Computer, null) },
+            title = { Text("Link this browser?") },
+            text = {
+                Text(
+                    "It will be able to read and send your messages until you log out there. " +
+                        "Only continue if you opened gng in that browser yourself. If someone sent you this code, cancel.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    linkCode = null
+                    scope.launch {
+                        val message = runCatching { c.e2ee.linkBrowser(code, me.id) }
+                            .fold({ "Linked. Your chats are opening in the browser." }, { it.friendly() })
+                        Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    }
+                }) { Text("Link") }
+            },
+            dismissButton = { TextButton(onClick = { linkCode = null }) { Text("Cancel") } },
+        )
+    }
     SettingsContent(
         privacy = PrivacySettings(
             pushAvailable = c.push.available, push = push, previews = previews, readReceipts = receipts,
@@ -111,6 +142,14 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
         onTheme = { scope.launch { c.settings.setTheme(it) } },
         onAccent = { scope.launch { c.settings.setAccent(it.name) } },
         onEditProfile = onEditProfile, onTimetable = onTimetable, onBack = onBack,
+        onLinkBrowser = {
+            scope.launch {
+                runCatching {
+                    val text = scanQr(context, "Couldn't open the scanner") ?: return@launch
+                    linkCode = LinkCodes.publicKey(text) ?: error("That isn't the code from gng in a browser")
+                }.onFailure { Toast.makeText(context, it.friendly(), Toast.LENGTH_LONG).show() }
+            }
+        },
         onLogout = {
             scope.launch {
                 // Stop sharing before logging out so nobody sees a stale spot,
@@ -143,6 +182,7 @@ fun SettingsContent(
     autoUpdate: Boolean = true,
     onAutoUpdate: (Boolean) -> Unit = {},
     privacy: PrivacySettings = PrivacySettings(),
+    onLinkBrowser: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     Scaffold(
@@ -269,6 +309,14 @@ fun SettingsContent(
                 headlineContent = { Text("My classes") },
                 supportingContent = { Text("Your gang uses this to find lunch slots that work for everyone") },
                 trailingContent = { GngIcon(GngIcons.ChevronRight, null, tint = scheme.onSurfaceVariant) },
+            )
+            ListItem(
+                modifier = Modifier.clickable(onClick = onLinkBrowser),
+                colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                leadingContent = { GngIcon(GngIcons.Computer, null) },
+                headlineContent = { Text("Link a browser") },
+                supportingContent = { Text("Use gng on a computer: open krishbnsl.github.io/gng, log in, and scan the code") },
+                trailingContent = { GngIcon(GngIcons.QrCodeScanner, null, tint = scheme.onSurfaceVariant) },
             )
             ListItem(
                 modifier = Modifier.clickable(onClick = onLogout),
