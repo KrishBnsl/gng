@@ -16,7 +16,12 @@ import com.gng.app.data.ExtraEvent
 import com.gng.app.data.LiveEvent
 import com.gng.app.data.MediaRef
 import com.gng.app.data.Payload
+import com.gng.app.data.LinkInfo
+import com.gng.app.data.OnceInfo
+import com.gng.core.LinkPreviews
+import com.gng.app.data.OnceState
 import com.gng.app.data.PollInfo
+import com.gng.app.data.onceDone
 import com.gng.app.data.PollVoteRow
 import com.gng.app.data.ReadState
 import com.gng.app.data.SendState
@@ -43,9 +48,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
-
-/** A photo from the camera that couldn't be uploaded. There's no other copy, so it's kept to try again. */
-class UnsentPhoto(val file: File, val payload: Payload)
 
 /** What the little line under your latest message says, iMessage style. */
 data class Receipt(val label: String, val failed: Boolean = false)
@@ -74,8 +76,6 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     var reachedStart by mutableStateOf(false)
         private set
     var uploads by mutableIntStateOf(0)
-        private set
-    var unsentPhotos by mutableStateOf<List<UnsentPhoto>>(emptyList())
         private set
     /** A message request someone sent me: I can read it, and accept or decline. */
     var incomingRequest by mutableStateOf(ctx.group.isRequestFor(myId))
@@ -260,6 +260,62 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     private suspend fun refreshVotes(since: Long = messages.firstOrNull { it.id > 0 }?.id ?: 0) {
         // Separate from the main sync: a server without polls yet must not hold up messages.
         runCatching { c.chat.syncVotes(groupId, since, myId) }.onSuccess { if (votesInFlight == 0) votes = it }
+        clearOpened()
+    }
+
+    // --- view-once photos: opening one is a vote for option 0 --------------------------------
+
+    fun onceState(m: ChatMessage) = com.gng.app.data.onceState(m, myId, ctx.members.keys, votes[m.id].orEmpty().keys)
+
+    /** The photo, if I haven't opened it yet. It's marked as opened before it's shown, so there's no second look. */
+    suspend fun openOnce(m: ChatMessage): ByteArray? {
+        val once = m.payload.once ?: return null
+        onceShowing?.let { (id, bytes) -> if (id == m.id) return bytes } // the phone was turned while it's open
+        if (onceState(m) != OnceState.Ready) return null
+        return runCatching {
+            val bytes = c.media.bytesOnce(once.media)
+            c.chat.vote(groupId, m.id, myId, listOf(0))
+            showVote(m.id, myId, listOf(0))
+            onceShowing = m.id to bytes
+            bytes
+        }.onFailure { error = it.friendly() }.getOrNull()
+    }
+
+    private var onceShowing: Pair<Long, ByteArray>? = null
+    fun closeOnce() { onceShowing = null }
+
+    private fun clearOpened() = viewModelScope.launch {
+        messages.filter { it.userId == myId && !it.isPending && it.payload.once != null && onceDone(it, ctx.members.keys, votes[it.id].orEmpty().keys) }
+            .forEach { runCatching { c.chat.clearOnce(it) } }
+    }
+
+    /** The camera's own file, once it's sent or not wanted. Photos from the gallery aren't ours to delete. */
+    fun discardShot(uri: Uri) {
+        if (uri.authority == "${c.appContext.packageName}.fileprovider") runCatching { c.appContext.contentResolver.delete(uri, null, null) }
+    }
+
+    /** A photo that couldn't be sent. One from the camera exists nowhere else, so it's shown again to retry. */
+    data class UnsentPhoto(val uri: Uri, val caption: String, val once: Boolean)
+    var unsentPhoto by mutableStateOf<UnsentPhoto?>(null)
+
+    /** One photo from the camera or gallery, after looking at it. */
+    fun sendPhoto(uri: Uri, caption: String, once: Boolean) {
+        val answering = replyTo
+        val base = withReply(Payload("image"))
+        upload {
+            runCatching { photoPayload(base, uri, caption, once) }
+                .onSuccess { discardShot(uri) }
+                .onFailure { if (replyTo == null) replyTo = answering; unsentPhoto = UnsentPhoto(uri, caption, once) }
+                .getOrThrow()
+        }
+    }
+
+    private suspend fun photoPayload(base: Payload, uri: Uri, caption: String, once: Boolean): Payload {
+        val image = c.media.prepareImage(c.media.read(uri).bytes)
+        val ref = c.media.upload(groupId, image.bytes, "image/jpeg", "photo.jpg", image.width, image.height, image.thumb.takeUnless { once })
+        if (!once) return base.copy(media = ref, text = caption.ifBlank { null })
+        c.media.forget(ref)
+        return base.copy(t = "text", text = OnceInfo.FALLBACK, once = OnceInfo(ref, caption.ifBlank { null }))
     }
 
     private suspend fun onVote(row: PollVoteRow) {
@@ -267,6 +323,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         if (row.userId == myId && votesInFlight > 0) return
         val picks = c.chat.applyVote(row, myId) ?: return
         showVote(row.messageId, row.userId, picks)
+        if (messages.any { it.id == row.messageId && it.payload.once != null }) clearOpened()
     }
 
     private fun showVote(messageId: Long, userId: String, picks: List<Int>) {
@@ -415,7 +472,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                 merge(older)
                 older.firstOrNull()?.let {
                     reactions = c.chat.syncReactions(groupId, it.id, myId)
-                    if (older.any { m -> m.payload.poll != null }) refreshVotes(it.id)
+                    if (older.any { m -> m.payload.poll != null || m.payload.once != null }) refreshVotes(it.id)
                 }
             }
         }
@@ -454,6 +511,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
     /** The composer changed: tell the others you're typing (at most every few seconds), and keep the draft. */
     fun onDraftChanged(text: String) {
+        findLink(text)
         val now = System.currentTimeMillis()
         if (text.isNotBlank() && now - lastPing > TYPING_PING_MS && editing == null) {
             lastPing = now
@@ -466,7 +524,38 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
+    // --- link previews ------------------------------------------------------------------
+
+    /** The page behind the first link you're writing. Goes along with the message, unless you take it out. */
+    var link by mutableStateOf<LinkInfo?>(null)
+        private set
+    private var linkJob: Job? = null
+    private var linkRemoved: String? = null
+
+    private fun findLink(text: String) {
+        val url = if (editing == null) LinkPreviews.first(text) else null
+        if (url == null) linkRemoved = null
+        if (url != null && url == link?.url) return
+        linkJob?.cancel()
+        link = null
+        if (url == null || url == linkRemoved) return
+        linkJob = viewModelScope.launch {
+            delay(600) // still typing the address
+            if (c.settings.linkPreviews.first()) link = c.links.find(url)
+        }
+    }
+
+    fun removeLink() {
+        linkRemoved = link?.url
+        link = null
+    }
+
     // --- sending ----------------------------------------------------------------------
+
+    fun forward(m: ChatMessage, to: List<String>) {
+        // The container's scope: it carries on if you leave this chat.
+        c.outbox.forward(m, to) { error = it }
+    }
 
     /** [tagged]: people picked from the @ list; only those still named in the text are kept. */
     fun sendText(text: String, tagged: Collection<String> = emptyList()) {
@@ -496,13 +585,13 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             }
             return
         }
-        send(withReply(Payload("text", text = body, mentions = all, all = everyone.takeIf { it })))
+        send(withReply(Payload("text", text = body, mentions = all, all = everyone.takeIf { it }, link = link?.takeIf { it.url == LinkPreviews.first(body) && body.length < 6_000 })))
     }
 
     // --- edit & delete ----------------------------------------------------------------
 
     /** Your own text messages, for 15 minutes (the server enforces this too). */
-    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" && m.payload.poll == null && m.payload.gif == null &&
+    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" && m.payload.poll == null && m.payload.gif == null && m.payload.once == null &&
         m.createdAt.isAfter(Instant.now().minusSeconds(EDIT_WINDOW_S - 15))
 
     /** Your own messages, for 2 days. */
@@ -545,65 +634,17 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         // Several photos at once: only the first one is the reply.
         val base = if (i == 0) withReply(Payload("image")) else Payload("image")
         upload {
+            if (context.contentResolver.getType(uri)?.startsWith("video/") == true) return@upload c.outbox.attachment(groupId, uri, base)
             val picked = c.media.read(uri)
             val image = c.media.prepareImage(picked.bytes)
             base.copy(media = c.media.upload(groupId, image.bytes, "image/jpeg", picked.name, image.width, image.height, image.thumb))
         }
     }
 
-    // --- the camera ---------------------------------------------------------------------
-
-    /** An empty file for the camera app to fill, and its address. */
-    fun newPhoto(): Pair<String, Uri> = c.media.captured.next().let { it.name to c.media.cameraUri(it) }
-
-    /** Back from the camera: sends the picture called [name], if one was [taken]. */
-    fun onPhotoTaken(name: String, taken: Boolean) {
-        val file = if (taken) c.media.captured.taken(name) else null
-        if (file == null) {
-            c.media.captured.discard(name)
-            if (taken) error = "The camera didn't save the photo"
-            return
-        }
-        sendPhoto(UnsentPhoto(file, withReply(Payload("image"))))
-    }
-
-    private fun sendPhoto(photo: UnsentPhoto) {
-        uploads++
-        viewModelScope.launch {
-            runCatching {
-                val image = c.media.prepareImage(withContext(Dispatchers.IO) { photo.file.readBytes() })
-                photo.payload.copy(media = c.media.upload(groupId, image.bytes, "image/jpeg", null, image.width, image.height, image.thumb))
-            }.onSuccess {
-                photo.file.delete()
-                send(it)
-            }.onFailure {
-                error = it.friendly()
-                unsentPhotos = unsentPhotos + photo
-            }
-            uploads--
-        }
-    }
-
-    fun retryPhoto(photo: UnsentPhoto) {
-        unsentPhotos = unsentPhotos - photo
-        sendPhoto(photo)
-    }
-
-    fun discardPhoto(photo: UnsentPhoto) {
-        unsentPhotos = unsentPhotos - photo
-        photo.file.delete()
-    }
-
     fun sendFile(uri: Uri) {
         val base = withReply(Payload("file"))
         upload {
-            val picked = c.media.read(uri)
-            if (picked.mime.startsWith("image/") && !picked.mime.contains("gif")) {
-                val image = c.media.prepareImage(picked.bytes)
-                base.copy(t = "image", media = c.media.upload(groupId, image.bytes, "image/jpeg", picked.name, image.width, image.height, image.thumb))
-            } else {
-                base.copy(media = c.media.upload(groupId, picked.bytes, picked.mime, picked.name))
-            }
+            c.outbox.attachment(groupId, uri, base)
         }
     }
 
@@ -611,6 +652,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     fun sendSticker(file: File) {
         val base = withReply(Payload("sticker"))
         upload { base.copy(media = c.media.uploadSticker(groupId, file.readBytes())) }
+        viewModelScope.launch { c.stickers.used(file) }
     }
 
     /** A GIF or sticker found on GIPHY. */
@@ -857,7 +899,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
     fun saveSticker(ref: MediaRef) = viewModelScope.launch {
         runCatching { c.stickers.saveReceived(c.media.file(ref)) }
-            .onSuccess { if (!it) error = "Already in your stickers" }
+            .onSuccess { error = if (it) "Saved to your stickers" else "Already in your stickers" }
             .onFailure { error = it.friendly() }
     }
 

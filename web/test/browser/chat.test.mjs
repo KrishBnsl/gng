@@ -166,16 +166,16 @@ inBrowser("the menu only offers what's allowed", async (p) => {
   await p.write("mine");
   await p.see(".when", "Sent");
   await more(p, "mine");
-  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Reply", "Copy text", "Pin", "Edit", "Who's read it", "Delete for me", "Delete for everyone"]);
+  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Reply", "Forward", "Copy text", "Pin", "Edit", "Who's read it", "Delete for me", "Delete for everyone"]);
   await p.key("Escape");
   await more(p, "welcome everyone");
-  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Reply", "Copy text", "Pin", "Delete for me"]);
+  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Reply", "Forward", "Copy text", "Pin", "Delete for me"]);
   await p.key("Escape");
   // Too old to change for others.
   await p.run((c) => { T.server.table("messages").filter((m) => m.user_id === "me-id").forEach((m) => { m.created_at = new Date(Date.now() - 3 * 86400_000).toISOString(); }); }, C);
   await p.reload(); await p.see(".chat-title", C);
   await more(p, "mine");
-  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Reply", "Copy text", "Pin", "Who's read it", "Delete for me"]);
+  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Reply", "Forward", "Copy text", "Pin", "Who's read it", "Delete for me"]);
 });
 
 inBrowser("deleting for everyone, and only for me", async (p) => {
@@ -444,5 +444,5 @@ inBrowser("in an admins-only gang, members can read but not write", async (p) =>
   await p.see(".composer .note", "Only admins");
   await p.gone(".composer textarea");
   await more(p, "welcome everyone");
-  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Copy text", "Delete for me"]);
+  assert.deepEqual(await p.texts(".menu [role=menuitem]"), ["Forward", "Copy text", "Delete for me"]);
 });

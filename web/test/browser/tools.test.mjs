@@ -151,3 +151,29 @@ inBrowser("on an iPhone, holding a chat opens its options instead of the chat", 
   assert.equal(await p.run(() => location.hash), "");
   await p.click(".menu button", "Pin to top"); await p.see(".chat-row [aria-label=Pinned]");
 });
+
+inBrowser("today's class above the chats, and one tap to say I went", async (p) => {
+  await p.start();
+  await p.gone(".today");
+  await p.run(async () => { // whatever the time is, a class that has started today
+    const { campusNow } = await import("./js/format.js"), now = campusNow();
+    T.server.write("timetable_slots", { user_id: "me-id", day: now.day, starts: "00:00:00", ends: "23:59:59", subject: "Networks", room: "SPS-9" }, "me-id");
+  });
+  await p.reload();
+  await p.see(".today", "Networks · SPS-9"); await p.see(".today", "Now, until 11:59pm"); await p.see(".today", "Went to Networks at 12am?");
+  await p.click(".today button", "Yes"); await p.gone(".today button", "Yes"); await p.see(".today", "Networks");
+  assert.deepEqual(await p.run(() => T.server.table("attendance").map((m) => [m.user_id, m.subject, m.status])), [["me-id", "Networks", "went"]]);
+});
+
+inBrowser("the camera button in the message box, and switching cameras there", async (p) => {
+  await p.start(C);
+  await p.click(".composer [aria-label='Take a photo']"); await p.see(".viewfinder");
+  const id = () => p.run(() => document.querySelector(".viewfinder").srcObject?.getVideoTracks()[0].getSettings().deviceId);
+  await p.until(() => document.querySelector(".viewfinder").videoWidth > 0);
+  const before = await id();
+  await p.click(".sheet [aria-label='Other camera']");
+  await p.until((old) => { const t = document.querySelector(".viewfinder").srcObject?.getVideoTracks()[0]; return t?.readyState === "live" && t.getSettings().deviceId !== old; }, before);
+  await p.click(".sheet [aria-label='Take photo']"); await p.click(".sheet .primary", "Send"); await p.see(".bubble.mine.image img:not(.loading)");
+  await p.size(400, 800, true);
+  await p.see("[aria-label='Take a photo']"); await p.type("hey", ".composer textarea"); await p.gone("[aria-label='Take a photo']");
+});

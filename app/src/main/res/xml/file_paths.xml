@@ -5,6 +5,4 @@
     <cache-path name="updates" path="updates/" />
     <!-- Decrypted attachments handed to other apps ("Open with…"). -->
     <cache-path name="shared" path="shared/" />
-    <!-- Where the camera app puts a picture taken for a chat. -->
-    <cache-path name="camera" path="camera/" />
 </paths>

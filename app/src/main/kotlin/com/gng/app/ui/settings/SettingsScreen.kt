@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,8 @@ import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.invite.scanQr
 import com.gng.app.ui.theme.DynamicColorSupported
 import com.gng.app.ui.theme.Accent
+import com.gng.app.crypto.BackupState
+import com.gng.app.ui.backup.BackupSheet
 import com.gng.core.LinkCodes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,6 +86,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
     val updateState by updates.state.collectAsStateWithLifecycle()
     val push by c.settings.push.collectAsStateWithLifecycle(true)
     val previews by c.settings.previews.collectAsStateWithLifecycle(true)
+    val linkPreviews by c.settings.linkPreviews.collectAsStateWithLifecycle(true)
     val receipts by c.settings.readReceipts.collectAsStateWithLifecycle(true)
     val reminders by c.settings.reminders.collectAsStateWithLifecycle(true)
     val autoUpdate by c.settings.autoUpdate.collectAsStateWithLifecycle(true)
@@ -120,7 +124,12 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
             dismissButton = { TextButton(onClick = { linkCode = null }) { Text("Cancel") } },
         )
     }
+    var backup by remember { mutableStateOf<BackupState?>(null) }
+    var showBackup by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { backup = runCatching { c.backup.state() }.getOrNull() }
+    if (showBackup) BackupSheet(me.id, backup ?: BackupState.Off, onChanged = { backup = it }, onDismiss = { showBackup = false })
     SettingsContent(
+        backup = backup, onBackup = { showBackup = true },
         privacy = PrivacySettings(
             pushAvailable = c.push.available, push = push, previews = previews, readReceipts = receipts,
             batteryRestricted = restrictions.battery, fullScreenBlocked = restrictions.fullScreen,
@@ -128,6 +137,8 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
             onFixFullScreen = { DeliveryRestrictions.fixFullScreen(context) },
             onPush = { scope.launch { c.settings.setPush(it) } },
             onPreviews = { scope.launch { c.settings.setPreviews(it) } },
+            linkPreviews = linkPreviews,
+            onLinkPreviews = { scope.launch { c.settings.setLinkPreviews(it) } },
             reminders = reminders,
             onReminders = { scope.launch { c.settings.setReminders(it) } },
             onReadReceipts = { scope.launch { c.settings.setReadReceipts(it) } },
@@ -158,6 +169,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
                 runCatching { c.checkIn.setMode(SharingMode.Off) }
                 runCatching { c.push.unregister() }
                 c.cache.wipe()
+                c.today.forget()
                 c.auth.signOut()
             }
         },
@@ -184,6 +196,9 @@ fun SettingsContent(
     onAutoUpdate: (Boolean) -> Unit = {},
     privacy: PrivacySettings = PrivacySettings(),
     onLinkBrowser: () -> Unit = {},
+    /** Null while it isn't known (or offline). */
+    backup: BackupState? = null,
+    onBackup: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     Scaffold(
@@ -288,6 +303,13 @@ fun SettingsContent(
             )
             ListItem(
                 colors = clear,
+                leadingContent = { GngIcon(GngIcons.Link, null) },
+                headlineContent = { Text("Link previews") },
+                supportingContent = { Text("Your phone looks up links you send, to show their title and picture. Reading a chat never opens them.") },
+                trailingContent = { Switch(checked = privacy.linkPreviews, onCheckedChange = privacy.onLinkPreviews) },
+            )
+            ListItem(
+                colors = clear,
                 leadingContent = { GngIcon(GngIcons.DoneAll, null) },
                 headlineContent = { Text("Send read receipts") },
                 supportingContent = { Text("When off, people see Delivered but not Read") },
@@ -302,13 +324,30 @@ fun SettingsContent(
                 },
             )
 
+            if (backup != null) ListItem(
+                colors = clear,
+                modifier = Modifier.clickable(onClick = onBackup),
+                leadingContent = { GngIcon(GngIcons.Key, null) },
+                headlineContent = { Text("Chat backup") },
+                supportingContent = {
+                    Text(
+                        when (backup) {
+                            BackupState.Off -> "Off. Make a recovery code, so a new phone opens your chats"
+                            BackupState.On -> "On. Your recovery code opens your chats on a new phone"
+                            BackupState.Outdated -> "Your recovery code is for an older phone. Make a new one"
+                        },
+                    )
+                },
+                trailingContent = { GngIcon(GngIcons.ChevronRight, null) },
+            )
+
             SectionHeader("You")
             ListItem(
                 modifier = Modifier.clickable(onClick = onTimetable),
                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                 leadingContent = { GngIcon(GngIcons.CalendarMonth, null) },
                 headlineContent = { Text("My classes") },
-                supportingContent = { Text("Your gang uses this to find lunch slots that work for everyone") },
+                supportingContent = { Text("Your timetable and your attendance") },
                 trailingContent = { GngIcon(GngIcons.ChevronRight, null, tint = scheme.onSurfaceVariant) },
             )
             ListItem(
@@ -375,6 +414,8 @@ data class PrivacySettings(
     val onFixFullScreen: () -> Unit = {},
     val onPush: (Boolean) -> Unit = {},
     val onPreviews: (Boolean) -> Unit = {},
+    val linkPreviews: Boolean = true,
+    val onLinkPreviews: (Boolean) -> Unit = {},
     val onReadReceipts: (Boolean) -> Unit = {},
     val reminders: Boolean = true,
     val onReminders: (Boolean) -> Unit = {},

@@ -182,3 +182,8 @@ expand_less
 
 # channels
 campaign
+
+# expenses, forwarding, videos
+receipt_long
+forward
+movie

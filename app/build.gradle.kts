@@ -126,6 +126,12 @@ dependencies {
     implementation(libs.firebase.messaging)
     implementation(libs.androidx.documentfile)
     implementation(libs.androidx.exifinterface)
+    // The Today widget on the home screen.
+    implementation(libs.androidx.glance.appwidget)
+    implementation(libs.androidx.glance.material3)
+    // Makes videos small enough to send.
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.effect)
     implementation(libs.coil.network.okhttp)
     // Any emoji as a reaction.
     implementation(libs.androidx.emoji.picker)

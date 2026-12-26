@@ -22,7 +22,11 @@ object Supabase {
             ignoreUnknownKeys = true
             explicitNulls = false
         })
-        install(Auth)
+        install(Auth) {
+            // Otherwise it forgets who's logged in whenever gng leaves the screen, until it's opened again, and everything
+            // that runs in between (notifications, replying from one, the widget) waits forever. AuthRepository does the rest.
+            enableLifecycleCallbacks = false
+        }
         install(Postgrest)
         install(Realtime)
         install(Storage)

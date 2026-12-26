@@ -1,4 +1,5 @@
 // The side panel's shared notes and classes.
+import { attendanceSheet, markButtons } from "./everyday.js";
 import * as f from "./format.js";
 import { examCard, newExam } from "./plans.js";
 import { attempt, avatar, busyButton, confirmSheet, field, h, icon, iconButton, sheet, toast } from "./ui.js";
@@ -64,7 +65,7 @@ function addNote(app, chat, exams, exam) {
 
 let day = null; // the one being looked at, kept while the panel redraws
 export async function classesPanel(app, chat) {
-  const me = app.be.me, slots = await app.be.classes(chat.members.map((m) => m.user_id)), now = f.campusNow();
+  const me = app.be.me, [slots, marks] = await Promise.all([app.be.classes(chat.members.map((m) => m.user_id)), app.be.attendance().catch(() => null)]), now = f.campusNow();
   day ??= Math.min(now.day, 6);
   const of = (id) => slots.filter((s) => s.user_id === id), people = chat.members.filter((m) => of(m.user_id).length);
   const status = (id) => {
@@ -72,6 +73,8 @@ export async function classesPanel(app, chat) {
     return s.now ? [`In ${s.now.subject}${s.now.room ? ", " + s.now.room : ""} until ${f.hhmm(s.now.ends)}`, "busy"] : [s.next ? `Free until ${f.hhmm(s.next.starts)}` : "No more classes today", "free"];
   };
   const free = f.freeTogether(slots, day), mine = of(me).filter((s) => s.day === day).sort((a, b) => (a.starts < b.starts ? -1 : 1));
+  // This week's date for the chosen day; what hasn't started yet can't be marked.
+  const date = new Date(Date.parse(now.date) + (day - now.day) * 86400_000).toISOString().slice(0, 10), started = (s) => day < now.day || (day === now.day && s.starts.slice(0, 5) <= now.time);
   const without = chat.members.length - people.length;
   return [
     h("h4", "Right now"),
@@ -80,10 +83,10 @@ export async function classesPanel(app, chat) {
     h("div.segments.days", { role: "group", ariaLabel: "Day" }, DAYS.slice(0, 6).map((d, i) => h("button", { type: "button", ariaPressed: String(day === i + 1), ariaLabel: d, onclick: () => { day = i + 1; app.refreshPanel(); } }, d.slice(0, 3)))),
     people.length > 1 && [h("h4", `Everyone's free on ${DAYS[day - 1]}`), free.length ? h("ul.free", free.map(([a, b]) => h("li", `${f.hhmm(a)} to ${f.hhmm(b)}`))) : h("p.note", "No gap of half an hour between 9am and 6pm")],
     h("h4", `Your classes on ${DAYS[day - 1]}`),
-    mine.map((s) => h("div.class-row", h("time", f.hhmm(s.starts), h("small", f.hhmm(s.ends))), h("span", h("strong", s.subject), s.room && h("small", s.room)),
-      iconButton("close", `Remove ${s.subject}`, () => attempt(async () => { await app.be.removeClass(s.id); app.refreshPanel(); })))),
+    mine.map((s) => [h("div.class-row", h("time", f.hhmm(s.starts), h("small", f.hhmm(s.ends))), h("span", h("strong", s.subject), s.room && h("small", s.room)),
+      iconButton("close", `Remove ${s.subject}`, () => attempt(async () => { await app.be.removeClass(s.id); app.refreshPanel(); }))), marks && started(s) && markButtons(app, s, date, marks)]),
     !mine.length && h("p.note", "None"),
-    h("div.actions.start", h("button.tonal", { type: "button", onclick: () => addClass(app) }, "Add a class")),
+    h("div.actions.start", h("button.tonal", { type: "button", onclick: () => addClass(app) }, "Add a class"), marks && h("button.tonal", { type: "button", onclick: () => attempt(() => attendanceSheet(app, of(me))) }, "Attendance")),
   ];
 }
 function addClass(app) {

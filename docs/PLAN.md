@@ -187,8 +187,10 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - [x] Channels: a channel is a conversation with a `parent_id`, whose members and roles are always the gang's (0017)
 - [x] gng in the browser (`web/`): chats, DMs, camera, voice notes, polls, pins, search, plans and exams, calls, the map,
   classes, shared notes by exam, stickers (synced with the phone), GIFs from GIPHY and contacts, gang settings and admins,
-  people's cards, today's lunch, the squad with birthdays, chat filters and pins, theme colours and reminders
-- Only in the app: ringing, notifications and check-ins while gng is closed, updates, scanning a browser's link code,
+  people's cards, today's lunch, the squad with birthdays, chat filters and pins, theme colours and reminders, attendance,
+  shared expenses, "I'm bored", videos, view once, forwarding, and opening your chats with a recovery code
+- Only in the app: ringing, notifications and check-ins while gng is closed, updates, the home screen widget, scanning a browser's
+  link code, making a recovery code, looking up link previews, sharing into gng from other apps, swiping to reply,
   cutting the background out of a sticker photo, following WhatsApp's sticker folder, and Material You colours
 - [x] Reminders 30 minutes before plans and the evening before exams (`pg_cron`)
 
@@ -204,8 +206,6 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 **Phase 3: more fun**
 - Streaks ("ate lunch together 5 days in a row 🔥")
 - Hangout leaderboard / badges (most plans made, most notes stacked)
-- "Bored" button that pings everyone free right now
-- Shared expenses for outings (who owes whom)
 - Import timetable from a photo / DTU timetable PDF
 - Google sign-in
 

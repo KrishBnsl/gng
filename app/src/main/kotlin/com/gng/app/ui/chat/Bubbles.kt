@@ -45,7 +45,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -67,6 +73,8 @@ import coil3.compose.AsyncImage
 import com.gng.app.data.ChatMessage
 import com.gng.app.data.IST
 import com.gng.app.data.MediaRef
+import com.gng.app.data.OnceState
+import com.gng.core.LinkPreviews
 import com.gng.app.data.SendState
 import com.gng.app.data.decodeThumb
 import com.gng.app.ui.components.Avatar
@@ -116,9 +124,14 @@ fun MessageBubble(
     onOpenImage: (MediaRef) -> Unit,
     onOpenFile: (MediaRef) -> Unit,
     onRetry: () -> Unit,
+    onOpenSticker: (MediaRef) -> Unit = {},
+    onOpenVideo: (MediaRef) -> Unit = {},
     onShowReactions: () -> Unit = {},
     /** The votes, if this message is a poll. */
     poll: PollUi? = null,
+    /** If this message is a view-once photo. */
+    once: OnceState? = null,
+    onOpenOnce: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -189,7 +202,10 @@ fun MessageBubble(
                         onClick = {
                             when {
                                 m.state == SendState.Failed -> onRetry()
+                                once != null -> if (once == OnceState.Ready) onOpenOnce()
                                 m.payload.t == "image" -> m.payload.media?.let(onOpenImage)
+                                m.payload.t == "sticker" -> m.payload.media?.let(onOpenSticker)
+                                m.payload.video != null -> m.payload.media?.let(onOpenVideo)
                                 m.payload.t == "file" && m.payload.voice == null -> m.payload.media?.let(onOpenFile)
                             }
                         },
@@ -199,7 +215,7 @@ fun MessageBubble(
                             onLongPress()
                         },
                     )
-                    BubbleBody(m, ctx, mine, run, media, clicks, onQuoteTap, poll, onLongPress)
+                    BubbleBody(m, ctx, mine, run, media, clicks, onQuoteTap, poll, onLongPress, once)
                     if (reactions.isNotEmpty()) {
                         TapbackBadge(
                             reactions, ctx.me.id,
@@ -247,6 +263,7 @@ private fun BubbleBody(
     onQuoteTap: (Long) -> Unit,
     poll: PollUi?,
     onLongPress: () -> Unit,
+    once: OnceState?,
 ) {
     val scheme = MaterialTheme.colorScheme
     val p = m.payload
@@ -316,6 +333,13 @@ private fun BubbleBody(
         modifier = modifier.widthIn(max = 296.dp).alpha(pendingAlpha),
     ) {
         Column(Modifier.width(IntrinsicSize.Max)) {
+            if (p.forwarded == true) {
+                Row(Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp).alpha(0.75f), verticalAlignment = Alignment.CenterVertically) {
+                    GngIcon(GngIcons.Forward, null, size = 14.dp)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Forwarded", style = MaterialTheme.typography.labelSmall, fontStyle = FontStyle.Italic)
+                }
+            }
             p.replyTo?.let { id ->
                 // Full width of the bubble, with the same gap on both sides.
                 Box(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 6.dp)) {
@@ -332,7 +356,7 @@ private fun BubbleBody(
                         ContentScale.Crop,
                     )
                 }
-                "file" -> p.media?.let { if (p.voice != null) VoiceBody(it, p.voice, media, onLongPress) else FileRow(it) }
+                "file" -> p.media?.let { if (p.voice != null) VoiceBody(it, p.voice, media, onLongPress) else if (p.video != null) VideoBody(it, p.video, media) else FileRow(it) }
                 "locked" -> Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     GngIcon(GngIcons.Lock, null, size = 16.dp)
                     Spacer(Modifier.width(8.dp))
@@ -342,14 +366,36 @@ private fun BubbleBody(
                     )
                 }
             }
+            once?.let { OnceBody(it) }
             p.poll?.let { PollBody(it, poll ?: PollUi(), ctx.me.id, onLongPress) }
-            val text = p.text?.takeIf { p.poll == null }?.takeIf { p.t == "text" || p.t == "legacy" || p.t == "image" }
+            // Not if the link was edited out of the text since.
+            p.link?.takeIf { p.t == "text" && it.url == LinkPreviews.first(p.text.orEmpty()) }?.let { LinkCard(it, onLongPress) }
+            val text = p.text?.takeIf { p.poll == null && once == null }?.takeIf { p.t == "text" || p.t == "legacy" || p.t == "image" }
             if (text != null) {
                 Text(
                     withMentions(text, p.mentions, ctx, mine, everyone = p.all == true),
                     style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.longPressOverLinks(onLongPress).padding(horizontal = 14.dp, vertical = 8.dp),
                 )
+            }
+        }
+    }
+}
+
+/** Links take every touch on them, so holding one would open it on letting go instead of showing the message's menu. */
+@Composable
+private fun Modifier.longPressOverLinks(onLongPress: () -> Unit): Modifier {
+    val current by rememberUpdatedState(onLongPress)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                // Let go, or started scrolling: not ours.
+                do { val e = awaitPointerEvent(PointerEventPass.Final) } while (e.changes.any { it.pressed } && e.changes.none { it.isConsumed && it.positionChange() != Offset.Zero })
+            } == null
+            if (held) {
+                current()
+                do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
             }
         }
     }
@@ -595,4 +641,4 @@ private fun nameColor(color: Color, background: Color, fallback: Color): Color =
     else fallback
 
 /** Web links in a message: http(s)://… or www.… */
-private val LINK = Regex("""(?i)\b(https?://|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]""")
+private val LINK = LinkPreviews.LINK

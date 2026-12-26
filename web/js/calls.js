@@ -2,7 +2,7 @@
 // WebRTC connection, encrypted between the two of them. Supabase only passes the handshake along, on a
 // private channel for the conversation's members.
 import * as config from "./config.js";
-import { otherCamera } from "./camera.js";
+import { otherCamera } from "./media.js";
 
 export const RING_MS = 45_000;
 const HELLO_MS = 3000, OFFER_AGAIN_MS = 4000, MAX_RESTARTS = 3;

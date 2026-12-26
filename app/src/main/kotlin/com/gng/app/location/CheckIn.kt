@@ -103,6 +103,7 @@ class CheckInWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val container = applicationContext.container
         if (container.auth.awaitUserId() == null) return Result.success()
+        container.auth.ensureFresh()
         return runCatching { container.checkIn.run() }
             .fold(onSuccess = { Result.success() }, onFailure = { Result.retry() })
     }

@@ -121,6 +121,7 @@ test("every request fits the database", async () => {
     "GET sticker_keys": () => b.stickerKey(), "rpc replace_sticker_key": () => b.db.rpc("replace_sticker_key", { p_old_key_id: "a", p_key_id: "b", p_wrapped_key: "c" }),
     "rpc username_available": () => b.usernameFree("a_b"), "rpc update_group_info ": () => b.updateGang(GROUP, { name: "A", icon: "pets", photo: new Blob(["x"]), noPhoto: true }),
     "rpc update_group_permissions": () => b.setPermissions(GROUP, { edit: "admins", message: "admins" }), "rpc set_member_role": () => b.setRole(GROUP, ME, "admin"),
+    "GET key_backups": () => b.canRestore(), "GET key_backups ": () => b.restore("0".repeat(25)).catch(() => {}),
     "GET lunch_logs": () => b.lunchToday(), "POST lunch_logs": () => b.logLunch({ dish: "Rajma", place: "", icon: "set_meal" }),
     "GET plan_rsvps": () => b.upcoming([GROUP]), "POST profiles ": () => b.saveProfile({ college: "DTU", branch: "SE", year: 2, birthday: "2005-01-01" }), "POST materials ": () => b.addNote({ group: GROUP, exam: GROUP, subject: "OS", title: "Unit 3", link: "https://x.co" }),
     "GET calls": () => b.activeCalls(), "rpc start_call": () => b.startCall(GROUP, true), "rpc end_call": () => b.endCall(GROUP), "rpc mark_call_answered": () => b.markAnswered(GROUP),
@@ -219,7 +220,7 @@ test("live updates only ask for tables the database broadcasts", async () => {
   b.db.channel = (name) => ({ name, on(type, filter) { asked.push(filter); return this; }, subscribe() { return this; } });
   b.start();
   const published = sql.match(/add table[\s\S]*?;/g).join(" ") + [...sql.matchAll(/foreach tbl in array array\[([^\]]*)\]/g)].map((x) => x[1]).join(" ");
-  assert.equal(asked.length, 12);
+  assert.equal(asked.length, 14);
   for (const { table, schema } of asked) {
     assert.equal(schema, "public");
     assert.match(published, new RegExp(`\\b${table}\\b`), `${table} isn't in the realtime publication`);

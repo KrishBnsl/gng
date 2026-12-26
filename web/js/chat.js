@@ -1,11 +1,10 @@
 // One open conversation: its messages, the composer, pins and search.
 import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, iconButton, keepChildren, menu, sheet, toast } from "./ui.js";
 import * as f from "./format.js";
-import { openCamera } from "./camera.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
 import { viewPhoto } from "./viewer.js";
-import { prepareGif, preparePhoto, record, stopPlayback, voicePlayer } from "./media.js";
+import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
 const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "💀"];
 const EVENT_ICONS = { plan: "event", exam: "school", material: "description", call: "call", system: "groups" };
@@ -185,6 +184,7 @@ export class Chat {
     const take = async (load, map) => { for (const [id, v] of await load) map.set(id, v); };
     await take(this.be.reactions(this.id, since), this.reactions);
     await take(this.be.votes(this.id, since), this.votes).catch((e) => console.warn("polls:", e.message));
+    this.clearOpened();
   }
   async refreshPins() {
     this.pins = await this.be.pins(this.id).catch((e) => { console.warn("pins:", e.message); return []; });
@@ -269,6 +269,7 @@ export class Chat {
     const row = new Map(map.get(id));
     if (value == null || value.length === 0) row.delete(userId); else row.set(userId, value);
     map.set(id, row);
+    if (map === this.votes) this.clearOpened();
     const stick = this.atBottom();
     this.render();
     if (stick) this.toBottom();
@@ -339,7 +340,8 @@ export class Chat {
 
   bubble(m, { first, last, status, reactions, votes }) {
     const p = m.payload, mine = m.userId === this.be.me, gif = p.t === "text" && isGiphy(p.gif?.url) && p.gif;
-    const body = h("div.bubble", { class: [mine ? "mine" : "", gif ? (gif.sticker ? "sticker" : "image") : "", ["image", "sticker"].includes(p.t) ? p.t : "", p.t === "text" && !p.poll && !p.reply_to && f.onlyEmoji(p.text ?? "") ? "jumbo" : "", ["deleted", "locked"].includes(p.t) ? "quiet" : ""].join(" ") });
+    const body = h("div.bubble", { class: [mine ? "mine" : "", gif ? (gif.sticker ? "sticker" : "image") : "", ["image", "sticker"].includes(p.t) ? p.t : "", p.t === "text" && !p.poll && !p.once && !p.reply_to && f.onlyEmoji(p.text ?? "") ? "jumbo" : "", ["deleted", "locked"].includes(p.t) ? "quiet" : ""].join(" ") });
+    if (p.fwd) body.append(h("small.forwarded", icon("forward"), "Forwarded"));
     if (p.reply_to || p.reply_text) {
       body.append(h("button.quote", { type: "button", onclick: () => attempt(() => this.jumpTo(p.reply_to)) },
         h("strong", this.name(p.reply_user)), h("span", p.reply_text ?? "Message")));
@@ -347,12 +349,14 @@ export class Chat {
     if (p.t === "deleted") body.append(h("span", icon("delete"), "This message was deleted"));
     else if (p.t === "locked") body.append(h("span", icon("lock"), "Waiting for someone in the chat to share the key"));
     else if (p.t === "image" && p.media) body.append(this.photo(p));
-    else if (p.t === "sticker" && p.media) body.append(this.lazyImage(p.media, "Sticker"));
+    else if (p.t === "sticker" && p.media) body.append(h("button.photo", { type: "button", ariaLabel: "Open sticker", onclick: () => attempt(() => this.openSticker(p.media)) }, this.lazyImage(p.media, "Sticker")));
     else if (p.contact && p.media) body.append(this.contactCard(p));
+    else if (p.t === "file" && p.video && p.media) body.append(this.videoTile(p));
     else if (p.t === "file" && p.media) body.append(p.voice ? voicePlayer(p.media, p.voice, (r) => this.be.mediaUrl(r)) : this.fileRow(p.media));
-    if (gif) body.append(h("img.giphy", { src: gif.url, alt: gif.sticker ? "Sticker" : "GIF", width: Number(gif.w) || 200, height: Number(gif.h) || 200, loading: "lazy" }));
+    if (p.once) body.append(this.onceRow(m, new Map(votes)));
+    else if (gif) body.append(h("img.giphy", { src: gif.url, alt: gif.sticker ? "Sticker" : "GIF", width: Number(gif.w) || 200, height: Number(gif.h) || 200, loading: "lazy" }));
     else if (p.poll) body.append(this.poll(m, p.poll, new Map(votes)));
-    else if (p.text && ["text", "legacy", "image"].includes(p.t)) body.append(h("div.text", this.richText(p)));
+    else if (p.text && ["text", "legacy", "image"].includes(p.t)) body.append(...[this.linkCard(p), h("div.text", this.richText(p))].filter(Boolean));
     const usable = m.id > 0 && !["deleted"].includes(p.t);
     const more = (anchor) => this.messageMenu(m, anchor);
     body.oncontextmenu = (e) => {
@@ -409,6 +413,34 @@ export class Chat {
   photo(p) {
     return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => viewPhoto("Photo", this.lazyImage(p.media, "Photo"), () => this.download(p.media)) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
   }
+  /** A frame, the length, and the video itself once it's opened. */
+  videoTile(p) {
+    return h("button.photo.video", { type: "button", ariaLabel: "Play video", onclick: () => attempt(async () => {
+      const video = h("video.player", { src: await this.be.mediaUrl(p.media), controls: true, autoplay: true, playsInline: true });
+      sheet("Video", () => [video, h("div.actions", busyButton("button.tonal", "Download", () => this.download(p.media)))], { cls: "wide", onclose: () => video.pause() });
+    }) }, p.video.poster ? this.lazyImage(p.video.poster, "Video") : h("span.no-poster"), h("span.play", icon("play_arrow")), h("small", f.clock(p.video.ms)));
+  }
+  /** What the sender's phone found behind the link. Where it goes is read from the address, whatever the title says. */
+  linkCard(p) {
+    const link = p.t === "text" && p.link;
+    if (!link || typeof link.title !== "string" || link.url !== f.firstLink(p.text)) return null;
+    let url;
+    try { url = new URL(link.url); } catch { return null; }
+    return h("a.link-card", { href: url.href, target: "_blank", rel: "noopener noreferrer" }, link.pic && h("img", { src: "data:image/jpeg;base64," + link.pic, alt: "" }),
+      h("span", h("strong", link.title.slice(0, 120)), h("small", url.hostname.replace(/^www\./, ""))));
+  }
+  /** Up close, with a way to keep it, like tapping one in WhatsApp. */
+  async openSticker(ref) {
+    const user = this.app.libraryId, kept = await library.find(user, "sticker", ref.sha256.slice(0, 24));
+    sheet("Sticker", (close) => [h("div.sticker-big", this.lazyImage(ref, "Sticker")), h("div.actions", kept
+      ? h("button.tonal", { type: "button", onclick: () => attempt(async () => { close(); await library.forget(user, kept); this.app.syncStickers(); toast("Removed from your stickers"); }) }, "Remove from my stickers")
+      : busyButton("button.primary", "Save sticker", async () => { await this.saveSticker(ref, "sticker"); close(); }))]);
+  }
+  async saveSticker(ref, kind) {
+    await library.keep(this.app.libraryId, kind, await (await fetch(await this.be.mediaUrl(ref))).blob());
+    this.app.syncStickers();
+    toast(kind === "gif" ? "Saved to your GIFs" : "Saved to your stickers");
+  }
   fileRow(ref) {
     const b = h("button.file", { type: "button", onclick: async () => { b.disabled = true; await attempt(() => this.download(ref)); b.disabled = false; } },
       icon(ref.mime === "application/pdf" ? "picture_as_pdf" : "description"), h("span", h("strong", ref.name ?? "File"), h("small", f.size(ref.size ?? 0) + " · Download")));
@@ -444,6 +476,72 @@ export class Chat {
     return rows.map(([id, detail]) => h("div.person", avatar(this.name(id), this.member(id)?.profiles.avatar_url, id), h("span", h("strong", this.name(id)), detail && h("small", detail))));
   }
 
+  // --- view-once photos ---
+
+  onceRow(m, votes) {
+    const state = f.onceState(m, this.be.me, this.members.map((x) => x.user_id), new Set(votes.keys()));
+    const note = state === "ready" ? "You can open it once" : state === "opened" ? "Opened" : state === "expired" ? "Expired"
+      : !state.opened ? "View once · not opened yet" : state.of <= 1 ? "View once · opened" : `View once · opened by ${state.opened} of ${state.of}`;
+    return h("button.file.once", { type: "button", disabled: state !== "ready" || m.id < 0, onclick: () => attempt(() => this.openOnce(m)) }, icon(state === "ready" ? "timer" : "image"),
+      h("span", h("strong", state === "ready" ? "Open photo" : "Photo"), h("small", note)));
+  }
+  /** Marked as opened before it's shown, so there's no second look. Nothing of it stays in this browser. */
+  async openOnce(m) {
+    if (this.openingOnce || this.votes.get(m.id)?.has(this.be.me)) return;
+    this.openingOnce = true;
+    try {
+      const bytes = await this.be.mediaBytes(m.payload.once.media);
+      await this.be.vote(this.id, m.id, [0]);
+      this.setSmall(this.votes, m.id, this.be.me, [0]);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
+      sheet("Photo", () => [h("img.once-photo", { src: url, alt: "Photo", draggable: false, oncontextmenu: (e) => e.preventDefault() }), m.payload.once.text && h("p", m.payload.once.text), h("p.muted", "When you close this, it's gone.")],
+        { cls: "wide", onclose: () => URL.revokeObjectURL(url) });
+    } finally {
+      this.openingOnce = false;
+    }
+  }
+  /** Ones I sent that everyone has opened: off the server. */
+  clearOpened() {
+    for (const m of this.messages) {
+      const key = `gng:once-cleared:${m.id}`;
+      if (m.id < 0 || m.userId !== this.be.me || !m.payload.once || localStorage.getItem(key)) continue;
+      if (!f.onceDone(m, this.members.map((x) => x.user_id), new Set(this.votes.get(m.id)?.keys()))) continue;
+      localStorage.setItem(key, "1");
+      this.be.removeMedia(m.payload.once.media).catch((e) => { localStorage.removeItem(key); console.warn("view once:", e.message); });
+    }
+  }
+
+  // --- forwarding ---
+
+  async forward(m) {
+    const { app } = this, me = this.be.me, chosen = new Set();
+    // Where only admins may write, I have to be one.
+    const allowed = await Promise.all(app.convs.map(async (v) => !(v.kind === "dm" && v.dm_status === "pending") && (v.message_permission !== "admins" || (await this.be.members(v.id)).some((x) => x.user_id === me && x.role === "admin"))));
+    const chats = app.convs.filter((_, i) => allowed[i]).sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1));
+    const label = (v) => (v.parent_id ? `${app.gangOf(v).name} · ${v.announcements ? v.name : "#" + v.name}` : app.convName(v));
+    sheet("Send to", (close) => {
+      const send = h("button.primary", { type: "submit", disabled: true }, "Send");
+      return h("form.stacked", { onsubmit: (e) => {
+        e.preventDefault(); close();
+        attempt(async () => {
+          let sent = 0, failed;
+          for (const id of chosen) try { await this.be.send(this.be.draft(id, await this.copyFor(m.payload, id))); sent++; } catch (x) { failed = x; }
+          if (!sent) throw failed;
+          toast(sent < chosen.size ? `Sent to ${sent} of ${chosen.size} chats` : sent === 1 ? "Sent" : `Sent to ${sent} chats`);
+        });
+      } }, h("p.muted", f.preview(m.payload).slice(0, 120)), h("div.targets", chats.map((v) => h("label.owes", h("span", label(v)), h("input", { type: "checkbox", value: v.id, onchange: (e) => {
+        if (e.target.checked && chosen.size >= 5) { e.target.checked = false; return toast("Up to 5 chats at a time"); }
+        chosen[e.target.checked ? "add" : "delete"](v.id); send.disabled = !chosen.size;
+      } })))), h("div.actions", send));
+    });
+  }
+  /** Files belong to one chat, so another one gets its own copy, with a new key. */
+  async copyFor(p, group) {
+    const again = async (ref) => { const { path, key, sha256, mime, size, ...extra } = ref; return this.be.upload(group, await this.be.mediaBytes(ref), mime, extra); };
+    const { reply_to, reply_user, reply_text, mentions, edited, all, ...rest } = p;
+    return { ...rest, t: p.t === "legacy" ? "text" : p.t, fwd: true, ...(p.media && { media: await again(p.media) }), ...(p.video && { video: { ...p.video, ...(p.video.poster && { poster: await again(p.video.poster) }) } }) };
+  }
+
   // --- acting on a message -------------------------------------------------------------------------------------------
 
   reactionRow(m, done) {
@@ -468,16 +566,12 @@ export class Chat {
     const pinned = this.pins.some((x) => x.id === m.id);
     const close = menu(anchor, [
       this.canSend && ["reply", "Reply", () => this.setReply(m)],
-      p.text && ["content_copy", "Copy text", () => attempt(async () => { await navigator.clipboard.writeText(p.text); toast("Copied"); })],
-      p.media && (p.t === "sticker" || p.media.mime === "image/gif") && ["mood", p.t === "sticker" ? "Save sticker" : "Save GIF", () => attempt(async () => {
-        const kind = p.t === "sticker" ? "sticker" : "gif";
-        await library.keep(this.app.libraryId, kind, await (await fetch(await this.be.mediaUrl(p.media))).blob());
-        this.app.syncStickers();
-        toast(kind === "gif" ? "Saved to your GIFs" : "Saved to your stickers");
-      })],
+      f.canForward(m) && ["forward", "Forward", () => attempt(() => this.forward(m))],
+      p.text && !p.once && ["content_copy", "Copy text", () => attempt(async () => { await navigator.clipboard.writeText(p.text); toast("Copied"); })],
+      p.media && (p.t === "sticker" || p.media.mime === "image/gif") && ["mood", p.t === "sticker" ? "Save sticker" : "Save GIF", () => attempt(() => this.saveSticker(p.media, p.t === "sticker" ? "sticker" : "gif"))],
       p.media && p.t !== "sticker" && ["download", "Download", () => attempt(() => this.download(p.media))],
       this.canSend && ["push_pin", pinned ? "Unpin" : "Pin", () => attempt(async () => { await this.be.setPinned(m.id, !pinned); await this.refreshPins(); })],
-      mine && p.t === "text" && !p.poll && !p.gif && age < EDIT_MS && ["edit", "Edit", () => this.setEdit(m)],
+      mine && p.t === "text" && !p.poll && !p.gif && !p.once && age < EDIT_MS && ["edit", "Edit", () => this.setEdit(m)],
       this.reactions.get(m.id)?.size > 0 && ["add_reaction", "Reactions", () => this.showReactions(m)],
       mine && ["info", "Who's read it", () => this.showReceipts(m)],
       ["visibility_off", "Delete for me", () => this.hide(m), true],
@@ -593,9 +687,9 @@ export class Chat {
     this.sendButton = iconButton("send", "Send", () => (this.input.value.trim() ? this.submit() : this.startRecording()), "send");
     this.files = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.sendFiles([...this.files.files]); this.files.value = ""; } });
     this.composer.replaceChildren(this.files, iconButton("add", "Attach", (e) => menu(e.currentTarget, [
-      ["photo_library", "Photos and files", () => this.files.click()], ["person", "Contact", () => this.newContact()], ["bar_chart", "Poll", () => this.newPoll()],
+      ["photo_library", "Photos and files", () => this.files.click()], ["photo_camera", "Camera", () => attempt(() => this.takePhoto())], ["timer", "View-once photo", () => this.oncePhoto()], ["person", "Contact", () => this.newContact()], ["bar_chart", "Poll", () => this.newPoll()],
     ])), this.input, this.moodButton = iconButton("mood", "Emojis, stickers and GIFs", () => this.togglePicker()),
-      iconButton("photo_camera", "Take a photo", () => this.takePhoto(), "camera-button"), this.sendButton);
+      iconButton("photo_camera", "Take a photo", () => attempt(() => this.takePhoto()), "camera-button"), this.sendButton);
     this.resize();
   }
   async togglePicker() {
@@ -652,7 +746,7 @@ export class Chat {
     if (e.key === "Enter" && !e.shiftKey && matchMedia("(hover: hover)").matches) { e.preventDefault(); if (this.input.value.trim()) this.submit(); }
     if (e.key === "Escape") this.clearContext();
     if (e.key === "ArrowUp" && !this.input.value) {
-      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && m.payload.t === "text" && !m.payload.poll && !m.payload.gif);
+      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && m.payload.t === "text" && !m.payload.poll && !m.payload.gif && !m.payload.once);
       if (last && Date.now() - last.at < EDIT_MS) { e.preventDefault(); this.setEdit(last); }
     }
   }
@@ -756,12 +850,19 @@ export class Chat {
       const note = h("p.note", `Sending ${file.name || "file"}…`);
       this.context.append(note);
       await attempt(async () => {
+        let p;
         if (file.size > 25 * 1024 * 1024) throw new Error("Files can be up to 25 MB");
         if (file.type === "image/gif") {
           await this.sendGif(file, reply);
           library.keep(this.app.libraryId, "gif", file).catch(() => {});
         } else if (/^image\/(jpeg|png|webp|heic|avif|bmp)/.test(file.type)) {
-          await this.post({ t: "image", ...reply, media: await this.uploadPhoto(file) });
+          p = await preparePhoto(file);
+          const media = await this.be.upload(this.id, p.bytes, "image/jpeg", { w: p.w, h: p.h, thumb: p.thumb });
+          await this.post({ t: "image", ...reply, media });
+        } else if (/^video\//.test(file.type) && (p = await prepareVideo(file))) {
+          const poster = await this.be.upload(this.id, p.poster.bytes, "image/jpeg", { w: p.poster.w, h: p.poster.h, thumb: p.thumb });
+          const media = await this.be.upload(this.id, new Uint8Array(await file.arrayBuffer()), /webm/.test(file.type) ? "video/webm" : "video/mp4", { name: file.name || "Video.mp4", w: p.w, h: p.h, thumb: p.thumb });
+          await this.post({ t: "file", ...reply, media, video: { ms: p.ms, poster } });
         } else {
           const media = await this.be.upload(this.id, new Uint8Array(await file.arrayBuffer()), file.type || "application/octet-stream", { name: file.name });
           await this.post({ t: "file", ...reply, media });
@@ -771,16 +872,6 @@ export class Chat {
     }
   }
 
-  async uploadPhoto(file) {
-    const p = await preparePhoto(file);
-    return this.be.upload(this.id, p.bytes, "image/jpeg", { w: p.w, h: p.h, thumb: p.thumb });
-  }
-  takePhoto() {
-    this.closeCamera = openCamera(async (picture, cancelled) => {
-      const media = await this.uploadPhoto(picture);
-      if (!cancelled()) this.post({ t: "image", media });
-    }, () => { this.closeCamera = null; });
-  }
 
   async startRecording() {
     if (this.recording || this.startingRecording) return;
@@ -814,6 +905,45 @@ export class Chat {
     this.composer.replaceChildren(discard, strip, send);
   }
 
+  /** The camera, right here; then a look at the photo before it goes. */
+  async takePhoto() {
+    const video = h("video.viewfinder", { playsInline: true, muted: true, autoplay: true });
+    let cam;
+    let done;
+    const shutter = h("button.shutter", { type: "button", disabled: true, ariaLabel: "Take photo", title: "Take photo", onclick: () => attempt(async () => { const photo = await cam.shoot(); cam.close(); done(); this.reviewPhoto(photo); }) });
+    this.flip = iconButton("cameraswitch", "Other camera", () => attempt(async () => {
+      shutter.disabled = this.flip.disabled = true; // there's no picture to take until the other one is on
+      try { await cam.flip(); } finally { shutter.disabled = this.flip.disabled = false; }
+    }));
+    const close = done = sheet("Camera", () => [video, h("div.shutter-bar", h("span"), shutter, this.flip)], { cls: "camera", onclose: () => { this.cameraClosed = true; cam?.close(); } });
+    this.closeCamera = close; // for leaving the chat meanwhile
+    this.flip.hidden = true;
+    this.cameraClosed = false;
+    try { cam = await camera(video); } catch (e) { close(); throw e; }
+    if (this.cameraClosed) return cam.close();
+    shutter.disabled = false;
+    this.flip.hidden = !cam.several;
+  }
+  oncePhoto() {
+    const pick = h("input", { type: "file", accept: "image/*", onchange: () => { if (pick.files[0]) this.reviewPhoto(pick.files[0], true); } });
+    this.oncePick = pick; // kept, or it could be cleaned up while the file window is open
+    pick.click();
+  }
+  /** A photo before it goes out: a caption, and whether it can only be opened once. */
+  reviewPhoto(blob, once = false, said = "") {
+    const url = URL.createObjectURL(blob), caption = h("input", { type: "text", value: said, maxLength: 1000, placeholder: "Add a caption", ariaLabel: "Caption", autocomplete: "off" }), only = h("input", { type: "checkbox", checked: once });
+    sheet("Send photo", (close) => h("form.stacked", { onsubmit: (e) => { e.preventDefault(); close(); const text = caption.value.trim(), one = only.checked;
+      // One from the camera exists nowhere else: if it can't be sent, it comes back to try again.
+      attempt(() => this.sendPhoto(blob, text, one).catch((e) => { this.reviewPhoto(blob, one, text); throw e; })); } }, h("img.review", { src: url, alt: "Your photo" }), caption,
+      h("label.switch", h("span", h("strong", "View once"), h("small", "Everyone can open it one time")), only), h("div.actions", h("button.primary", { type: "submit" }, "Send"))), { onclose: () => URL.revokeObjectURL(url) });
+  }
+  async sendPhoto(blob, caption, once) {
+    const reply = this.withReply({}), p = await preparePhoto(blob);
+    // No blurred preview for a view-once photo: that would be a look too.
+    const media = await this.be.upload(this.id, p.bytes, "image/jpeg", { name: "photo.jpg", w: p.w, h: p.h, ...(!once && { thumb: p.thumb }) });
+    if (once) this.be.forgetMedia(media);
+    await this.post(once ? { t: "text", ...reply, text: f.ONCE_TEXT, once: { media, ...(caption && { text: caption }) } } : { t: "image", ...reply, media, ...(caption && { text: caption }) });
+  }
   newContact() {
     sheet("Send a contact", (close) => {
       const text = (label, type, max) => h("input", { type, maxLength: max, autocomplete: "off", placeholder: label });

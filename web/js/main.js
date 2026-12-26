@@ -123,7 +123,19 @@ const supportsKeys = () => crypto.subtle.generateKey({ name: "X25519" }, false, 
 async function linkScreen(be) {
   const code = h("div.qr-box", h("p.muted", "Making a code…"));
   let stopped = false;
-  const me = await be.myProfile().catch(() => null);
+  const [me, backup] = await Promise.all([be.myProfile().catch(() => null), be.canRestore().catch(() => false)]); // an older server has no backups
+  const useCode = () => sheet("Use your recovery code", (close) => {
+    const input = h("input", { type: "text", name: "recovery", maxLength: 40, required: true, autocomplete: "off", spellcheck: false, placeholder: "XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" }), save = h("button.primary", { type: "submit" }, "Open my chats");
+    return h("form.stacked", { onsubmit: async (e) => {
+      e.preventDefault();
+      save.disabled = true;
+      await attempt(async () => {
+        if (!await be.restore(input.value)) return toast("That's not the right code. Check it and try again.");
+        stopped = true; close(); await enter(be);
+      });
+      save.disabled = false;
+    } }, h("p", "The one you saved when you turned on Chat backup in gng on your phone."), field("Recovery code", input), h("div.actions", save));
+  });
   gate(h("h1", "Link this browser with your phone"),
     h("p", "Your chats are encrypted with a key that only your phone has. Scan this with gng to use it here too."),
     // A phone on another account would hand over that account's key, and this screen would wait forever.
@@ -132,7 +144,7 @@ async function linkScreen(be) {
     h("ol", h("li", "Open gng on your phone"), h("li", "Go to Settings, then Link a browser"), h("li", "Scan this code and confirm")),
     h("p.muted", "Only do this on a computer you trust: it can read and send your messages until you log out. No Link a browser in Settings? ",
       h("a", { href: DOWNLOAD, target: "_blank", rel: "noopener" }, "Update gng"), " first."),
-    h("div.actions", h("button.text", { type: "button", onclick: async () => { stopped = true; await be.signOut(); welcome(be); } }, "Log out")));
+    h("div.actions", backup && h("button.tonal", { type: "button", onclick: useCode }, "Use my recovery code"), h("button.text", { type: "button", onclick: async () => { stopped = true; await be.signOut(); welcome(be); } }, "Log out")));
   while (!stopped) {
     try {
       const link = await be.startLink();
@@ -182,6 +194,7 @@ class App {
       if (e.key === "Enter" && this.searching) this.chatList.querySelector(".chat-row")?.click();
     } });
     this.chatList = h("nav.chat-list", { ariaLabel: "Chats" }, Array.from({ length: 5 }, () => h("i.ghost")));
+    this.todayBox = h("div");
     this.filters = h("div.filters", { role: "group", ariaLabel: "Show" });
     this.offline = h("div.offline", { role: "status", hidden: true }, icon("wifi_off"), "Reconnecting…");
     this.main = h("div.main");
@@ -192,7 +205,7 @@ class App {
     root.replaceChildren(h("div.sidebar", h("header", h("div.brand", mark(), "gng"), h("span.grow"),
       iconButton("add_comment", "New chat", (e) => menu(e.currentTarget, [
         ["person_search", "Message someone", () => this.findPeople()], ["group_add", "Start a gang", () => this.newGang()], ["key", "Join with a code", () => this.joinSheet()],
-      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.filters, this.offline, this.chatList,
+      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.todayBox, this.filters, this.offline, this.chatList,
     this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), this.meButton), this.main, this.side);
     this.emptyMain();
     this.closePanel();
@@ -207,7 +220,8 @@ class App {
     // Still sharing live from before a reload.
     if (localStorage.getItem(`gng:live:${this.be.me}`)) this.loadMap().then(() => this.sharing.resume(), () => {});
     if (!this.isDemo) attempt(() => this.be.shareHistory());
-    const reminding = setInterval(() => this.remind(), 30_000);
+    this.loadToday();
+    const reminding = setInterval(() => { this.remind(); this.drawToday(); }, 30_000);
     this.stopped.signal.addEventListener("abort", () => clearInterval(reminding));
     this.remind();
     if (invite) { const code = invite; invite = null; history.replaceState(null, "", location.pathname + location.hash); this.previewGang(code); }
@@ -488,6 +502,7 @@ class App {
   async catchUp() {
     if (Date.now() - (this.caughtUp ?? 0) < 5000) return;
     this.caughtUp = Date.now();
+    this.loadToday();
     try {
       if (!await this.be.stillLinked()) return this.relink();
       await Promise.all([this.refreshChats(), this.chat?.refresh(), this.chat?.refreshAccess()]);
@@ -523,6 +538,19 @@ class App {
     if (this.isMuted(v) && !row.mentions?.includes(this.be.me)) return;
     const n = new Notification(this.fullName(v), { body: settings.previews ? this.lastLine(v) : row.mentions?.includes(this.be.me) ? "You were mentioned" : "New message", tag: v.id, icon: "icon.svg" });
     n.onclick = () => { focus(); this.open(v.id); n.close(); };
+  }
+  /** My classes today, above the chats. */
+  async loadToday() {
+    try {
+      const [slots, marks] = await Promise.all([this.be.classes([this.be.me]), this.be.attendance().catch(() => null)]); // no attendance on an older server
+      this.today = { slots, marks };
+      await this.drawToday();
+    } catch (e) { console.warn("today:", e.message); }
+  }
+  async drawToday() {
+    if (!this.today) return;
+    const { todayCard } = await import("./everyday.js"), card = todayCard(this, this.today, async () => { await this.loadToday(); if (this.panel === "classes") this.refreshPanel(); });
+    this.todayBox.replaceChildren(...(card ? [card] : []));
   }
   /** Plans you're in on and tomorrow's exams, while gng is open; the phone app reminds you when it's not. */
   async remind() {
@@ -568,6 +596,7 @@ class App {
   async refreshPanel() {
     if (!this.panel || !this.chat) return;
     const { chat, panel, panelBody } = this;
+    if (panel === "classes") this.loadToday(); // that's where they change
     if (panel === "map") {
       if (this.map) return this.map.refresh();
       const map = await attempt(() => this.loadMap());

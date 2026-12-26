@@ -1,7 +1,7 @@
 // Everything that talks to Supabase. Mirrors the Android app's ChatRepository and E2ee classes: the
 // same tables, the same encryption contexts, the same key-epoch rules, so both can be in one chat.
 import * as c from "./crypto.js";
-import { campusDate, decodeVote, encodeVote } from "./format.js";
+import { campusDate, decodeVote, encodeVote, recoveryCode } from "./format.js";
 
 const PAGE = 60;
 const RECHECK_MS = 20_000;
@@ -120,6 +120,27 @@ export class Backend extends EventTarget {
   }
 
   /** Starts linking: show [code] as a QR code, then wait for the phone with [waitForLink]. */
+  // --- a chat backup made on the phone (KeyBackup.kt, migration 0018) ---
+
+  /** Whether there's a backup of the key this account uses now. */
+  async canRestore() {
+    const [current, saved] = await Promise.all([this.keyOf(this.me), must(this.db.from("key_backups").select("key_id").eq("user_id", this.me).maybeSingle())]);
+    return !!current && saved?.key_id === current.key_id;
+  }
+  /** False if the code is wrong. */
+  async restore(input) {
+    const code = recoveryCode(input);
+    if (!code) return false;
+    const saved = await must(this.db.from("key_backups").select("*").eq("user_id", this.me).maybeSingle());
+    if (!saved) throw new Error("There's no backup any more");
+    const aad = `gng-key-backup-v1|${this.me}`, key = await c.sha256(c.utf8(`${aad}|${code}`));
+    const plain = await c.open(key, c.unb64(saved.sealed), aad).catch(() => null);
+    if (!plain) return false;
+    const identity = JSON.parse(c.text(plain));
+    if (await c.keyIdOf(identity.publicKey) !== saved.key_id) throw new Error("This backup is damaged");
+    if (!await this.adopt(identity)) throw new Error("That backup is of an older key. Link this browser with your phone instead.");
+    return true;
+  }
   async startLink() {
     const pair = await c.generatePair();
     const keyset = c.buildPublicKeyset(pair.publicRaw);
@@ -132,13 +153,17 @@ export class Backend extends EventTarget {
     if (!row) return false;
     await this.db.from("web_links").delete().eq("id", link.id);
     const opened = await c.hpkeOpen(link.privateKey, link.publicRaw, c.unb64(row.sealed), c.utf8(linkAad(this.me, link.id)));
-    const { publicKey, privateKeyset } = JSON.parse(c.text(opened));
+    if (!await this.adopt(JSON.parse(c.text(opened)))) throw new Error("Your phone sent an old key. Open gng on it, then try again.");
+    return true;
+  }
+  /** Uses a phone's key here from now on. False if it isn't the account's key any more. */
+  async adopt({ publicKey, privateKeyset }) {
     const { privateRaw, publicRaw } = c.parsePrivateKeyset(privateKeyset);
     if (c.b64(c.parsePublicKeyset(publicKey)) !== c.b64(publicRaw)) throw new Error("That key doesn't match. Try again.");
     await this.keystore.set(this.me, {
       publicKey, publicRaw, keyId: await c.keyIdOf(publicKey), privateKey: await c.importPrivate(privateRaw),
     });
-    if (!await this.unlock()) throw new Error("Your phone sent an old key. Open gng on it, then try again.");
+    if (!await this.unlock()) return false;
     // Anything remembered was fetched for the key this browser had before.
     this.wraps.clear();
     this.sendKeys.clear();
@@ -292,7 +317,8 @@ export class Backend extends EventTarget {
   }
   async deleteForEveryone(m) {
     await must(this.db.rpc("delete_message_for_everyone", { p_id: m.id }));
-    if (m.payload.media) await this.db.storage.from("chat-media").remove([m.payload.media.path]).catch?.(() => {});
+    const files = [m.payload.media, m.payload.once?.media, m.payload.video?.poster].filter(Boolean).map((r) => r.path);
+    if (files.length) await this.db.storage.from("chat-media").remove(files).catch?.(() => {});
     return { ...m, payload: { t: "deleted" } };
   }
   receipts(group, id) { return must(this.db.rpc("message_receipts", { gid: group, mid: id })); }
@@ -358,6 +384,15 @@ export class Backend extends EventTarget {
     this.media.set(sha256, Promise.resolve(URL.createObjectURL(new Blob([bytes], { type: mime }))));
     return { path, key: c.b64(key), sha256, mime, size: bytes.length, ...extra };
   }
+  /** The decrypted bytes, not remembered anywhere: for view-once photos. */
+  async mediaBytes(ref) {
+    const plain = await c.open(c.unb64(ref.key), new Uint8Array(await (await must(this.db.storage.from("chat-media").download(ref.path))).arrayBuffer()), mediaAad(ref.path));
+    if (c.hex(await c.sha256(plain)) !== ref.sha256) throw new Error("Attachment was tampered with");
+    return plain;
+  }
+  /** Drops this browser's own copy. */
+  forgetMedia(ref) { this.media.get(ref.sha256)?.then((u) => URL.revokeObjectURL(u), () => {}); this.media.delete(ref.sha256); }
+  removeMedia(ref) { return must(this.db.storage.from("chat-media").remove([ref.path])); }
   /** An object URL with the decrypted attachment. */
   mediaUrl(ref) {
     if (!this.media.has(ref.sha256)) {
@@ -443,6 +478,29 @@ export class Backend extends EventTarget {
     return must(this.db.from("exams").select("*").eq("group_id", group).gte("exam_date", yesterday).order("exam_date", { ascending: true }));
   }
   addExam(exam) { return must(this.db.from("exams").insert(exam)); }
+
+  // --- attendance (mine alone), shared expenses and "I'm bored" (migration 0018) ---
+
+  attendance() { return must(this.db.from("attendance").select("*").eq("user_id", this.me)); }
+  attendanceSubjects() { return must(this.db.from("attendance_subjects").select("*").eq("user_id", this.me)); }
+  /** [date] like "2026-12-26"; a null status takes [old], the mark it has now, off. */
+  async markClass(slot, date, status, old) {
+    if (old) await must(this.db.from("attendance").delete().eq("user_id", this.me).eq("day", old.day).eq("starts", old.starts).eq("subject", old.subject));
+    if (status) await must(this.db.from("attendance").upsert({ day: date, starts: slot.starts, subject: slot.subject, status }, { onConflict: "user_id,day,starts,subject" }));
+  }
+  setAttendanceSubject(row) { return must(this.db.from("attendance_subjects").upsert(row, { onConflict: "user_id,subject" })); }
+  async clearAttendance() {
+    await must(this.db.from("attendance").delete().eq("user_id", this.me));
+    await must(this.db.from("attendance_subjects").delete().eq("user_id", this.me));
+  }
+  expenses(group) { return must(this.db.from("expenses").select("*, expense_shares(user_id, amount)").eq("group_id", group).order("created_at", { ascending: false })); }
+  addExpense(group, { title, amount, paidBy, shares, payment }) {
+    return must(this.db.rpc("add_expense", { p_group: group, p_title: title, p_amount: amount, p_paid_by: paidBy, p_shares: shares, p_kind: payment ? "payment" : "expense" }));
+  }
+  deleteExpense(id) { return must(this.db.from("expenses").delete().eq("id", id)); }
+  boredNow(group) { return must(this.db.from("bored").select("*").eq("group_id", group).gte("free_until", new Date().toISOString())); }
+  imBored(group) { return must(this.db.rpc("im_bored", { gid: group })); }
+  stopBored(group) { return must(this.db.from("bored").delete().eq("group_id", group).eq("user_id", this.me)); }
 
   // --- shared notes: links and files. Unlike chats these aren't end-to-end encrypted (they aren't on the phone either) ---
 
@@ -567,6 +625,7 @@ export class Backend extends EventTarget {
     // Newer tables on their own channel: on a server without them only this one fails.
     listen("extras", [["message_pins", "*", "pin"], ["poll_votes", "*", "vote"]]);
     listen("plans", [["plans", "*", "plan"], ["plan_rsvps", "*", "plan"], ["materials", "*", "note"], ["groups", "*", "group"]]);
+    listen("everyday", [["expenses", "*", "plan"], ["bored", "*", "plan"]]);
     listen("calls", [["calls", "*", "call"]]);
   }
   async stop() {

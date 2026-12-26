@@ -71,6 +71,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -107,6 +108,7 @@ import com.gng.app.ui.components.SegmentedChoice
 import com.gng.app.data.homeChats
 import com.gng.app.ui.friendly
 import com.gng.app.ui.gngViewModel
+import com.gng.app.ui.timetable.TodayCard
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.icons.GroupIcons
 import com.gng.app.ui.update.UpdateActions
@@ -225,6 +227,15 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
         rows = build(latest)
     }
 
+    fun refreshToday() = viewModelScope.launch {
+        c.today.load()
+        runCatching { c.today.sendMarks(); c.today.refresh() }
+    }
+
+    fun markClass(slot: com.gng.app.data.TimetableSlot, status: String) = viewModelScope.launch {
+        runCatching { c.today.mark(java.time.LocalDate.now(com.gng.app.data.IST), slot, status) }.onFailure { error = it.friendly() }
+    }
+
     fun togglePin(row: ConversationRow) = viewModelScope.launch {
         val id = row.conversation.id
         c.chat.setPinned(id, id !in pinned)
@@ -291,12 +302,14 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
 }
 
 @Composable
-fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, onJoinCode: (String) -> Unit = {}) {
+fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, onJoinCode: (String) -> Unit = {}, onTimetable: () -> Unit = {}) {
     val context = LocalContext.current
     val c = context.container
     val scope = rememberCoroutineScope()
     val vm = gngViewModel { GroupsViewModel(it, me) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh(); vm.refreshToday() }
+    val today by c.today.state.collectAsStateWithLifecycle()
+    val now by produceState(java.time.Instant.now()) { while (true) { delay(20_000); value = java.time.Instant.now() } }
     var sheet by remember { mutableStateOf<GangSheetMode?>(null) }
     var picker by remember { mutableStateOf(false) }
     val updates = c.updates
@@ -324,6 +337,7 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
         updateState = updateState, updateActions = updates.actions(),
         requests = all.orEmpty().filter { it.conversation.isRequestFor(me.id) },
         loaded = vm.loaded,
+        today = today?.takeIf { it.me == me.id }?.let { data -> { TodayCard(data, now, onTimetable, vm::markClass, Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) } },
         pinned = vm.pinned,
         activeCalls = activeCalls.keys,
         ongoing = ongoing?.takeIf { it.phase != CallPhase.Ended && it.phase != CallPhase.Ringing },
@@ -399,6 +413,8 @@ fun GroupsContent(
     /** DMs from people you don't share a gang with, waiting for you to accept. */
     requests: List<ConversationRow> = emptyList(),
     loaded: Boolean = true,
+    /** Your next class, above the chats. */
+    today: (@Composable () -> Unit)? = null,
     pinned: Set<String> = emptySet(),
     /** Conversations with a call going on right now. */
     activeCalls: Set<String> = emptySet(),
@@ -537,6 +553,7 @@ fun GroupsContent(
                         )
                     }
                     else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                        if (today != null && !searching) item(key = "today") { today() }
                         if (requests.isNotEmpty() && !searching) {
                             item(key = "requests") { RequestsHeader(requests.size, showRequests) { showRequests = !showRequests } }
                             if (showRequests) {

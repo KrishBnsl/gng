@@ -252,8 +252,17 @@ class ChatRepository(
     suspend fun deleteForEveryone(m: ChatMessage): ChatMessage = withContext(Dispatchers.IO) {
         client.postgrest.rpc("delete_message_for_everyone", buildJsonObject { put("p_id", m.id) })
         // The attachment can't be opened without the key that was in the message, but don't keep it around either.
-        m.payload.media?.path?.let { path -> runCatching { client.storage.from("chat-media").delete(path) } }
+        val files = listOfNotNull(m.payload.media, m.payload.once?.media, m.payload.video?.poster).map { it.path }
+        if (files.isNotEmpty()) runCatching { client.storage.from("chat-media").delete(files) }
         m.copy(payload = Payload("deleted")).also { cache.put(listOf(it)) }
+    }
+
+    /** Takes a view-once photo I sent off the server. Once is enough, so that's remembered. */
+    suspend fun clearOnce(m: ChatMessage) = withContext(Dispatchers.IO) {
+        val path = m.payload.once?.media?.path ?: return@withContext
+        if (cache.getRaw("once-cleared:${m.id}") != null) return@withContext
+        client.storage.from("chat-media").delete(path)
+        cache.putRaw("once-cleared:${m.id}", "1")
     }
 
     /** Hides a message on this phone only. */

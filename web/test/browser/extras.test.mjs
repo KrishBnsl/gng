@@ -249,3 +249,118 @@ inBrowser("GIPHY: what's popular, searching, more on scrolling, sending, and err
   await p.see(".bubble", "look");
   assert.ok(!await p.run(() => document.querySelector("img[src*='evil.co']")), "an address that isn't GIPHY's is never loaded");
 });
+
+inBrowser("a friend's sticker: open it, save it, take it out again; and the last one used comes first", async (p) => {
+  await p.start(C);
+  const send = (color) => p.run(async (x, c) => {
+    const a = await T.friend("Asha Rao"), k = Object.assign(document.createElement("canvas"), { width: 512, height: 512 }), g = k.getContext("2d"); g.fillStyle = x; g.fillRect(20, 20, 300, 300);
+    const media = await a.upload(T.chat(c).id, new Uint8Array(await (await new Promise((r) => k.toBlob(r, "image/webp"))).arrayBuffer()), "image/webp", { w: 512, h: 512 });
+    await T.people.say(a, T.chat(c), { t: "sticker", media });
+  }, color, C);
+  const keep = async (n) => { await p.run((i) => { document.querySelectorAll(".bubble.sticker button")[i].click(); }, n); await p.see(".sticker-big img:not(.loading)"); await p.click(".sheet .primary", "Save sticker"); await p.gone(".sheet"); };
+  await send("red"); await p.see(".bubble.sticker img:not(.loading)"); await send("blue");
+  await p.until(() => document.querySelectorAll(".bubble.sticker img:not(.loading)").length === 2);
+  await keep(0); await keep(1);
+  const first = async () => { await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers"); await p.until(() => document.querySelectorAll(".pictures button").length === 2); return p.run(async () => { const g = new OffscreenCanvas(512, 512).getContext("2d"), i = document.querySelector(".pictures img"); await i.decode(); g.drawImage(i, 0, 0, 512, 512); const [r, , b] = g.getImageData(100, 100, 1, 1).data; return r > b ? "red" : "blue"; }); };
+  assert.equal(await first(), "blue", "saved last");
+  await p.click(".pictures button:nth-child(2)");
+  await p.until(() => document.querySelectorAll(".bubble.mine.sticker").length === 1);
+  assert.equal(await first(), "red", "used last");
+  await p.click(".picker [aria-label=Close]");
+  await p.run(() => { document.querySelectorAll(".bubble.sticker button")[0].click(); });
+  await p.click(".sheet .tonal", "Remove from my stickers");
+  await p.click(".composer " + picker);
+  await p.until(() => document.querySelectorAll(".pictures button").length === 1);
+});
+
+/** Any photo, chosen for a file input that isn't in the page. */
+const choose = (p, field) => p.run(async (f) => {
+  const k = Object.assign(document.createElement("canvas"), { width: 400, height: 300 }), g = k.getContext("2d"); g.fillStyle = "teal"; g.fillRect(0, 0, 400, 300);
+  const pick = HTMLInputElement.prototype.click; let input;
+  HTMLInputElement.prototype.click = function () { if (this.type === "file") input = this; else pick.call(this); };
+  $t(".menu button", f).click(); HTMLInputElement.prototype.click = pick;
+  const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => k.toBlob(r, "image/jpeg"))], "a.jpg", { type: "image/jpeg" }));
+  input.files = d.files; input.dispatchEvent(new Event("change"));
+}, field);
+const last = (p) => p.run(async (c) => { const m = (await (await T.friend("Asha Rao")).messages(T.chat(c).id)).at(-1); return { id: m.id, payload: m.payload }; }, C);
+const stored = (p, media) => p.run(async (m) => { try { await (await T.friend("Asha Rao")).mediaBytes(m); return true; } catch { return false; } }, media);
+
+inBrowser("the camera: take a photo, look at it, caption it, send it; and it's off again afterwards", async (p) => {
+  await p.start(C);
+  await p.run(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); globalThis.streams = []; navigator.mediaDevices.getUserMedia = async (o) => { const s = await real(o); streams.push(s); return s; }; });
+  await p.click(".composer [aria-label^=Attach]"); await p.click(".menu button", "Camera");
+  await p.until(() => document.querySelector(".viewfinder")?.videoWidth > 0);
+  await p.click(".shutter");
+  await p.see(".sheet img.review");
+  assert.ok(await p.run(() => streams.length && streams.every((s) => s.getTracks().every((t) => t.readyState === "ended"))), "camera light off");
+  await p.fill(".sheet input[type=text]", "sunset");
+  await p.click(".sheet .primary", "Send");
+  await p.see(".bubble.mine.image img:not(.loading)");
+  const { payload } = await last(p);
+  assert.deepEqual([payload.t, payload.text, payload.media.mime, payload.once], ["image", "sunset", "image/jpeg", undefined]);
+  await p.click(".composer [aria-label^=Attach]"); await p.click(".menu button", "Camera");
+  await p.see(".viewfinder"); await p.key("Escape"); await p.gone(".sheet");
+  await p.until(() => streams.length > 1 && streams.every((s) => s.getTracks().every((t) => t.readyState === "ended")));
+});
+
+inBrowser("a view-once photo I send: no preview, a count of who opened it, and off the server after everyone has", async (p) => {
+  await p.start(C);
+  await p.click(".composer [aria-label^=Attach]"); await choose(p, "View-once photo");
+  await p.see(".sheet .switch", "View once");
+  assert.equal(await p.run(() => document.querySelector(".sheet .switch input").checked), true);
+  await p.fill(".sheet input[type=text]", "secret"); await p.click(".sheet .primary", "Send");
+  await p.see(".bubble.mine .once", "not opened yet");
+  assert.equal(await p.run(() => document.querySelector(".bubble.mine .once").disabled), true, "the sender can't open it either");
+  const { id, payload } = await last(p);
+  assert.deepEqual([payload.t, payload.media, payload.once.text, payload.once.media.thumb], ["text", undefined, "secret", undefined]);
+  assert.ok(!payload.text.includes("secret"));
+  assert.equal(await stored(p, payload.once.media), true);
+  const others = await p.run((c) => T.chat(c).members?.length, C);
+  await p.run(async (c, i) => { await (await T.friend("Asha Rao")).vote(T.chat(c).id, i, [0]); }, C, id);
+  await p.until(() => /opened( by 1 of \d+)?$/.test($t(".bubble.mine .once small").textContent));
+  await p.run(async (c, i) => { await (await T.friend("Bilal Khan")).vote(T.chat(c).id, i, [0]); }, C, id);
+  for (let n = 0; n < 40 && (await stored(p, payload.once.media)); n++) await new Promise((r) => setTimeout(r, 100));
+  assert.equal(await stored(p, payload.once.media), false, `gone once all ${others} have opened it`);
+});
+
+inBrowser("a friend's view-once photo: opens one time, then never again, also after a reload", async (p) => {
+  await p.start(C);
+  await p.run(async (c) => {
+    const a = await T.friend("Asha Rao"), k = Object.assign(document.createElement("canvas"), { width: 300, height: 200 }); k.getContext("2d").fillRect(0, 0, 300, 200);
+    const media = await a.upload(T.chat(c).id, new Uint8Array(await (await new Promise((r) => k.toBlob(r, "image/jpeg"))).arrayBuffer()), "image/jpeg", { w: 300, h: 200 });
+    await T.people.say(a, T.chat(c), { t: "text", text: "Update gng", once: { media, text: "just for you" } });
+  }, C);
+  await p.click(".bubble .once", "Open photo");
+  await p.until(() => document.querySelector(".once-photo")?.naturalWidth === 300);
+  await p.see(".sheet", "just for you");
+  await p.key("Escape"); await p.gone(".sheet");
+  await p.see(".bubble .once", "Opened");
+  assert.equal(await p.run(() => document.querySelector(".bubble .once").disabled), true);
+  assert.ok(!(await p.text(".messages") ?? "").includes("just for you"));
+  await p.reload();
+  await p.see(".bubble .once", "Opened");
+});
+
+inBrowser("a photo that couldn't be sent comes back, caption and all, to try again", async (p) => {
+  await p.start(C);
+  p.expect(/No connection/);
+  await p.run(() => { const real = T.Backend.prototype.upload; globalThis.offline = true; globalThis.tries = 0; T.Backend.prototype.upload = function (...a) { if (!offline) return real.apply(this, a); tries++; return Promise.reject(new Error("No connection")); }; });
+  await p.click(".composer [aria-label^=Attach]"); await choose(p, "View-once photo");
+  await p.fill(".sheet input[type=text]", "still here"); await p.click(".sheet .primary", "Send");
+  await p.until(() => tries === 1 && document.querySelectorAll(".sheet").length === 1 && document.querySelector(".sheet input[type=text]")?.value === "still here");
+  assert.equal(await p.run(() => document.querySelector(".sheet .switch input").checked), true);
+  await p.run(() => { offline = false; });
+  await p.click(".sheet .primary", "Send");
+  await p.see(".bubble.mine .once", "not opened yet");
+});
+
+inBrowser("the camera says what's wrong, and tries again if it was only busy", async (p) => {
+  await p.start(C);
+  const fails = (names) => p.run((list) => { globalThis.real ??= navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (o) => { const name = list.shift(); if (name) throw new DOMException("x", name); return real(o); }; }, names);
+  const open = async () => { await p.click(".composer [aria-label^=Attach]"); await p.click(".menu button", "Camera"); };
+  p.expect(/Allow the camera|no camera|Couldn't start/);
+  await fails(["NotAllowedError"]); await open(); await p.see("#toast", "Allow the camera"); await p.gone(".sheet");
+  await fails(["NotFoundError"]); await open(); await p.see("#toast", "There's no camera"); await p.gone(".sheet");
+  await fails(["NotReadableError", "NotReadableError"]); await open(); await p.see("#toast", "Is another app using it?"); await p.gone(".sheet");
+  await fails(["NotReadableError"]); await open(); await p.until(() => document.querySelector(".viewfinder")?.videoWidth > 0);
+});

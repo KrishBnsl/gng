@@ -37,9 +37,9 @@ const fold = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]+/g, "").toLowerC
 export const searchWords = (q) => fold(q).split(/\s+/).filter(Boolean);
 export const matches = (words, s) => { const f = fold(s ?? ""); return words.length > 0 && words.every((w) => f.includes(w)); };
 export function searchText(p) {
-  if (["locked", "deleted", "sticker"].includes(p.t) || p.gif) return "";
+  if (["locked", "deleted", "sticker"].includes(p.t) || p.gif || p.once) return "";
   if (p.contact) return p.contact.name;
-  if (p.t === "file") return p.voice ? "" : p.media?.name ?? "";
+  if (p.t === "file") return p.voice || p.video ? "" : p.media?.name ?? "";
   return p.text ?? "";
 }
 
@@ -47,11 +47,11 @@ export function searchText(p) {
 export function preview(p) {
   switch (p.t) {
     case "image": return (p.media?.mime === "image/gif" ? "🎞️ GIF" : "📷 Photo") + (p.text ? " · " + p.text : "");
-    case "file": return p.contact ? "👤 " + p.contact.name : p.voice ? `🎤 Voice message (${clock(p.voice.ms)})` : "📎 " + (p.media?.name ?? "File");
+    case "file": return p.contact ? "👤 " + p.contact.name : p.voice ? `🎤 Voice message (${clock(p.voice.ms)})` : p.video ? `🎥 Video (${clock(p.video.ms)})` : "📎 " + (p.media?.name ?? "File");
     case "sticker": return "Sticker";
     case "locked": return "🔒 Message (waiting to unlock)";
     case "deleted": return "This message was deleted";
-    default: return p.gif ? (p.gif.sticker ? "Sticker" : "🎞️ GIF") : p.poll ? "📊 " + p.poll.question : p.text ?? "";
+    default: return p.once ? "📷 View-once photo" : p.gif ? (p.gif.sticker ? "Sticker" : "🎞️ GIF") : p.poll ? "📊 " + p.poll.question : p.text ?? "";
   }
 }
 
@@ -101,7 +101,7 @@ export function readVcards(text) {
 /** The day and time at college, wherever this browser is. */
 export function campusNow(at = new Date()) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((x) => [x.type, x.value]));
-  return { day: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday) + 1, time: `${p.hour}:${p.minute}` };
+  return { day: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday) + 1, time: `${p.hour}:${p.minute}`, date: at.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) };
 }
 export function classStatus(slots, { day, time: at }) {
   const today = slots.filter((s) => s.day === day).sort((a, b) => (a.starts < b.starts ? -1 : 1));
@@ -156,3 +156,103 @@ export function reminders({ plans, exams }, me, now = new Date()) {
   const at = campusNow(now).time, evening = at >= "19:00" && at < "22:00", today = campusDate(now), seven = Date.parse(today + "T19:00+05:30");
   return [...soon, ...(evening ? exams.filter((x) => daysUntil(x.exam_date, today) === 1 && Date.parse(x.created_at) < seven).map((x) => ({ group: x.group_id, id: `exam:${x.id}:${x.exam_date}`, title: `${EXAM_NAMES[x.kind] ?? "Exam"} tomorrow`, text: x.subject })) : [])];
 }
+
+// --- view-once photos (ChatModels.kt): each person can open one once; opening it is recorded like a vote for option 0 ---
+
+export const ONCE_TEXT = "📷 View-once photo. Update gng to open it.";
+const ONCE_MS = 14 * 86400_000;
+/** "ready", "opened" or "expired"; for one I sent, how many opened it. [members] and [opened] are user ids. */
+export function onceState(m, me, members, opened, now = Date.now()) {
+  const others = members.filter((id) => id !== m.userId);
+  if (m.userId === me) return { opened: others.filter((id) => opened.has(id)).length, of: others.length };
+  return opened.has(me) ? "opened" : now - m.at > ONCE_MS ? "expired" : "ready";
+}
+/** Whether the file can go from the server: everyone has opened it, or nobody can any more. */
+export function onceDone(m, members, opened, now = Date.now()) {
+  const others = members.filter((id) => id !== m.userId);
+  return (others.length > 0 && others.every((id) => opened.has(id))) || now - m.at > ONCE_MS;
+}
+
+// --- attendance (core/Attendance.kt, data/Everyday.kt) ---
+
+export function attendance(went, total, target = 75) {
+  const onTrack = went * 100 >= target * total, canSkip = Math.max(0, Math.floor((went * 100) / target) - total), short = target * total - went * 100;
+  const mustAttend = onTrack ? 0 : target === 100 ? null : Math.ceil(short / (100 - target));
+  const advice = total === 0 ? "Nothing marked yet"
+    : !onTrack ? (mustAttend === null ? `Can't get back to ${target}%` : mustAttend === 1 ? `Go to the next one to get back to ${target}%` : `Go to the next ${mustAttend} to get back to ${target}%`)
+    : canSkip === 0 ? "Don't miss the next one" : canSkip === 1 ? "You can skip 1 class" : `You can skip ${canSkip} classes`;
+  return { percent: total === 0 ? null : Math.floor((went * 100) / total), onTrack, canSkip, mustAttend, advice };
+}
+const subjectKey = (s) => s.trim().toLowerCase();
+export const markOf = (marks, slot, date) => marks.find((m) => m.day === date && m.starts.slice(0, 5) === slot.starts.slice(0, 5) && subjectKey(m.subject) === subjectKey(slot.subject));
+/** Per subject, however it's capitalised: what's marked, on top of what was attended before. */
+export function attendanceBySubject(slots, marks, subjects) {
+  const names = new Map();
+  for (const x of [...slots, ...subjects, ...marks]) if (!names.has(subjectKey(x.subject))) names.set(subjectKey(x.subject), x.subject);
+  return [...names].map(([key, subject]) => {
+    const settings = subjects.find((s) => subjectKey(s.subject) === key) ?? { subject, went_before: 0, total_before: 0, target: 75 };
+    const count = (status) => marks.filter((m) => subjectKey(m.subject) === key && m.status === status).length;
+    return { subject, settings, target: settings.target, went: settings.went_before + count("went"), total: settings.total_before + count("went") + count("missed") };
+  }).sort((a, b) => a.subject.localeCompare(b.subject));
+}
+
+// --- shared expenses, in paise (core/Expenses.kt) ---
+
+/** Equal parts that add up exactly: the odd paise go to the first few. */
+export function split(amount, people) {
+  const each = Math.floor(amount / people.length), odd = amount % people.length;
+  return Object.fromEntries(people.map((who, i) => [who, each + (i < odd ? 1 : 0)]));
+}
+/** Map of who is owed (positive) or owes (negative). */
+export function balances(expenses) {
+  const out = new Map(), add = (who, n) => out.set(who, (out.get(who) ?? 0) + n);
+  for (const e of expenses) { add(e.paid_by, e.amount); for (const s of e.expense_shares) add(s.user_id, -s.amount); }
+  return new Map([...out].filter(([, n]) => n !== 0));
+}
+/** Few payments that settle everything: whoever owes most pays whoever is owed most, and so on. */
+export function settle(balance) {
+  const order = (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1), out = [];
+  let owed = [...balance].filter(([, n]) => n > 0).sort(order), owes = [...balance].filter(([, n]) => n < 0).map(([who, n]) => [who, -n]).sort(order);
+  while (owed.length && owes.length) {
+    const [[to, credit], ...o] = owed, [[from, debt], ...d] = owes, amount = Math.min(credit, debt);
+    out.push({ from, to, amount });
+    owed = [...o, [to, credit - amount]].filter(([, n]) => n > 0).sort(order);
+    owes = [...d, [from, debt - amount]].filter(([, n]) => n > 0).sort(order);
+  }
+  return out;
+}
+/** "640", "640.5" or "₹1,240.50" in paise; null if it isn't an amount. */
+export function parseRupees(text) {
+  const m = /^(\d{1,7})(?:\.(\d{0,2}))?$/.exec(text.trim().replace(/^₹/, "").replaceAll(",", "").trim()), n = m && Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0"));
+  return n >= 1 && n <= 100_000_000 ? n : null;
+}
+export const rupees = (paise) => { const p = Math.abs(paise); return "₹" + Math.floor(p / 100) + (p % 100 ? "." + String(p % 100).padStart(2, "0") : ""); };
+
+/** The first link in a message, as the phone finds it (core/LinkPreviews.kt). */
+export function firstLink(text) {
+  const link = /\b(https?:\/\/|www\.)[^\s<>"]+[^\s<>".,;:!?)\]]/i.exec(text ?? "")?.[0];
+  return link ? (/^https:\/\//i.test(link) ? link : /^http:\/\//i.test(link) ? "https://" + link.slice(7) : "https://" + link) : null;
+}
+
+/** Whether a message can go to another chat: not view-once photos, and nothing this browser couldn't read. */
+export const canForward = (m) => m.id > 0 && m.kind === "text" && !m.payload.once && ["text", "legacy", "image", "file", "sticker"].includes(m.payload.t);
+
+// --- recovery codes (core/RecoveryCodes.kt) ---------------------------------------------------------------------
+
+/** However it was typed: small letters, spaces, O for 0. Null if it can't be a code. */
+export function recoveryCode(input) {
+  const clean = input.toUpperCase().replace(/[^\p{L}\p{N}]/gu, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+  return /^[0-9A-HJKMNP-TV-Z]{25}$/.test(clean) ? clean : null;
+}
+
+// --- today's classes (core/Today.kt) ------------------------------------------------------------------------------
+
+/** "Now, until 11am", "In 20 min", "At 2pm". */
+export function whenLabel(slot, at) {
+  const start = slot.starts.slice(0, 5), end = slot.ends.slice(0, 5);
+  if (start <= at && at < end) return `Now, until ${hhmm(end)}`;
+  const n = minutes(start) - minutes(at);
+  return n >= 1 && n <= 45 ? `In ${n} min` : `At ${hhmm(start)}`;
+}
+/** The first class today that has started and isn't marked yet. */
+export const toMark = (slots, marks, now) => slots.filter((s) => s.day === now.day && s.starts.slice(0, 5) <= now.time).sort((a, b) => (a.starts < b.starts ? -1 : 1)).find((s) => !markOf(marks, s, now.date));

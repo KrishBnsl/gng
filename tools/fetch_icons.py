@@ -15,7 +15,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RES = ROOT / "app/src/main/res/drawable"
 KT = ROOT / "app/src/main/kotlin/com/gng/app/ui/icons/GngIcons.kt"
 BASE = "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsrounded/{name}/{style}/24px.svg"
-MIRRORED = {"arrow_back", "arrow_forward", "chevron_right", "send", "logout", "reply", "open_in_new", "help"}
+MIRRORED = {"arrow_back", "arrow_forward", "chevron_right", "send", "logout", "reply", "open_in_new", "help", "forward"}
 
 
 def fetch(name: str, style: str) -> str:

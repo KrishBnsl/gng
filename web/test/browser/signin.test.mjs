@@ -163,3 +163,32 @@ inBrowser("when starting fails there's a way to try again", async (p) => {
   await p.see("p", "server on fire");
   await p.see("button", "Try again");
 });
+
+inBrowser("a recovery code opens your chats here without the phone", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ phone: true, signedIn: false }));
+  // A backup as the phone makes it (KeyBackup.kt).
+  await p.run(async () => {
+    const c = await import("./js/crypto.js"), secret = sessionStorage.getItem("phone"), aad = "gng-key-backup-v1|me-id";
+    const key = await c.sha256(c.utf8(`${aad}|0123456789ABCDEFGHJKMNPQR`));
+    T.server.write("key_backups", { key_id: await c.keyIdOf(JSON.parse(secret).publicKey), sealed: c.b64(await c.seal(key, c.utf8(secret), aad)), user_id: "me-id" }, "me-id");
+  });
+  await p.reload();
+  await login(p);
+  await p.see("h1", "Link this browser with your phone");
+  await p.click("button", "Use my recovery code");
+  await p.fill(".sheet [name=recovery]", "99999-99999-99999-99999-99999"); await p.click(".sheet .primary", "Open my chats");
+  await p.see("#toast", "not the right code");
+  await p.fill(".sheet [name=recovery]", "ol234 56789 abcde fghjk mnpqr"); await p.click(".sheet .primary", "Open my chats");
+  await p.see(".chat-row", "Chai Club"); await p.gone(".sheet");
+  await p.reload(); await p.see(".chat-row", "Chai Club");
+});
+
+inBrowser("no recovery code is asked for when there's no backup, or only of an older phone's key", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ phone: true, signedIn: false }));
+  await p.run(() => T.server.write("key_backups", { key_id: "0".repeat(16), sealed: "x", user_id: "me-id" }, "me-id"));
+  await p.reload();
+  await login(p);
+  await p.see("h1", "Link this browser with your phone"); await p.gone("button", "Use my recovery code");
+});

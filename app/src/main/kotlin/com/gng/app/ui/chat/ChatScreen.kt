@@ -107,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -116,7 +117,10 @@ import com.gng.app.container
 import com.gng.app.data.ChatMessage
 import com.gng.app.data.Giphy
 import com.gng.app.data.IST
+import com.gng.app.data.LinkInfo
 import com.gng.app.data.MediaRef
+import com.gng.app.data.canForward
+import com.gng.app.data.OnceState
 import com.gng.app.data.Payload
 import com.gng.app.data.Profile
 import com.gng.app.data.SendState
@@ -168,6 +172,8 @@ data class ChatUiState(
     val recording: RecordingUi? = null,
     /** The search in this chat, while its bar is open. */
     val search: ChatSearchUi? = null,
+    /** The page behind a link being written. */
+    val link: LinkInfo? = null,
 )
 
 /** What the chat can do. Defaults do nothing, for previews. */
@@ -181,12 +187,19 @@ data class ChatActions(
     val onLoadOlder: () -> Unit = {},
     val onPhotos: () -> Unit = {},
     val onCamera: () -> Unit = {},
+    val onOncePhoto: () -> Unit = {},
+    val onceState: (ChatMessage) -> OnceState = { OnceState.Opened },
+    /** The photo in a view-once message, the one time it can be opened. */
+    val openOnce: suspend (ChatMessage) -> ByteArray? = { null },
+    val onOnceClosed: () -> Unit = {},
     val onFile: () -> Unit = {},
     val onSticker: (File) -> Unit = {},
     val onGif: (Payload) -> Unit = {},
     val onOpenFile: (MediaRef) -> Unit = {},
     val onSaveMedia: (MediaRef) -> Unit = {},
     val onSaveSticker: (MediaRef) -> Unit = {},
+    val onForward: (ChatMessage, List<String>) -> Unit = { _, _ -> },
+    val onRemoveLink: () -> Unit = {},
     val onJoinCall: (String) -> Unit = {},
     val onOpenEvent: (ChatMessage) -> Unit = {},
     val onNotice: (String) -> Unit = {},
@@ -250,27 +263,31 @@ fun ChatScreen(
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
         if (uris.isNotEmpty()) vm.sendImages(context, uris)
     }
-    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::sendFile) }
-
-    // The phone's own camera app takes the picture; it goes to the chat when you accept it there.
-    // Saveable, because Android may close gng while the camera is open.
-    var photoName by rememberSaveable { mutableStateOf<String?>(null) }
-    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        photoName?.let { vm.onPhotoTaken(it, taken) }
-        photoName = null
-    }
+    // The camera's photo (or one picked to be seen once) is looked at before it's sent.
+    var review by rememberSaveable { mutableStateOf<String?>(null) }
+    var reviewOnce by rememberSaveable { mutableStateOf(false) }
+    var shot by rememberSaveable { mutableStateOf<String?>(null) }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken -> if (taken) { reviewOnce = false; review = shot } else shot?.let { vm.discardShot(android.net.Uri.parse(it)) } }
     fun openCamera() {
-        val (name, uri) = vm.newPhoto()
-        photoName = name
-        runCatching { takePhoto.launch(uri) }.onFailure {
-            photoName = null
-            vm.error = "Couldn't open the camera"
-        }
+        val file = File(File(context.cacheDir, "shared").apply { mkdirs() }, "camera-${System.currentTimeMillis()}.jpg")
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        shot = uri.toString()
+        runCatching { takePhoto.launch(uri) }.onFailure { vm.error = "Couldn't open the camera" }
     }
-    // gng has the camera permission for calls, and then Android wants it granted for this too.
-    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) openCamera() else vm.error = "Allow the camera in Android's settings to take photos"
+    // Android asks this of apps that use the camera themselves, as gng does for calls.
+    val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) openCamera() else vm.error = "Allow the camera for gng to take photos" }
+    val pickOnce = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { reviewOnce = true; review = uri.toString() } }
+    var reviewCaption by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(vm.unsentPhoto) {
+        val back = vm.unsentPhoto ?: return@LaunchedEffect
+        reviewOnce = back.once; reviewCaption = back.caption; review = back.uri.toString()
+        vm.unsentPhoto = null
     }
+    review?.let { photo ->
+        val uri = android.net.Uri.parse(photo)
+        PhotoReview(uri, startOnce = reviewOnce, startCaption = reviewCaption, onDismiss = { review = null; reviewCaption = ""; vm.discardShot(uri) }) { caption, once -> review = null; reviewCaption = ""; vm.sendPhoto(uri, caption, once) }
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::sendFile) }
 
     // "Tap to join" on a call: needs the mic, then opens the call screen.
     var callToJoin by remember { mutableStateOf<String?>(null) }
@@ -292,16 +309,6 @@ fun ChatScreen(
         }
     }
 
-    vm.unsentPhotos.firstOrNull()?.let { photo ->
-        AlertDialog(
-            onDismissRequest = {}, // the only copy: ask for a clear answer
-            title = { Text("Photo not sent") },
-            text = { Text("Check your connection and try again. Discarding deletes the photo.") },
-            confirmButton = { TextButton(onClick = { vm.retryPhoto(photo) }) { Text("Try again") } },
-            dismissButton = { TextButton(onClick = { vm.discardPhoto(photo) }) { Text("Discard") } },
-        )
-    }
-
     ChatContent(
         ctx = ctx,
         state = ChatUiState(
@@ -314,6 +321,7 @@ fun ChatScreen(
             votes = vm.votes,
             recording = vm.recording,
             search = vm.search,
+            link = vm.link,
         ),
         media = media,
         stickers = c.stickers,
@@ -325,20 +333,23 @@ fun ChatScreen(
             onRetry = { vm.retry(it) },
             onDiscard = { vm.discard(it) },
             onLoadOlder = vm::loadOlder,
-            onPhotos = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onPhotos = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
             onCamera = {
-                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-                    openCamera()
-                } else {
-                    askCamera.launch(Manifest.permission.CAMERA)
-                }
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) openCamera()
+                else askCamera.launch(Manifest.permission.CAMERA)
             },
+            onOncePhoto = { pickOnce.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onceState = vm::onceState,
+            openOnce = vm::openOnce,
+            onOnceClosed = vm::closeOnce,
             onFile = { pickFile.launch(arrayOf("*/*")) },
             onSticker = vm::sendSticker,
             onGif = { vm.sendGif(it) },
             onOpenFile = { vm.openFile(context, it) },
             onSaveMedia = { vm.saveMedia(it) },
             onSaveSticker = { vm.saveSticker(it) },
+            onForward = vm::forward,
+            onRemoveLink = vm::removeLink,
             onJoinCall = { callId ->
                 callToJoin = callId
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -449,6 +460,10 @@ fun ChatContent(
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     var viewing by remember { mutableStateOf<MediaRef?>(null) }
+    var sticker by remember { mutableStateOf<MediaRef?>(null) }
+    var playing by remember { mutableStateOf<MediaRef?>(null) }
+    var forwarding by remember { mutableStateOf<ChatMessage?>(null) }
+    var opening by rememberSaveable { mutableStateOf<Long?>(null) }
     var highlighted by remember { mutableStateOf<Long?>(null) }
     var stickersOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -578,9 +593,13 @@ fun ChatContent(
                                     onDoubleTap = { actions.onReact(m, "❤️") },
                                     onQuoteTap = ::jumpTo,
                                     onOpenImage = { viewing = it },
+                                    onOpenSticker = { sticker = it },
+                                    onOpenVideo = { playing = it },
                                     onOpenFile = actions.onOpenFile,
                                     onRetry = { actions.onRetry(m) },
                                     onShowReactions = { reactionsFor = m },
+                                    once = m.payload.once?.let { actions.onceState(m) },
+                                    onOpenOnce = { opening = m.id },
                                     poll = m.payload.poll?.let {
                                         PollUi(state.votes[m.id].orEmpty(), onVote = { i -> actions.onVote(m, i) }, onShowVotes = { votesFor = m })
                                     },
@@ -609,6 +628,7 @@ fun ChatContent(
             )
         }
         if (state.typing.isNotEmpty()) TypingLine(state.typing.map { ctx.nameOf(it).substringBefore(' ') }, ctx.isDm)
+        state.link?.takeIf { ctx.canSendMessages && state.editing == null }?.let { LinkDraft(it, actions.onRemoveLink) }
         state.replyTo?.let { target -> ReplyBanner(target, ctx, onClose = { actions.onReply(null) }) }
         state.editing?.let { target ->
             EditBanner(target, onClose = {
@@ -665,6 +685,7 @@ fun ChatContent(
                 onFocused = { stickersOpen = false },
                 onPhotos = actions.onPhotos,
                 onCamera = actions.onCamera,
+                onOncePhoto = actions.onOncePhoto,
                 onFile = actions.onFile,
                 onPoll = { writingPoll = true },
                 recording = state.recording,
@@ -697,6 +718,7 @@ fun ChatContent(
             onDismiss = { actionsFor = null },
             onReact = { actions.onReact(m, it); actionsFor = null },
             onReply = { actions.onReply(m); actionsFor = null },
+            onForward = { forwarding = m; actionsFor = null },
             onInfo = { infoFor = m; actionsFor = null },
             reactionCount = state.reactions[m.id].orEmpty().size,
             onShowReactions = { reactionsFor = m; actionsFor = null },
@@ -711,6 +733,8 @@ fun ChatContent(
             onPin = { actions.onPin(m, it); actionsFor = null },
         )
     }
+    forwarding?.let { m -> ForwardSheet(m.payload.preview().take(120), onDismiss = { forwarding = null }) { to -> forwarding = null; actions.onForward(m, to) } }
+    playing?.let { ref -> VideoPlayer(ref, media, onSave = { actions.onSaveMedia(ref) }, onFailed = actions.onNotice, onDismiss = { playing = null }) }
     deleting?.let { m ->
         DeleteDialog(
             forEveryone = actions.canDeleteForEveryone(m),
@@ -745,6 +769,16 @@ fun ChatContent(
         // Rough statuses straight away, exact times once the server answers.
         val details by produceState(actions.detailsFor(m), m.id) { value = actions.loadReceipts(m).ifEmpty { value } }
         InfoSheet(m, ctx, actions.receiptFor(m), details, state.reactions[m.id].orEmpty(), onDismiss = { infoFor = null })
+    }
+    opening?.let { id -> state.messages.firstOrNull { it.id == id } }?.let { m -> OnceViewer(m, actions.openOnce, onDismiss = { opening = null; actions.onOnceClosed() }) }
+    sticker?.let { ref ->
+        val name = ref.sha256.take(24)
+        StickerSheet(
+            load = { media.load(ref) }, saved = stickers?.isSaved(name) == true, onDismiss = { sticker = null },
+            onSave = { actions.onSaveSticker(ref); sticker = null },
+            onUnsave = { scope.launch { stickers?.unsave(name) }; sticker = null },
+            onSend = null,
+        )
     }
     viewing?.let { ref -> ImageViewer(ref, media, onSave = { actions.onSaveMedia(ref) }, onDismiss = { viewing = null }) }
 }
@@ -900,6 +934,7 @@ private fun Composer(
     onToggleStickers: () -> Unit,
     onPhotos: () -> Unit,
     onCamera: () -> Unit,
+    onOncePhoto: () -> Unit,
     onFile: () -> Unit,
     onPoll: () -> Unit,
     onSend: () -> Unit,
@@ -917,8 +952,12 @@ private fun Composer(
             IconButton(onClick = { attach = true }, modifier = Modifier.padding(bottom = 4.dp)) { GngIcon(GngIcons.Add, "Attach") }
             DropdownMenu(attach, onDismissRequest = { attach = false }) {
                 DropdownMenuItem(
-                    text = { Text("Photos") }, leadingIcon = { GngIcon(GngIcons.PhotoLibrary, null) },
+                    text = { Text("Photos and videos") }, leadingIcon = { GngIcon(GngIcons.PhotoLibrary, null) },
                     onClick = { attach = false; onPhotos() },
+                )
+                DropdownMenuItem(
+                    text = { Text("View-once photo") }, leadingIcon = { GngIcon(GngIcons.Timer, null) },
+                    onClick = { attach = false; onOncePhoto() },
                 )
                 DropdownMenuItem(
                     text = { Text("File") }, leadingIcon = { GngIcon(GngIcons.AttachFile, null) },
@@ -934,7 +973,7 @@ private fun Composer(
             TextField(
                 value = draft,
                 onValueChange = onDraft,
-                placeholder = { Text(placeholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                placeholder = { Text(placeholder) },
                 maxLines = 5,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = Color.Transparent,
@@ -944,13 +983,11 @@ private fun Composer(
                 ),
                 trailingIcon = {
                     Row {
-                        // Makes room for the text once you're writing.
-                        if (draft.text.isBlank() && !editing) {
-                            IconButton(onClick = onCamera) { GngIcon(GngIcons.PhotoCamera, "Take a photo", tint = scheme.onSurfaceVariant) }
-                        }
                         IconButton(onClick = onToggleStickers) {
                             GngIcon(GngIcons.Mood, if (stickersOpen) "Hide stickers and GIFs" else "Stickers and GIFs", tint = if (stickersOpen) scheme.primary else scheme.onSurfaceVariant)
                         }
+                        // Out of the way once you're writing, like WhatsApp's.
+                        if (draft.text.isBlank() && !editing) IconButton(onClick = onCamera) { GngIcon(GngIcons.PhotoCamera, "Camera", tint = scheme.onSurfaceVariant) }
                     }
                 },
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
@@ -1035,10 +1072,11 @@ const val ALL_TAG = "all"
 @Composable
 private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
     val packs by store.packs.collectAsState()
+    val progress by store.progress.collectAsState()
     val scope = rememberCoroutineScope()
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
-    var deleting by remember { mutableStateOf<File?>(null) }
+    var open by remember { mutableStateOf<File?>(null) }
     var linked by remember { mutableStateOf(store.hasWhatsAppSource) }
     LaunchedEffect(Unit) {
         store.load()
@@ -1078,7 +1116,7 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
                         onClick = {
                             if (linked) {
                                 message = "Checking WhatsApp for new stickers…"
-                                scope.launch { message = store.syncWhatsApp()?.describe() ?: "Couldn't read WhatsApp's folder" }
+                                scope.launch { message = store.syncWhatsApp()?.describe() ?: if (store.importing) "Still bringing them in…" else "Couldn't read WhatsApp's folder" }
                             } else {
                                 message = "Tap \"Use this folder\" on the next screen to bring in all your WhatsApp stickers"
                                 importFolder.launch(StickerStore.WHATSAPP_STICKERS_URI)
@@ -1102,7 +1140,7 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
                     )
                 }
             }
-            message?.let { Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
+            (progress?.let { "Bringing in WhatsApp stickers: ${it.done} of ${it.total}. You can keep chatting." } ?: message)?.let { Text(it, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 16.dp)) }
             val pack = packs.firstOrNull { it.id == selected } ?: packs.firstOrNull()
             if (pack == null) {
                 Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1121,7 +1159,7 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
                         AsyncImage(
                             model = file, contentDescription = "Sticker", contentScale = ContentScale.Fit,
                             modifier = Modifier.size(76.dp).padding(4.dp).clip(RoundedCornerShape(8.dp))
-                                .combinedClickable(onClick = { onSend(file) }, onLongClick = { deleting = file }),
+                                .combinedClickable(onClick = { onSend(file) }, onLongClick = { open = file }),
                         )
                     }
                 }
@@ -1142,13 +1180,15 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
             }
         }
     }
-    deleting?.let { file ->
-        AlertDialog(
-            onDismissRequest = { deleting = null },
-            icon = { GngIcon(GngIcons.Delete, null) },
-            title = { Text("Remove this sticker?") },
-            confirmButton = { TextButton(onClick = { scope.launch { store.delete(file) }; deleting = null }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Keep") } },
+    open?.let { file ->
+        val name = file.nameWithoutExtension
+        val saved = store.isSaved(name)
+        StickerSheet(
+            load = { file }, saved = saved, onDismiss = { open = null },
+            onSave = { scope.launch { if (store.saveReceived(file)) message = "Saved to your stickers" }; open = null },
+            onUnsave = { scope.launch { store.unsave(name) }; open = null },
+            onSend = { open = null; onSend(it) },
+            onDelete = if (saved) null else ({ scope.launch { store.delete(file) }; open = null }),
         )
     }
 }
@@ -1164,6 +1204,7 @@ private fun MessageActionsSheet(
     onInfo: () -> Unit,
     reactionCount: Int = 0,
     onShowReactions: () -> Unit = {},
+    onForward: () -> Unit = {},
     onSaveMedia: () -> Unit,
     onSaveSticker: () -> Unit,
     onRetry: () -> Unit,
@@ -1206,15 +1247,16 @@ private fun MessageActionsSheet(
             SheetAction(GngIcons.Delete, "Delete", onDiscard)
         }
         if (!m.isPending && !deleted) SheetAction(GngIcons.Reply, "Reply", onReply)
+        if (m.canForward) SheetAction(GngIcons.Forward, "Forward", onForward)
         if (canEdit) SheetAction(GngIcons.Edit, "Edit", onEdit)
         if (pinned != null && !m.isPending && !deleted) {
             SheetAction(if (pinned) GngIcons.PushPinFill else GngIcons.PushPin, if (pinned) "Unpin" else "Pin") { onPin(!pinned) }
         }
         if (reactionCount > 0 && !deleted) SheetAction(GngIcons.AddReaction, "Reactions ($reactionCount)", onShowReactions)
-        m.payload.text?.takeIf { it.isNotBlank() && !deleted }?.let { text ->
+        m.payload.text?.takeIf { it.isNotBlank() && !deleted && m.payload.once == null }?.let { text ->
             SheetAction(GngIcons.ContentCopy, "Copy") { clipboard.setText(AnnotatedString(text)); onDismiss() }
         }
-        if (m.payload.t == "image") SheetAction(GngIcons.Download, "Save to gallery", onSaveMedia)
+        if (m.payload.t == "image" || m.payload.video != null) SheetAction(GngIcons.Download, "Save to gallery", onSaveMedia)
         if (m.payload.t == "sticker" && m.userId != ctx.me.id) SheetAction(GngIcons.Star, "Save sticker", onSaveSticker)
         if (m.userId == ctx.me.id && !m.isPending && !deleted) SheetAction(GngIcons.Info, "Info", onInfo)
         if (m.state != SendState.Failed) SheetAction(GngIcons.Delete, "Delete", onDelete)

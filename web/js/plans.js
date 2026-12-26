@@ -1,6 +1,7 @@
 // The side panel's plans: quick suggestions, today's lunch, and exams.
 import * as f from "./format.js";
 import { FOOD_ICONS, iconOf, iconPick, suggest } from "./picks.js";
+import { boredCard, expensesCard } from "./everyday.js";
 import { attempt, avatar, confirmSheet, field, h, icon, iconButton, sheet } from "./ui.js";
 
 const KINDS = { lunch: ["Lunch", "restaurant"], snacks: ["Snacks", "bakery_dining"], outing: ["Outing", "directions_car"], study: ["Study", "menu_book"], other: ["Other", "auto_awesome"] };
@@ -10,12 +11,13 @@ const PLACES = ["Mic Mac", "Nescafe", "Hostel mess", "Main canteen", "Rohini", "
 
 export async function plansPanel(app, chat) {
   const { be } = app, ids = chat.members.map((m) => m.user_id);
-  const [plans, exams, slots, lunches] = await Promise.all([be.plans(chat.gangId), be.exams(chat.gangId), be.classes(ids), be.lunchToday()]);
+  const [plans, exams, slots, lunches, bored, money] = await Promise.all([be.plans(chat.gangId), be.exams(chat.gangId), be.classes(ids), be.lunchToday(), boredCard(app, chat), expensesCard(app, chat)]);
   const answers = [["in", "I'm in"], ["maybe", "Maybe"], ["out", "Can't"]];
   const free = f.freeTogether(slots, f.campusNow().day, "11:30", "16:00"), ate = lunches.filter((l) => ids.includes(l.user_id)), mine = ate.find((l) => l.user_id === be.me);
   return [
     h("div.kinds", { role: "group", ariaLabel: "New plan" }, Object.entries(KINDS).map(([kind, [label, i]]) => h("button", { type: "button", onclick: () => newPlan(app, chat, kind) }, icon(i), label))),
     slots.length > 0 && h("div.free-lunch", icon("schedule"), h("span", h("strong", "Free for lunch today"), h("small", free.length ? free.map(([a, b]) => `${f.hhmm(a)} to ${f.hhmm(b)}`).join(", ") : "Nobody's free at the same time today."))),
+    bored, money,
     !plans.length && h("p.note", "Nothing coming up. Suggest lunch?"),
     plans.map((p) => {
       const at = new Date(p.starts_at), answer = p.rsvps.find((r) => r.user_id === be.me)?.answer;

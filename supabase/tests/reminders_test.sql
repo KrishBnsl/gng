@@ -19,9 +19,6 @@ $$;
 create function test.ist(at time) returns timestamptz language sql stable as $$
   select ((now() at time zone 'Asia/Kolkata')::date + at) at time zone 'Asia/Kolkata';
 $$;
-create function test.push_is_set_up() returns void language sql as $$
-  insert into vault.decrypted_secrets values ('push_function_url', 'https://push.test'), ('push_webhook_secret', 's3cret');
-$$;
 
 begin; -- a plan gets one reminder, in the shape the push function expects
 do $$
@@ -131,7 +128,7 @@ begin
   perform test.fails('select public.send_due_reminders()', 'permission denied%');
   assert not exists (select 1 from reminders_sent), 'the log is hidden';
   perform test.logout();
-  assert (select array_agg(schedule || ' ' || command) from cron.job)
+  assert (select array_agg(schedule || ' ' || command) from cron.job where jobname = 'gng-reminders')
     = array['*/5 * * * * select public.send_due_reminders()'], 'scheduled once, even after running 0014 twice';
 end $$;
 rollback;
