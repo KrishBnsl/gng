@@ -208,3 +208,16 @@ inBrowser("the open gang's channels are cards of their own, and the main chats s
   await p.size(1280, 800); await p.see(".chat-list .channel", "General"); await p.gone(".chat-top .channel");
   await p.open("Bilal Khan"); await p.gone(".chat-list .channel"); // folded up again
 });
+
+inBrowser("between a gang and a DM the cards move together, straight to where they go", async (p) => {
+  await p.start(C); await p.still();
+  const watch = (name) => p.run(async (n) => {
+    const all = () => [...document.querySelectorAll(".chat-list .chat-item")].map((e) => { const b = e.getBoundingClientRect(); return [e.querySelector("strong").textContent, b.left, b.top]; }), frames = [];
+    $t(".chat-list .chat-row", n).click(); await new Promise((r) => addEventListener("hashchange", r, { once: true }));
+    for (const end = performance.now() + 700; performance.now() < end;) { await new Promise(requestAnimationFrame); frames.push(all()); }
+    // How far each goes back on its way, and whether they were all still going at the same time.
+    return frames[0].map(([who]) => { const y = frames.map((f) => f.find((x) => x[0] === who)[2]), way = Math.sign(y.at(-1) - y[0]); return { who, back: Math.max(0, ...y.slice(1).map((v, i) => -way * (v - y[i]))), went: Math.abs(y.at(-1) - y[0]) }; });
+  }, name);
+  for (const name of ["Bilal Khan", C, "Bilal Khan"]) { const all = await watch(name); assert.ok(all.every((x) => x.back < 1.5), `${name}: ${JSON.stringify(all)}`); assert.ok(all.some((x) => x.went > 4), "it's a movement, not a jump: " + JSON.stringify(all)); await p.still(); }
+  assert.deepEqual(await p.run(() => [document.querySelectorAll(".turning").length, [...document.querySelectorAll(".chat-item")].filter((e) => getComputedStyle(e).clipPath !== "none").length]), [0, 0], "nothing left behind");
+});

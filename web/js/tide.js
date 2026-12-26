@@ -217,3 +217,42 @@ export function arrange(strip, save, draw) {
     tabs()[to].focus();
   });
 }
+
+/**
+ * The chat list going from cards to icons, or back: each card grows out of its icon or returns to it, all together. Made
+ * before the list is redrawn, played after; a card that's redrawn on the way (it was read, say) carries on from there.
+ */
+export class Turn {
+  constructor(list, rail, before) {
+    Object.assign(this, { list, rail, at: performance.now(), was: new Map(), moving: new Map() });
+    if (still() || narrow() || !list.kept) return;
+    for (const [key, { el }] of list.kept) if (el.matches(".chat-item")) {
+      const box = el.getBoundingClientRect(), face = el.querySelector(".avatar").getBoundingClientRect();
+      this.was.set(key, { x: box.left, y: box.top, face: face.width && { x: face.left - box.left, y: face.top - box.top, size: face.width } });
+    }
+    before?.stop();
+    list.classList.add("turning");
+    this.timer = setTimeout(() => this.stop(), Turn.MS);
+  }
+  static MS = 300;
+  get on() { return this.was.size > 0 && performance.now() - this.at < Turn.MS; }
+  stop() { clearTimeout(this.timer); for (const all of this.moving.values()) for (const a of all) a.cancel(); this.moving.clear(); this.was.clear(); this.list.classList.remove("turning"); }
+  play() {
+    if (!this.on) return;
+    const run = (el, frames, origin) => { if (origin) el.style.transformOrigin = origin; const a = el.animate(frames, { duration: Turn.MS, easing: "cubic-bezier(0.3, 0, 0.1, 1)", fill: "both" }); a.currentTime = performance.now() - this.at; return a; };
+    const fresh = [...this.list.kept].filter(([key, { el }]) => this.was.has(key) && !this.moving.has(el)).map(([key, { el }]) => {
+      const face = el.querySelector(".avatar"), box = el.getBoundingClientRect(), f = face.getBoundingClientRect();
+      return { el, face, box, was: this.was.get(key), now: f.width && { x: f.left - box.left, y: f.top - box.top, size: f.width } };
+    });
+    for (const { el, face, box, was, now } of fresh) {
+      const all = [], from = `translate(${was.x - box.left}px, ${was.y - box.top}px)`;
+      if (this.rail) all.push(run(el, [{ transform: from }, { transform: "none" }]));
+      else {
+        all.push(run(el, [{ transform: from, clipPath: `inset(0 ${box.width - 52}px ${box.height - 52}px 0 round 18px)` }, { transform: "none", clipPath: "inset(-24px -8px -8px round 32px)" }]));
+        all.push(run(el.querySelector(".chat-text"), [{ opacity: 0 }, { opacity: 1 }]));
+      }
+      if (was.face && now) all.push(run(face, [{ transform: `translate(${was.face.x - now.x}px, ${was.face.y - now.y}px) scale(${was.face.size / now.size})` }, { transform: "none" }], "0 0"));
+      this.moving.set(el, all);
+    }
+  }
+}

@@ -91,7 +91,7 @@
 /* In the chat list the open gang's channels are cards too, and the main chats make room: just their icons, dimmed. */
 .chat-item { width: 100%; }
 @media (min-width: 761px) {
-  .chat-list .chat-item { transition: scale 0.4s var(--spring), translate 0.4s var(--spring), rotate 0.4s var(--spring), width 0.35s var(--out), margin 0.35s var(--out); } .chat-list .chat-item .chat-row { transition: background-color 0.2s, height 0.35s var(--out), padding 0.35s var(--out); }
+  .turning :is(.chat-item, .chat-row, .avatar) { transition: none !important; } /* they move together: see Turn in tide.js */
   .chat-list.rail { display: flow-root; } .chat-list.rail .chat-item.chat-item { width: 52px; margin: 0 0 12px 2px; scale: none; translate: none; rotate: none; animation: none; }
   .rail .chat-item .chat-row.chat-row { height: 52px; padding: 0; background: none !important; box-shadow: none; border-radius: 18px; } .rail .chat-item .chat-text { display: contents; }
   .rail .chat-item :is(strong, time, .last-line, .chat-text .icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); color: var(--ink) !important; } .rail .chat-more, .rail h2 { display: none; }
@@ -105,7 +105,7 @@
 .chat-list .channel:first-child { margin-top: 0; } .chat-list .channel > .icon { grid-area: icon; margin-inline-end: 7px; } .chat-list .channel > span { grid-area: name; font: 700 17px/1.35 var(--title); letter-spacing: -0.01em; } .chat-list .channel > time { grid-area: when; font-size: 12px; margin-inline-start: 10px; } .chat-list .channel > small { grid-area: line; color: inherit; font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chat-list .channel > .badge { grid-area: badge; justify-self: end; margin-inline-start: 10px; }
 .chat-list .channel[aria-current="page"] { background: var(--g); translate: 0 -5px; rotate: atan2(8px, var(--list)); box-shadow: 0 -9px 18px -5px light-dark(rgb(18 13 10 / 0.36), rgb(0 0 0 / 0.9)), inset 0 1px 0 rgb(255 255 255 / 0.35); } .chat-list .channel.pop { animation: pop-in 0.4s var(--spring); } .chat-list .channel:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }
 .chat-list > .channels .icon-button { position: relative; display: flex; align-items: flex-start; gap: 8px; width: 100%; height: 72px; margin-top: calc(-1 * var(--lap)); padding: 11px 16px; border-radius: 26px; background: color-mix(in srgb, var(--g) 24%, var(--canvas)) !important; color: var(--ink) !important; font-weight: 600; box-shadow: 0 -5px 14px -4px light-dark(rgb(18 13 10 / 0.18), rgb(0 0 0 / 0.75)); } .chat-list > .channels .icon-button::after { content: attr(aria-label); }
-.chat-list > .unfold { interpolate-size: allow-keywords; animation: unfold 0.4s var(--out); }
+.chat-list > .unfold { animation: unfold 0.3s var(--out); }
 .hub { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 0.42s var(--out), visibility 0.42s; } .hub.shown { grid-template-rows: 1fr; visibility: visible; } .hub > div { overflow: hidden; }
 .hub .tile-grid { padding: 2px 16px 12px; grid-template-columns: repeat(3, 1fr); } .hub .tile-button { background: color-mix(in srgb, var(--gi) 11%, transparent); } .hub .tile-button small { color: inherit; }
 .paper { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-radius: 36px 36px 0 0; overflow: clip; position: relative; }
@@ -130,7 +130,7 @@
 
 @keyframes pop-out { from { scale: 0.96 1; translate: none; rotate: 0deg; } }
 @keyframes pop-in { from { translate: 0; rotate: 0deg; } }
-@keyframes unfold { from { height: 0; overflow: clip; } to { overflow: clip; } }
+@keyframes unfold { from { opacity: 0; transform: translateX(-20px); } }
 @keyframes rise-up { from { transform: translateY(40px); opacity: 0; } }
 @keyframes shake { 20% { transform: translateX(-12px); } 45% { transform: translateX(10px); } 70% { transform: translateX(-6px); } }
 @media (hover: hover) {
