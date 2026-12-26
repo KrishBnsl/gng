@@ -48,7 +48,6 @@
   .chat-item { transition: scale 0.4s var(--spring), translate 0.4s var(--spring), rotate 0.4s var(--spring); }
   .chat-list:has(.lifted) .chat-item:not(.lifted) { scale: 0.96 1; }
   .chat-item.lifted { translate: 0 -6px; rotate: atan2(10px, var(--list)); } .chat-item.lifted .chat-row { box-shadow: 0 -9px 20px -5px light-dark(rgb(18 13 10 / 0.34), rgb(0 0 0 / 0.9)), inset 0 1px 0 light-dark(rgb(255 255 255 / 0.35), rgb(255 255 255 / 0.16)); }
-  .chat-item.lifted:has(+ .channels) { translate: none; rotate: none; animation: none; } /* the open one is in the stack below it */
   .chat-item.pop { animation: pop-out 0.4s var(--spring); }
 }
 .chat-item .chat-row:focus-visible { outline-offset: -5px; outline-color: currentColor; }
@@ -89,8 +88,19 @@
 .channel { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } .channels.moving { position: relative; } .channels.moving .channel { cursor: grabbing; transition: translate 0.2s var(--out); }
 .channels.moving .channel.held { z-index: 1; transition: none; box-shadow: 0 4px 14px rgb(0 0 0 / 0.28); } .channels.moving .channel.held:not([aria-current]) { background: color-mix(in srgb, var(--gi) 20%, var(--g)) !important; }
 .chat-top .channel :is(time, small) { display: none; }
-/* In the chat list the open gang's channels are cards too, a smaller stack inside the bigger one. */
-.chat-list > .channels { --lap: 26px; display: block; position: relative; margin: -30px 6px 0 26px; padding: 0; border-radius: 0; background: none; overflow: visible; touch-action: auto; } .chat-list > .channels + .chat-item { margin-top: -30px; }
+/* In the chat list the open gang's channels are cards too, and the main chats make room: just their icons, dimmed. */
+.chat-item { width: 100%; }
+@media (min-width: 761px) {
+  .chat-list .chat-item { transition: scale 0.4s var(--spring), translate 0.4s var(--spring), rotate 0.4s var(--spring), width 0.35s var(--out), margin 0.35s var(--out); } .chat-list .chat-item .chat-row { transition: background-color 0.2s, height 0.35s var(--out), padding 0.35s var(--out); }
+  .chat-list.rail { display: flow-root; } .chat-list.rail .chat-item.chat-item { width: 52px; margin: 0 0 12px 2px; scale: none; translate: none; rotate: none; animation: none; }
+  .rail .chat-item .chat-row.chat-row { height: 52px; padding: 0; background: none !important; box-shadow: none; border-radius: 18px; } .rail .chat-item .chat-text { display: contents; }
+  .rail .chat-item :is(strong, time, .last-line, .chat-text .icon) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); color: var(--ink) !important; } .rail .chat-more, .rail h2 { display: none; }
+  .rail .chat-item .avatar.avatar { display: grid !important; width: 52px; height: 52px; font-size: 17px; background: var(--g); color: var(--gi); opacity: 0.55; transition: opacity 0.2s, box-shadow 0.2s; } .rail .chat-item.card .avatar.avatar { border-radius: 18px; } .rail .chat-item .avatar .icon { width: 26px; height: 26px; color: inherit; }
+  .rail .chat-item:is(.lifted, :hover, :focus-within) .avatar.avatar { opacity: 1; } .rail .chat-item.lifted .avatar.avatar { box-shadow: 0 0 0 3px var(--canvas), 0 0 0 5.5px var(--ink); }
+  .rail .chat-item .badge.badge { position: absolute; top: -5px; inset-inline-end: -7px; min-width: 22px; height: 22px; font-size: 12px; background: var(--ink); color: var(--bg); box-shadow: 0 0 0 2.5px var(--canvas); } .rail .chat-item .badge + .badge { display: none; }
+  .rail .chat-item .join { inset: auto -7px -5px auto; width: 26px; min-height: 26px; height: 26px; padding: 0; font-size: 0; display: grid; place-items: center; } .rail .join .icon { width: 15px; height: 15px; }
+}
+.chat-list > .channels { --lap: 26px; display: block; position: relative; float: inline-end; width: calc(100% - 72px); margin: 0 0 8px; padding: 0; border-radius: 0; background: none; overflow: visible; touch-action: auto; }
 .chat-list .channel { position: relative; display: grid; grid-template: "icon name when" auto "line line badge" 24px / auto 1fr auto; column-gap: 0; align-content: start; justify-content: normal; align-items: center; max-width: none; height: 92px; margin-top: calc(-1 * var(--lap)); padding: 9px 18px 0; border-radius: 26px; background: color-mix(in srgb, var(--g) 91%, var(--gi)); color: var(--gi) !important; box-shadow: 0 -5px 14px -4px light-dark(rgb(18 13 10 / 0.22), rgb(0 0 0 / 0.75)), inset 0 1px 0 rgb(255 255 255 / 0.2); transition: translate 0.3s var(--spring), rotate 0.3s var(--spring); }
 .chat-list .channel:first-child { margin-top: 0; } .chat-list .channel > .icon { grid-area: icon; margin-inline-end: 7px; } .chat-list .channel > span { grid-area: name; font: 700 17px/1.35 var(--title); letter-spacing: -0.01em; } .chat-list .channel > time { grid-area: when; font-size: 12px; margin-inline-start: 10px; } .chat-list .channel > small { grid-area: line; color: inherit; font-size: 13.5px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .chat-list .channel > .badge { grid-area: badge; justify-self: end; margin-inline-start: 10px; }
 .chat-list .channel[aria-current="page"] { background: var(--g); translate: 0 -5px; rotate: atan2(8px, var(--list)); box-shadow: 0 -9px 18px -5px light-dark(rgb(18 13 10 / 0.36), rgb(0 0 0 / 0.9)), inset 0 1px 0 rgb(255 255 255 / 0.35); } .chat-list .channel.pop { animation: pop-in 0.4s var(--spring); } .chat-list .channel:focus-visible { outline: 2px solid currentColor; outline-offset: -5px; }

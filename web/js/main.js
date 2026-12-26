@@ -296,7 +296,7 @@ class App {
   drawChats() {
     if (this.searching) return;
     // The open card pops out once. If it's redrawn meanwhile it carries on from there, and later messages don't repeat it.
-    if (this.popped !== this.chat?.gangId) { this.popped = this.chat?.gangId; this.poppedAt = performance.now(); }
+    if (this.popped !== this.chat?.gangId) { this.popped = this.chat?.gangId; this.poppedAt = performance.now(); this.folded = false; }
     // A gang's row stands for its channels too: whatever is newest in any of them, and everything unread.
     const newest = new Map(this.convs.filter((v) => !v.parent_id).map((v) => [v, [v, ...this.channelsOf(v.id).filter((c) => c.last_message_id)].reduce((a, b) => (Date.parse(b.last_message_at) > Date.parse(a.last_message_at) ? b : a))]));
     const row = (v) => {
@@ -308,15 +308,15 @@ class App {
       const cls = `${v.kind === "gang" ? "card " : ""}${this.colour(v)}${open ? " lifted" : ""}`;
       const within = nested(v); // then each of them says what's new in it
       const line = within ? `${all.length} channels` : (last === v ? "" : this.convName(last) + " · ") + this.lastLine(last), tagged = !within && all.some((c) => c.unread_mentions > 0), face = this.person(v.other_user_id)?.avatar_url ?? v.photo_url;
-      return { key: v.id, sig: JSON.stringify([cls, open, this.convName(v), muted, when, line, tagged, loud, unread, face, v.emoji, calling?.id, pinned]), build: () => h("div.chat-item", { class: cls + (open && !within && popping < 500 ? " pop" : ""), onanimationend: (e) => e.currentTarget.classList.remove("pop"), style: { "animation-delay": `${-Math.round(popping)}ms` }, oncontextmenu: (e) => { e.preventDefault(); this.chatMenu(v, e.clientX || e.clientY ? { getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) } : e.currentTarget); } }, h("a.chat-row", { href: "#c=" + v.id, class: (open ? "open " : "") + (unread ? "unread" : "") }, this.convAvatar(v),
+      return { key: v.id, sig: JSON.stringify([cls, open, this.convName(v), muted, when, line, tagged, loud, unread, face, v.emoji, calling?.id, pinned]), build: () => h("div.chat-item", { class: cls + (open && !within && popping < 500 ? " pop" : ""), onanimationend: (e) => e.currentTarget.classList.remove("pop"), style: { "animation-delay": `${-Math.round(popping)}ms` }, oncontextmenu: (e) => { e.preventDefault(); this.chatMenu(v, e.clientX || e.clientY ? { getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) } : e.currentTarget); } }, h("a.chat-row", { href: "#c=" + v.id, onclick: (e) => { if (v.kind !== "gang" || this.chat?.id !== v.id || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); this.folded = !this.folded; this.drawChats(); }, class: (open ? "open " : "") + (unread ? "unread" : "") }, this.convAvatar(v),
         h("span.chat-text", h("span", h("strong", this.convName(v)), muted && icon("notifications_off", "Muted"), pinned && icon("push_pin_fill", "Pinned"), h("time", when)),
           h("span", h("span.last-line", line), tagged && h("b.badge", "@"), unread > 0 && h("b.badge", { class: loud ? "" : "quiet" }, unread > 99 ? "99+" : String(unread))))),
       calling ? h("button.primary.join", { type: "button", ariaLabel: `Join the call in ${this.convName(v)}`, onclick: () => attempt(() => this.call(this.convs.find((c) => c.id === calling.group_id), calling.video)) }, icon(calling.video ? "videocam" : "call"), "Join")
         : iconButton("more_vert", `Options for ${this.convName(v)}`, (e) => this.chatMenu(v, e.currentTarget), "chat-more")) };
     };
-    // The open gang unfolds: its chat and its channels are cards of their own, under its card. (On a phone they're tabs in the chat.)
-    const nested = (v) => !narrow() && this.chat?.gangId === v.id && this.channelsOf(v.id).length > 0;
-    const rows = (v) => nested(v) ? [row(v), { key: "nested", sig: String(this.chat.born), build: () => this.chat.strip }] : [row(v)];
+    // The open gang unfolds: its chat and its channels are cards of their own, and the main chats shrink to icons beside
+    // them. A click on the gang's icon folds it again. (On a phone, and folded, the channels are tabs in the chat.)
+    const nested = (v) => !narrow() && !this.folded && this.chat?.gangId === v.id && this.channelsOf(v.id).length > 0;
     const title = (text) => ({ key: text, sig: "", build: () => h("h2", text) });
     const asked = (v) => v.kind === "dm" && v.dm_status === "pending" && v.requested_by !== this.be.me;
     const top = [...newest.keys()].filter((v) => this.shows(v)).sort((a, b) => Date.parse(newest.get(b).last_message_at) - Date.parse(newest.get(a).last_message_at));
@@ -326,10 +326,13 @@ class App {
     this.filters.hidden = !mine.length;
     keepChildren(this.filters, [["all", "All"], ["unread", waiting ? `Unread ${waiting}` : "Unread"], ["gangs", "Gangs"], ["dms", "DMs"]].map(([id, label]) => ({ key: id, sig: label + (id === this.filter),
       build: () => h("button", { type: "button", ariaPressed: String(id === this.filter), onclick: () => { this.filter = id; this.drawChats(); } }, label) })));
-    keepChildren(this.chatList, [...(requests.length ? [title("Message requests"), ...requests.map(row), title("Chats")] : []), ...chats.flatMap(rows),
+    const rail = chats.some(nested);
+    this.chatList.classList.toggle("rail", rail);
+    keepChildren(this.chatList, [...(rail ? [{ key: "nested", sig: String(this.chat.born), build: () => this.chat.strip }] : []), ...(requests.length ? [title("Message requests"), ...requests.map(row), title("Chats")] : []), ...chats.map(row),
       ...(mine.length && !chats.length ? [{ key: "none" + this.filter, sig: "", build: () => h("p.note", { unread: "You're all caught up", gangs: "No gangs yet", dms: "No direct messages yet" }[this.filter]) }] : []),
       ...(this.convs.length ? [] : [{ key: "empty", sig: "", build: () => h("div.empty", h("p", "No chats yet. Start a gang, or join one with a code from a friend."),
         h("button.primary", { type: "button", onclick: () => this.newGang() }, "Start a gang"), h("button.tonal", { type: "button", onclick: () => this.joinSheet() }, "Join with a code")) }])]);
+    for (const v of [...requests, ...chats]) this.chatList.kept.get(v.id).el.querySelector(".chat-row").title = rail ? this.convName(v) : "";
     const unread = this.convs.filter((v) => !this.isMuted(v) && !this.concealed(v)).reduce((n, v) => n + v.unread_count, 0);
     document.title = (unread ? `(${unread}) ` : "") + "gng";
     this.chat?.renderChannels();

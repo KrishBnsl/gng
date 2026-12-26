@@ -46,7 +46,7 @@ inBrowser("topic channels: making one, writing in it, and its unread messages co
   await p.see(".bubble", "yes!!");
   await p.reload();
   await p.see(".chat-title", "#lunch");
-  await p.click("[aria-label='New channel']"); await p.fill(".sheet input[type=text]", "LUNCH"); await p.click(".sheet .primary");
+  await p.still(); await p.click("[aria-label='New channel']"); await p.fill(".sheet input[type=text]", "LUNCH"); await p.click(".sheet .primary");
   p.expect(/already a channel/);
   await p.see("#toast", "already a channel called that");
 });

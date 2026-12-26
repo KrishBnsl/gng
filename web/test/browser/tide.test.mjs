@@ -193,12 +193,16 @@ inBrowser("switching channels doesn't blink, however slow the server is", async 
   for (const name of ["General", "#lunch", "General"]) for (const s of await watch(name)) assert.deepEqual(JSON.parse(s), [true, true, true, true, true], name);
 });
 
-inBrowser("the open gang's channels are cards inside its card, each its own chat", async (p) => {
+inBrowser("the open gang's channels are cards of their own, and the main chats shrink to icons beside them", async (p) => {
   await p.start(); await p.gone(".chat-list .channel");
   await p.open(C); await p.still(); await p.see(".chat-list .channel[aria-current=page]", "General"); await p.see(".chat-list .channel", "Announcements"); await p.gone(".chat-top .channel");
   await p.write("hello all"); await p.see(".chat-list .channel", "You: hello all");
-  const look = () => p.run(() => { const box = (e) => e.getBoundingClientRect(), gang = $t(".chat-item", "Chai Club"), all = [...document.querySelectorAll(".chat-list .channel")]; return { under: gang.nextElementSibling.matches(".channels"), inside: all.every((e) => box(e).left > box(gang).left + 10), stacked: all.slice(1).every((e, i) => box(e).top < box(all[i]).bottom - 10), sizes: new Set(all.map((e) => e.offsetHeight)).size }; });
-  assert.deepEqual(await look(), { under: true, inside: true, stacked: true, sizes: 1 });
+  const look = () => p.run(() => { const box = (e) => e.getBoundingClientRect(), all = [...document.querySelectorAll(".chat-list .channel")], main = [...document.querySelectorAll(".chat-list .chat-item")];
+    return { icons: main.every((e) => e.querySelector(".avatar").offsetWidth === 52 && box(e).width === 52 && box(e).height === 52 && box(e).right < box(all[1]).left), dim: main.map((e) => Number(getComputedStyle(e.querySelector(".avatar")).opacity) < 1 === !e.matches(".lifted")), named: main.every((e) => e.querySelector(".chat-row").title), stacked: all.slice(1).every((e, i) => box(e).top < box(all[i]).bottom - 10), sizes: new Set(all.map((e) => e.offsetHeight)).size }; });
+  await p.run(() => document.activeElement.blur()); await p.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 900, y: 400 }); await p.still();
+  assert.deepEqual(await look(), { icons: true, dim: [true, true], named: true, stacked: true, sizes: 1 });
+  await p.click(".chat-list .chat-row", C); await p.see(".chat-top .channel", "General"); await p.gone(".chat-list.rail"); await p.still(); // its icon folds it up: whole cards again
+  await p.click(".chat-list .chat-row", C); await p.see(".chat-list.rail .channel", "General"); await p.still();
   await p.click(".chat-list .channel", "Announcements"); await p.see(".chat-title", "Announcements"); await p.see(".chat-list .channel[aria-current=page]", "Announcements");
   await p.size(390, 844, true); await p.see(".chat-top .channel", "General"); assert.equal(await p.run(() => document.querySelectorAll(".chat-list .channel").length), 0, "tabs on a phone");
   await p.size(1280, 800); await p.see(".chat-list .channel", "General"); await p.gone(".chat-top .channel");
