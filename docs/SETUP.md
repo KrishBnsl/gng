@@ -21,7 +21,9 @@ About 15 minutes, all free.
    (one chat entry per call, missed calls, the "typing…" channel).
    Then `0013_chat_features.sql` (pinned messages and polls) and `0014_reminders.sql` (reminders before plans and
    exams; it turns on the `pg_cron` extension, and needs push from §3 to send anything).
-   Then `0015_web_links.sql` (linking a browser, see §3c).
+   Then `0015_web_links.sql` (linking a browser, see §3c) `0016_stickers.sql` (your stickers on every device) and `0017_channels.sql`
+   (channels; every gang gets its announcements channel straight away). After 0017, deploy the `push` function again, so
+   notifications say which gang a channel is in.
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
@@ -130,7 +132,16 @@ when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo
 1. The workflow fills in `web/js/config.js` from the `SUPABASE_URL` and `SUPABASE_ANON_KEY` repository secrets, the same
    ones the Android build uses. Without them only the demo works.
 2. Run `0015_web_links.sql`, and release an app version that has **Settings › Link a browser**.
-3. If **Confirm email** is on, add the site's address under **Authentication › URL Configuration › Redirect URLs**.
+3. For GIF and sticker search, make an API key at [developers.giphy.com](https://developers.giphy.com) (type **API**, platform
+   **Web**) and add it as the repository secret `GIPHY_WEB_KEY`. The phone app has its own (platform **Android**, secret
+   `GIPHY_ANDROID_KEY`, or a line in `local.properties`). A free key allows 100 requests an hour for everyone together.
+   Without it you can still send your own GIFs. GIPHY sees what's searched for, and everyone who opens a chat loads its GIFs
+   from GIPHY; its terms don't allow passing either through our server.
+4. If **Confirm email** is on, add the site's address under **Authentication › URL Configuration › Redirect URLs**.
+
+Calls in the browser connect directly, helped by Google's public STUN servers. Strict networks (some college Wi-Fi) also
+need the TURN relay from §3b's `TURN_*` values: `web/js/calls.js` uses `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` if
+`web/js/config.js` exports them. The workflow doesn't, because anyone can read them on a public page.
 
 To try it locally: `python3 -m http.server -d web 8787`, then open `http://localhost:8787/?demo` (made-up friends, nothing
 leaves the browser). After adding icons to the app, run `python3 tools/web_icons.py`.

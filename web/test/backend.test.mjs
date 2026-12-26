@@ -146,7 +146,7 @@ test("logging out forgets the key and stops listening", async () => {
   const { server, people: [a] } = await gangOf("a");
   const id = a.me;
   a.start();
-  assert.equal(server.channels.size, 3);
+  assert.equal(server.channels.size, 4);
   await a.signOut();
   assert.equal(await a.keystore.get(id), undefined);
   assert.equal(server.channels.size, 0);
@@ -404,6 +404,7 @@ test("retrying a message that did arrive doesn't send it twice", async () => {
 test("the demo starts and has chats to show", async () => {
   const me = await startDemo();
   const chats = await me.conversations();
-  assert.equal(chats.length, 3);
+  assert.equal(chats.filter((c) => !c.parent_id).length, 3);
+  assert.deepEqual(chats.filter((c) => c.parent_id).map((c) => c.name).sort(), ["Announcements", "Announcements", "lunch", "trips"]);
   for (const chat of chats) assert.ok((await me.messages(chat.id)).every((m) => m.payload.t !== "locked"));
 });

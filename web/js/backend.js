@@ -23,6 +23,8 @@ const reactAad = (g, id, user) => `gng-react-v1|${g}|${id}|${user}`;
 const voteAad = (g, id, user) => `gng-vote-v1|${g}|${id}|${user}`;
 const mediaAad = (path) => `gng-media-v1|${path}`;
 const wrapAad = (g, epoch, user) => `gng-epoch-v1|${g}|${epoch}|${user}`;
+const stickerAad = (user, id) => `gng-sticker-v1|${user}|${id}`;
+const stickerKeyAad = (user) => `gng-sticker-key-v1|${user}`;
 const linkAad = (user, id) => `gng-link-v1|${user}|${id}`;
 
 export class Backend extends EventTarget {
@@ -373,11 +375,19 @@ export class Backend extends EventTarget {
 
   // --- conversations and people ------------------------------------------------------------------------------
 
-  conversations() { return must(this.db.rpc("my_conversations")); }
+  /** Gangs, DMs and the gangs' channels (which have a parent_id). A server from before channels just has none. */
+  async conversations() {
+    const [chats, channels] = await Promise.all([must(this.db.rpc("my_conversations")), must(this.db.rpc("my_channels")).catch((e) => { console.warn("channels:", e.message); return []; })]);
+    return [...chats, ...channels];
+  }
+  createChannel(gang, name, adminsOnly) { return must(this.db.rpc("create_channel", { p_gang: gang, p_name: name, p_admins_only: adminsOnly })); }
+  renameChannel(id, name) { return must(this.db.rpc("update_group_info", { p_group: id, p_name: name })); }
+  deleteChannel(id) { return must(this.db.rpc("delete_channel", { p_channel: id })); }
   members(group) { return must(this.db.rpc("group_member_profiles", { gid: group })); }
   people() { return must(this.db.from("profiles").select("*").neq("id", this.me)); }
   searchPeople(q) { return must(this.db.rpc("search_people", { q })); }
-  group(id) { return must(this.db.from("groups").select("*").eq("id", id).single()); }
+  /** Null if it was deleted a moment ago. */
+  group(id) { return must(this.db.from("groups").select("*").eq("id", id).maybeSingle()); }
   createGang(name, icon) { return must(this.db.rpc("create_group", { p_name: name, p_emoji: icon })); }
   async gangPreview(code) { return (await must(this.db.rpc("gang_preview", { p_code: code })))[0] ?? null; }
   joinGang(code) { return must(this.db.rpc("join_group", { p_code: code })); }
@@ -405,6 +415,110 @@ export class Backend extends EventTarget {
   }
   addExam(exam) { return must(this.db.from("exams").insert(exam)); }
 
+  // --- shared notes: links and files. Unlike chats these aren't end-to-end encrypted (they aren't on the phone either) ---
+
+  async notes(group) {
+    const [notes, votes] = await Promise.all([
+      must(this.db.from("materials").select("*").eq("group_id", group).order("created_at", { ascending: false })),
+      must(this.db.from("material_votes").select("*").eq("group_id", group)),
+    ]);
+    return notes.map((n) => ({ ...n, votes: votes.filter((v) => v.material_id === n.id).map((v) => v.user_id) }));
+  }
+  async addNote({ group, subject, title, link, file }) {
+    let path = null;
+    if (file) {
+      if (file.size > 25 * 1024 * 1024) throw new Error("Files can be up to 25 MB");
+      path = `${group}/${crypto.randomUUID()}-${file.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-80)}`;
+      await must(this.db.storage.from("materials").upload(path, file, { contentType: file.type || "application/octet-stream" }));
+    }
+    await must(this.db.from("materials").insert({ group_id: group, subject, title, link_url: link ?? null, storage_path: path }));
+  }
+  async deleteNote(n) {
+    await must(this.db.from("materials").delete().eq("id", n.id));
+    if (n.storage_path) await this.db.storage.from("materials").remove([n.storage_path]).catch?.(() => {});
+  }
+  voteNote(n, on) {
+    return must(on ? this.db.from("material_votes").insert({ material_id: n.id, group_id: n.group_id })
+      : this.db.from("material_votes").delete().eq("material_id", n.id).eq("user_id", this.me));
+  }
+  async noteUrl(n) { return n.link_url ?? (await must(this.db.storage.from("materials").createSignedUrl(n.storage_path, 3600))).signedUrl; }
+
+  // --- my stickers on all my devices: encrypted, and named so the server can't recognise them (migration 0016) ----------
+
+  /** The account's sticker key. The first device makes it; after a new phone, whose key can't open it, it starts over. */
+  async stickerKey() {
+    if (this.stickers?.keyId === this.identity.keyId) return this.stickers.key;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const row = await must(this.db.from("sticker_keys").select("*").eq("user_id", this.me).maybeSingle());
+      let key = null;
+      if (row?.key_id === this.identity.keyId) key = await c.hpkeOpen(this.identity.privateKey, this.identity.publicRaw, c.unb64(row.wrapped_key), c.utf8(stickerKeyAad(this.me)));
+      else {
+        const fresh = c.randomBytes(32), wrapped = await c.wrap(this.identity.publicKey, fresh, stickerKeyAad(this.me));
+        if (row) { if (await must(this.db.rpc("replace_sticker_key", { p_old_key_id: row.key_id, p_key_id: this.identity.keyId, p_wrapped_key: wrapped }))) key = fresh; }
+        else if (!(await this.db.from("sticker_keys").insert({ key_id: this.identity.keyId, wrapped_key: wrapped })).error) key = fresh;
+      }
+      // Otherwise another device got there first: use theirs.
+      if (key) { this.stickers = { keyId: this.identity.keyId, key }; return key; }
+    }
+    throw new Error("Couldn't agree on a sticker key");
+  }
+  async stickerId(key, name) { return c.hex(await c.mac(key, c.utf8("gng-sticker-v1|" + name))).slice(0, 32); }
+  async stickerRows() {
+    const rows = () => this.db.from("stickers").select("id,updated_at,deleted_at").eq("user_id", this.me);
+    return (await Promise.all([must(rows().is("deleted_at", null)), must(rows().gte("deleted_at", "2000-01-01").order("deleted_at", { ascending: false }).limit(1000))])).flat();
+  }
+  async putSticker(key, id, bytes) {
+    const sealed = new Blob([await c.seal(key, bytes, stickerAad(this.me, id))]);
+    await must(this.db.storage.from("stickers").upload(`${this.me}/${id}`, sealed, { contentType: "application/octet-stream", upsert: true }));
+    await must(this.db.from("stickers").upsert({ user_id: this.me, id, deleted_at: null }, { onConflict: "user_id,id" }));
+  }
+  async getSticker(key, id) {
+    const blob = await must(this.db.storage.from("stickers").download(`${this.me}/${id}`));
+    return c.open(key, new Uint8Array(await blob.arrayBuffer()), stickerAad(this.me, id));
+  }
+  async removeSticker(id) {
+    await must(this.db.from("stickers").update({ deleted_at: new Date().toISOString() }).eq("user_id", this.me).eq("id", id));
+    await this.db.storage.from("stickers").remove([`${this.me}/${id}`]);
+  }
+
+  // --- classes -----------------------------------------------------------------------------------------------------
+
+  classes(userIds) { return must(this.db.from("timetable_slots").select("*").in("user_id", userIds)); }
+  addClass(slot) { return must(this.db.from("timetable_slots").insert(slot)); }
+  removeClass(id) { return must(this.db.from("timetable_slots").delete().eq("id", id)); }
+
+  // --- the map: spots by name, coordinates only while sharing live ----------------------------------------------------
+
+  zones() { return must(this.db.from("zones").select("*")); }
+  addZone(zone) { return must(this.db.from("zones").insert(zone)); }
+  removeZone(id) { return must(this.db.from("zones").delete().eq("id", id)); }
+  presence(group) { return must(this.db.rpc("group_presence", { gid: group })); }
+  myLocation() { return must(this.db.from("locations").select("*").eq("user_id", this.me).maybeSingle()); }
+  /** Always writes every column, so going from live to spot-only wipes the coordinates. */
+  shareLocation(mode, { zone = null, lat = null, lng = null, until = null } = {}) {
+    return must(this.db.from("locations").upsert({ user_id: this.me, mode, zone_id: zone, lat, lng, live_until: until, updated_at: new Date().toISOString() }, { onConflict: "user_id" }));
+  }
+
+  // --- calls: the server only passes the handshake along (see calls.js) --------------------------------------------------
+
+  activeCalls() { return must(this.db.from("calls").select("*").is("ended_at", null).gte("started_at", new Date(Date.now() - 3 * 3600_000).toISOString())); }
+  startCall(group, video) { return must(this.db.rpc("start_call", { gid: group, p_video: video })); }
+  endCall(id) { return must(this.db.rpc("end_call", { p_call: id })); }
+  markAnswered(id) { return must(this.db.rpc("mark_call_answered", { p_call: id })); }
+  callChannel(id, { signal, presence, ended }) {
+    const channel = this.db.channel(`call:${id}`, { config: { private: true, presence: { key: this.me }, broadcast: { self: false } } });
+    channel.on("broadcast", { event: "signal" }, (m) => signal(m.payload))
+      .on("presence", { event: "sync" }, () => presence(Object.values(channel.presenceState()).map((all) => all.at(-1))))
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "calls", filter: `id=eq.${id}` }, (p) => p.new.ended_at && ended());
+    const ready = new Promise((ok, no) => channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") ok(); else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") no(new Error("Couldn't connect"));
+    }));
+    return {
+      ready, send: (payload) => channel.send({ type: "broadcast", event: "signal", payload }), track: (state) => channel.track(state),
+      close: () => this.db.removeChannel(channel),
+    };
+  }
+
   // --- live updates ----------------------------------------------------------------------------------------------
 
   /** Everything new in any of my chats (row-level security filters out the rest). */
@@ -423,7 +537,8 @@ export class Backend extends EventTarget {
     ]);
     // Newer tables on their own channel: on a server without them only this one fails.
     listen("extras", [["message_pins", "*", "pin"], ["poll_votes", "*", "vote"]]);
-    listen("plans", [["plans", "*", "plan"], ["plan_rsvps", "*", "plan"]]);
+    listen("plans", [["plans", "*", "plan"], ["plan_rsvps", "*", "plan"], ["materials", "*", "note"], ["groups", "*", "group"]]);
+    listen("calls", [["calls", "*", "call"]]);
   }
   async stop() {
     await Promise.all(this.channels.splice(0).map((ch) => this.db.removeChannel(ch)));

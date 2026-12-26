@@ -122,6 +122,18 @@ export function menu(anchor, items, top) {
   el.querySelector("button")?.focus();
   return close;
 }
+/**
+ * Makes [parent]'s children [items], each {key, sig, build}, building only what's new or has a new [sig]. What stays
+ * isn't touched at all: replacing something while it's being clicked would lose the click.
+ */
+export function keepChildren(parent, items) {
+  const before = parent.kept ?? new Map(), next = parent.kept = new Map();
+  for (const { key, sig, build } of items) next.set(key, before.get(key)?.sig === sig ? before.get(key) : { sig, el: build() });
+  const els = new Set([...next.values()].map((x) => x.el));
+  for (const old of [...parent.childNodes]) if (!els.has(old)) old.remove();
+  let at = parent.firstChild;
+  for (const el of els) { if (el === at) at = at.nextSibling; else parent.insertBefore(el, at); }
+}
 export const field = (label, input) => h("label.field", h("span", label), input);
 /** A button that's busy while its action runs. */
 export function busyButton(spec, label, action) {

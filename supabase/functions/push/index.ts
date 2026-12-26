@@ -185,13 +185,16 @@ async function notifyEveryone(accessToken: Promise<string | null>, data: Record<
 /** The conversation's name and kind, and the sender's display name. Not secret: the server stores them in plain. */
 async function names_(groupId: string, senderId: string | null): Promise<Record<string, string>> {
   const [group, sender] = await Promise.all([
-    supabase.from("groups").select("name, kind, dm_status, requested_by").eq("id", groupId).maybeSingle(),
+    supabase.from("groups").select("name, kind, dm_status, requested_by, announcements, parent:parent_id(name)").eq("id", groupId).maybeSingle(),
     senderId
       ? supabase.from("profiles").select("display_name").eq("id", senderId).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
+  // "Hostel gang · #lunch": a channel's own name doesn't say whose it is.
+  const parent = (group.data?.parent as { name?: string } | null | undefined)?.name;
+  const name = parent ? `${parent} · ${group.data?.announcements ? "" : "#"}${group.data?.name}` : group.data?.name;
   return {
-    ...(group.data ? { group_name: String(group.data.name), group_kind: String(group.data.kind ?? "gang") } : {}),
+    ...(group.data ? { group_name: String(name), group_kind: group.data.kind === "dm" ? "dm" : "gang" } : {}),
     // A DM that's still a request: the phone says "Message request" instead of a normal chat.
     ...(group.data?.dm_status === "pending" && group.data.requested_by ? { request_from: String(group.data.requested_by) } : {}),
     ...(sender.data?.display_name ? { sender_name: String(sender.data.display_name) } : {}),

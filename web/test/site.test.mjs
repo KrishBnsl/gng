@@ -40,7 +40,7 @@ test("text from people never becomes HTML", () => {
 });
 
 test("no project is connected in git", () => {
-  assert.match(read("js/config.js"), /SUPABASE_URL = "";\n.*SUPABASE_ANON_KEY = "";/);
+  assert.match(read("js/config.js"), /SUPABASE_URL = "";\n.*SUPABASE_ANON_KEY = "";\n[^]*GIPHY_KEY = "";/);
 });
 
 test("every icon used was exported", () => {
@@ -58,9 +58,9 @@ test("publishing fills in the project and leaves the tests out", () => {
   const dir = mkdtempSync(join(tmpdir(), "gng-pages-"));
   try {
     cpSync(web, join(dir, "web"), { recursive: true });
-    const run = spawnSync("bash", ["-e", "-c", step], { cwd: dir, env: { ...process.env, SUPABASE_URL: "https://x.supabase.co", SUPABASE_ANON_KEY: 'a"b' }, encoding: "utf8" });
+    const run = spawnSync("bash", ["-e", "-c", step], { cwd: dir, env: { ...process.env, SUPABASE_URL: "https://x.supabase.co", SUPABASE_ANON_KEY: 'a"b', GIPHY_KEY: "g" }, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
-    assert.equal(readFileSync(join(dir, "web/js/config.js"), "utf8"), 'export const SUPABASE_URL = "https://x.supabase.co";\nexport const SUPABASE_ANON_KEY = "a\\"b";\n');
+    assert.equal(readFileSync(join(dir, "web/js/config.js"), "utf8"), 'export const SUPABASE_URL = "https://x.supabase.co";\nexport const SUPABASE_ANON_KEY = "a\\"b";\nexport const GIPHY_KEY = "g";\n');
     assert.ok(!existsSync(join(dir, "web/test")));
   } finally {
     rmSync(dir, { recursive: true });

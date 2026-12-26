@@ -1,2 +1,2 @@
-{ "name": "gng", "short_name": "gng", "start_url": "./", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
+{ "name": "gng", "short_name": "gng", "start_url": "./", "display": "standalone", "background_color": "#f3f4f7", "theme_color": "#f3f4f7",
   "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

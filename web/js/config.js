@@ -3,3 +3,5 @@
 // the Android app too); row-level security is what protects the data.
 export const SUPABASE_URL = "";
 export const SUPABASE_ANON_KEY = "";
+// From developers.giphy.com, for searching GIFs and stickers. Without it you can still send your own.
+export const GIPHY_KEY = "";

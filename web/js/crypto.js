@@ -22,6 +22,10 @@ export function b64(bytes) {
 }
 export const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 export const b64url = (bytes) => b64(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+/** HMAC-SHA-256. */
+export async function mac(key, data) {
+  return new Uint8Array(await crypto.subtle.sign("HMAC", await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]), data));
+}
 export const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 export const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
 export const sha256 = async (bytes) => new Uint8Array(await subtle.digest("SHA-256", bytes));

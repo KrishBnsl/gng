@@ -180,16 +180,16 @@ inBrowser("settings: profile, photo and theme are kept", async (p) => {
   const me = await p.run(async () => { const x = T.server.table("profiles").find((q) => q.id === "me-id"); const b = await createImageBitmap(await (await fetch(x.avatar_url)).blob()); return [x.display_name, x.status_text, x.username, b.width, b.height]; });
   assert.deepEqual(me, ["Mina", "surviving on chai", "myself", 300, 300]);
   await p.click(".sheet .segments button", "Dark");
-  const background = () => p.run(() => getComputedStyle(document.body).backgroundColor);
-  assert.equal(await background(), "rgb(15, 18, 22)");
+  const background = () => p.run(() => getComputedStyle(document.documentElement).backgroundColor);
+  assert.equal(await background(), "rgb(12, 13, 17)");
   await p.run(() => T.server.table("profiles").forEach((x) => { x.avatar_url = null; })); // blob addresses end with the page
   await p.reload();
   await p.see(".chat-row");
-  assert.equal(await background(), "rgb(15, 18, 22)");
+  assert.equal(await background(), "rgb(12, 13, 17)");
   await p.click(".my-button");
   assert.equal(await p.run(() => document.querySelector(".sheet input[name=name]").value), "Mina");
   await p.click(".sheet .segments button", "Auto");
-  assert.equal(await background(), "rgb(255, 255, 255)");
+  assert.equal(await background(), "rgb(243, 244, 247)");
 });
 
 const notifications = (permission) => `() => { globalThis.shown = []; globalThis.Notification = class { static permission = "${permission}"; static requestPermission = async () => "${permission}"; constructor(title, o) { shown.push([title, o.body]); } close() {} }; }`;
@@ -255,4 +255,15 @@ inBrowser("the demo: friends read and answer, and nothing goes to a server", asy
   assert.deepEqual(elsewhere, []);
   await p.click(".demo-bar button", "Leave demo");
   await p.until(() => document.querySelectorAll(".chat-row").length === 0 || document.querySelectorAll(".chat-row").length === 3);
+});
+
+inBrowser("news arriving in the middle of a click doesn't lose the click", async (p) => {
+  await p.start(C);
+  const kept = await p.run(async (c) => {
+    const row = $t(".chat-row", "Bilal Khan"), general = $t(".channel", "General");
+    await T.says("Asha", "one", c); await T.says("Asha", "two", c);
+    await new Promise((r) => setTimeout(r, 900)); // the refresh that follows
+    return [row.isConnected, general.isConnected, $t(".chat-row", c).textContent.includes("two")];
+  }, C);
+  assert.deepEqual(kept, [true, true, true]);
 });

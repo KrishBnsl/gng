@@ -3,7 +3,8 @@
 A private hangout app for our DTU friend group. It's like Discord, but it knows where lunch is.
 
 - **Chat**: end-to-end encrypted group chat with replies, tapbacks, photos, files, voice notes, polls, pinned messages, search, WhatsApp stickers, iMessage-style Delivered / Read, and plans, exams and notes that post themselves
-- **In the browser**: the same chats on a computer, linked to your phone with a QR code
+- **In the browser**: the same chats, calls, map, classes and notes on a computer, linked to your phone with a QR code
+- **Channels**: topic channels inside a gang, and announcements where only admins post
 - **DMs**: encrypted one-to-one chats with anyone you share a gang with, right in the home list next to your gangs
 - **Calls**: voice and video, one-to-one or with the gang
 - **Notifications**: push notifications you can switch off or mute per chat, with reply from the notification; reminders before plans you're in on and the evening before exams
