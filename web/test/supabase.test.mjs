@@ -215,7 +215,7 @@ test("live updates only ask for tables the database broadcasts", async () => {
   b.db.channel = (name) => ({ name, on(type, filter) { asked.push(filter); return this; }, subscribe() { return this; } });
   b.start();
   const published = sql.match(/add table[\s\S]*?;/g).join(" ") + [...sql.matchAll(/foreach tbl in array array\[([^\]]*)\]/g)].map((x) => x[1]).join(" ");
-  assert.equal(asked.length, 12);
+  assert.equal(asked.length, 14);
   for (const { table, schema } of asked) {
     assert.equal(schema, "public");
     assert.match(published, new RegExp(`\\b${table}\\b`), `${table} isn't in the realtime publication`);

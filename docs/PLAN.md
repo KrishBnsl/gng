@@ -201,8 +201,6 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 **Phase 3: more fun**
 - Streaks ("ate lunch together 5 days in a row 🔥")
 - Hangout leaderboard / badges (most plans made, most notes stacked)
-- "Bored" button that pings everyone free right now
-- Shared expenses for outings (who owes whom)
 - Import timetable from a photo / DTU timetable PDF
 - Google sign-in
 

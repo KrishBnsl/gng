@@ -24,6 +24,7 @@ About 15 minutes, all free.
    Then `0015_web_links.sql` (linking a browser, see §3c) `0016_stickers.sql` (your stickers on every device) and `0017_channels.sql`
    (channels; every gang gets its announcements channel straight away). After 0017, deploy the `push` function again, so
    notifications say which gang a channel is in.
+   Then `0018_everyday.sql` (attendance, shared expenses, "I'm bored" and key backups), and deploy `push` once more.
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,

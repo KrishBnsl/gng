@@ -73,8 +73,9 @@ class EpochKey(val epoch: Int, val key: ByteArray)
  * Opened epoch keys are kept in [ChatCache] (app-private, like the decrypted messages), so a
  * notification can be decrypted without a network round trip.
  */
-class E2ee(context: Context, private val client: SupabaseClient, private val cache: ChatCache) {
-    private val identity by lazy { IdentityKeys(context) }
+class E2ee(private val context: Context, private val client: SupabaseClient, private val cache: ChatCache) {
+    @Volatile private var loadedIdentity: IdentityKeys? = null
+    private val identity: IdentityKeys get() = loadedIdentity ?: synchronized(this) { loadedIdentity ?: IdentityKeys(context).also { loadedIdentity = it } }
     private val keys = ConcurrentHashMap<String, ByteArray>()
     private val sendKeys = ConcurrentHashMap<String, Pair<Long, EpochKey>>()
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -82,6 +83,16 @@ class E2ee(context: Context, private val client: SupabaseClient, private val cac
 
     val myPublicKey: String get() = identity.publicKey
     val myKeyId: String get() = identity.keyId
+
+    /** For [KeyBackup], which locks it with the recovery code. */
+    fun exportIdentity(): String = identity.exportPrivate()
+
+    /** Becomes the phone the backup is from. */
+    suspend fun replaceIdentity(exported: String, keyId: String) = withContext(Dispatchers.IO) {
+        synchronized(this@E2ee) { loadedIdentity = IdentityKeys.replace(context, exported, keyId) }
+        keys.clear()
+        sendKeys.clear()
+    }
 
     /** Uploads this device's public key if the server has a different one (first run, new phone). */
     suspend fun publishIdentity(userId: String) = withContext(Dispatchers.IO) {

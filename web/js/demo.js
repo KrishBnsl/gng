@@ -9,8 +9,9 @@ const DEFAULT_KEYS = {
   reactions: ["message_id", "user_id"], poll_votes: ["message_id", "user_id"], read_states: ["group_id", "user_id"],
   plan_rsvps: ["plan_id", "user_id"], message_pins: ["message_id"], web_links: ["user_id", "id"],
   material_votes: ["material_id", "user_id"], locations: ["user_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
+  attendance: ["user_id", "day", "starts", "subject"], attendance_subjects: ["user_id", "subject"], bored: ["user_id", "group_id"],
 };
-const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "sticker_keys", "stickers"]; // user_id defaults to the caller
+const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "sticker_keys", "stickers", "attendance", "attendance_subjects"]; // user_id defaults to the caller
 
 export class DemoServer {
   constructor() {
@@ -128,7 +129,7 @@ class DemoClient {
   canSee(table, row) {
     if (table === "web_links") return row.user_id === this.userId;
     if (table === "groups") return this.member(row.id);
-    if (["locations", "stickers", "sticker_keys"].includes(table)) return row.user_id === this.userId;
+    if (["locations", "stickers", "sticker_keys", "attendance", "attendance_subjects"].includes(table)) return row.user_id === this.userId;
     return row.group_id == null || this.member(row.group_id);
   }
   from(table) { return new Query(this, table); }
@@ -297,6 +298,19 @@ const RPC = {
     Object.assign(k, { key_id: p_key_id, wrapped_key: p_wrapped_key });
     s.tables.stickers = s.table("stickers").filter((x) => x.user_id !== me);
     return true;
+  },
+  add_expense(s, me, { p_group, p_title, p_amount, p_paid_by, p_shares, p_kind }) {
+    if (Object.values(p_shares).reduce((a, b) => a + b, 0) !== p_amount) throw new Error("The shares don't add up");
+    const name = (id) => s.table("profiles").find((p) => p.id === id).display_name, rupees = "₹" + p_amount / 100;
+    const e = s.write("expenses", { group_id: p_group, created_by: me, paid_by: p_paid_by, kind: p_kind, title: p_title, amount: p_amount, expense_shares: Object.entries(p_shares).map(([user_id, amount]) => ({ user_id, amount })) }, me);
+    s.write("messages", { group_id: p_group, user_id: me, kind: "system", body: p_kind === "payment" ? `${name(p_paid_by)} paid ${name(Object.keys(p_shares)[0])} back ${rupees}` : `${name(p_paid_by)} paid ${rupees} for ${p_title}` }, me);
+    return e.id;
+  },
+  im_bored(s, me, { gid }) {
+    if (s.table("bored").some((b) => b.user_id === me && b.group_id === gid && Date.parse(b.created_at) > Date.now() - 1800_000)) throw new Error("You just asked. Give them half an hour.");
+    const free_until = new Date(Date.now() + 7200_000).toISOString();
+    s.write("bored", { user_id: me, group_id: gid, created_at: now(), free_until }, me, true);
+    return { free_until, asked: s.table("group_members").filter((m) => m.group_id === gid && m.user_id !== me).length };
   },
   start_call(s, me, { gid, p_video }) {
     const going = s.table("calls").find((c) => c.group_id === gid && !c.ended_at);

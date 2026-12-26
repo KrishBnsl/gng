@@ -145,6 +145,16 @@ class MediaRepository(
             .also { cache.putRaw(cacheKey, json.encodeToString(MediaRef.serializer(), it)) }
     }
 
+    /** The decrypted attachment, straight into memory: for view-once photos, which are never kept on the phone. */
+    suspend fun bytesOnce(ref: MediaRef): ByteArray = withContext(Dispatchers.IO) {
+        val plain = Aead.open(ref.key.unb64(), client.storage.from(BUCKET).downloadAuthenticated(ref.path), mediaAad(ref.path))
+        check(plain.sha256().hex() == ref.sha256) { "Attachment was tampered with" }
+        plain
+    }
+
+    /** Drops this phone's own decrypted copy. */
+    fun forget(ref: MediaRef) { cachedFile(ref)?.delete() }
+
     /** The decrypted file, downloading it first if needed. */
     suspend fun file(ref: MediaRef): File {
         val target = File(dir, ref.sha256 + extension(ref.mime))
@@ -173,9 +183,13 @@ class MediaRepository(
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, ref.mime)
-            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/gng")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, (if (ref.mime.startsWith("video/")) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/gng")
         }
-        val collection = if (ref.mime.startsWith("image/")) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external")
+        val collection = when {
+            ref.mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            ref.mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Files.getContentUri("external")
+        }
         val uri = context.contentResolver.insert(collection, values) ?: error("Couldn't save")
         context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
     }

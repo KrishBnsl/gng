@@ -368,7 +368,7 @@ private fun GangScreen(
                         Loading()
                     }
                 }
-                GroupTab.Plans -> PlansTab(ctx)
+                GroupTab.Plans -> PlansTab(ctx, onMessage)
                 GroupTab.Map -> MapTab(ctx, onOpenSquad = { tab = GroupTab.Squad.ordinal }, onMessage = onMessage)
                 GroupTab.Squad -> SquadTab(ctx, onTimetable, onMessage)
                 GroupTab.Study -> StudyTab(ctx)

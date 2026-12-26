@@ -39,10 +39,13 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   }
   switch (url.pathname) {
     case "/rest/v1/rpc/push_recipients":
-      assertEquals(await request.json(), { p_group: GROUP, p_except: null });
-      return json(recipients);
+      const { p_group, p_except } = await request.json();
+      assertEquals(p_group, GROUP);
+      return json(recipients.filter((r) => r.user_id !== p_except));
     case "/rest/v1/groups":
       return json([group]);
+    case "/rest/v1/profiles":
+      return json([{ display_name: "Aman" }]);
     case "/rest/v1/plan_rsvps": {
       if (rsvpsDown) return json({ message: "down" }, 400);
       // Answers like the database would, so a wrong filter shows up as wrong recipients.
@@ -78,12 +81,12 @@ Object.defineProperty(Deno, "serve", { value: (h: typeof handler) => { handler =
 await import("../push/index.ts");
 
 /** Posts what send_due_reminders() posts; returns the FCM messages that went out. */
-async function remind(record: Record<string, unknown>, secret = "s3cret") {
+async function remind(record: Record<string, unknown>, secret = "s3cret", table = "reminders") {
   sent = [];
   const response = await handler(new Request("http://push.test", {
     method: "POST",
     headers: { "x-webhook-secret": secret },
-    body: JSON.stringify({ type: "INSERT", table: "reminders", record, old_record: null }),
+    body: JSON.stringify({ type: "INSERT", table, record, old_record: null }),
   }));
   await response.text();
   return { status: response.status, messages: sent, to: sent.map((m) => m.token).sort() };
@@ -160,4 +163,21 @@ test("a channel's notification says whose it is", async () => {
   } finally {
     group = before;
   }
+});
+
+test("the Sunday reminder only goes to the person who owes", async () => {
+  const owes = { kind: "settle", ref_id: GROUP, group_id: GROUP, title: "₹340", at: "2026-12-27T12:30:00+00:00" };
+  const { to, messages } = await remind({ ...owes, user_id: "aman" });
+  assertEquals(to, ["phone-aman"]);
+  assertEquals([messages[0].data.type, messages[0].data.amount, messages[0].android.priority], ["settle", "₹340", "NORMAL"]);
+  assertEquals((await remind({ ...owes, user_id: "riya" })).to, []); // muted
+});
+
+test("I'm bored goes to whoever is free, except those who muted the gang", async () => {
+  const record = { group_id: GROUP, user_id: "aman", free_until: "2026-12-26T10:00:00+00:00", to: ["riya", "dev"] };
+  const { to, messages } = await remind(record, "s3cret", "bored");
+  assertEquals(to, ["phone-dev"]);
+  assertEquals([messages[0].data.type, messages[0].data.sender_name, messages[0].data.free_until], ["bored", "Aman", record.free_until]);
+  assertEquals(messages[0].android.ttl, "1800s");
+  assertEquals((await remind({ ...record, to: [] }, "s3cret", "bored")).to, []);
 });

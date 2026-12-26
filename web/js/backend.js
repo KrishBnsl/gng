@@ -290,7 +290,8 @@ export class Backend extends EventTarget {
   }
   async deleteForEveryone(m) {
     await must(this.db.rpc("delete_message_for_everyone", { p_id: m.id }));
-    if (m.payload.media) await this.db.storage.from("chat-media").remove([m.payload.media.path]).catch?.(() => {});
+    const files = [m.payload.media, m.payload.once?.media, m.payload.video?.poster].filter(Boolean).map((r) => r.path);
+    if (files.length) await this.db.storage.from("chat-media").remove(files).catch?.(() => {});
     return { ...m, payload: { t: "deleted" } };
   }
   receipts(group, id) { return must(this.db.rpc("message_receipts", { gid: group, mid: id })); }
@@ -356,6 +357,15 @@ export class Backend extends EventTarget {
     this.media.set(sha256, Promise.resolve(URL.createObjectURL(new Blob([bytes], { type: mime }))));
     return { path, key: c.b64(key), sha256, mime, size: bytes.length, ...extra };
   }
+  /** The decrypted bytes, not remembered anywhere: for view-once photos. */
+  async mediaBytes(ref) {
+    const plain = await c.open(c.unb64(ref.key), new Uint8Array(await (await must(this.db.storage.from("chat-media").download(ref.path))).arrayBuffer()), mediaAad(ref.path));
+    if (c.hex(await c.sha256(plain)) !== ref.sha256) throw new Error("Attachment was tampered with");
+    return plain;
+  }
+  /** Drops this browser's own copy. */
+  forgetMedia(ref) { this.media.get(ref.sha256)?.then((u) => URL.revokeObjectURL(u), () => {}); this.media.delete(ref.sha256); }
+  removeMedia(ref) { return must(this.db.storage.from("chat-media").remove([ref.path])); }
   /** An object URL with the decrypted attachment. */
   mediaUrl(ref) {
     if (!this.media.has(ref.sha256)) {
@@ -414,6 +424,29 @@ export class Backend extends EventTarget {
     return must(this.db.from("exams").select("*").eq("group_id", group).gte("exam_date", yesterday).order("exam_date", { ascending: true }));
   }
   addExam(exam) { return must(this.db.from("exams").insert(exam)); }
+
+  // --- attendance (mine alone), shared expenses and "I'm bored" (migration 0018) ---
+
+  attendance() { return must(this.db.from("attendance").select("*").eq("user_id", this.me)); }
+  attendanceSubjects() { return must(this.db.from("attendance_subjects").select("*").eq("user_id", this.me)); }
+  /** [date] like "2026-12-26"; a null status takes [old], the mark it has now, off. */
+  async markClass(slot, date, status, old) {
+    if (old) await must(this.db.from("attendance").delete().eq("user_id", this.me).eq("day", old.day).eq("starts", old.starts).eq("subject", old.subject));
+    if (status) await must(this.db.from("attendance").upsert({ day: date, starts: slot.starts, subject: slot.subject, status }, { onConflict: "user_id,day,starts,subject" }));
+  }
+  setAttendanceSubject(row) { return must(this.db.from("attendance_subjects").upsert(row, { onConflict: "user_id,subject" })); }
+  async clearAttendance() {
+    await must(this.db.from("attendance").delete().eq("user_id", this.me));
+    await must(this.db.from("attendance_subjects").delete().eq("user_id", this.me));
+  }
+  expenses(group) { return must(this.db.from("expenses").select("*, expense_shares(user_id, amount)").eq("group_id", group).order("created_at", { ascending: false })); }
+  addExpense(group, { title, amount, paidBy, shares, payment }) {
+    return must(this.db.rpc("add_expense", { p_group: group, p_title: title, p_amount: amount, p_paid_by: paidBy, p_shares: shares, p_kind: payment ? "payment" : "expense" }));
+  }
+  deleteExpense(id) { return must(this.db.from("expenses").delete().eq("id", id)); }
+  boredNow(group) { return must(this.db.from("bored").select("*").eq("group_id", group).gte("free_until", new Date().toISOString())); }
+  imBored(group) { return must(this.db.rpc("im_bored", { gid: group })); }
+  stopBored(group) { return must(this.db.from("bored").delete().eq("group_id", group).eq("user_id", this.me)); }
 
   // --- shared notes: links and files. Unlike chats these aren't end-to-end encrypted (they aren't on the phone either) ---
 
@@ -538,6 +571,7 @@ export class Backend extends EventTarget {
     // Newer tables on their own channel: on a server without them only this one fails.
     listen("extras", [["message_pins", "*", "pin"], ["poll_votes", "*", "vote"]]);
     listen("plans", [["plans", "*", "plan"], ["plan_rsvps", "*", "plan"], ["materials", "*", "note"], ["groups", "*", "group"]]);
+    listen("everyday", [["expenses", "*", "plan"], ["bored", "*", "plan"]]);
     listen("calls", [["calls", "*", "call"]]);
   }
   async stop() {

@@ -33,6 +33,8 @@ export async function keep(user, kind, blob, at = Date.now()) {
   const name = await nameOf(await bytesOf(blob));
   await run("readwrite", (s) => { s.delete([user, "gone" + name]); return s.put({ user, id: kind + name, name, kind, blob, at }); });
 }
+/** The saved item with this name (the start of its SHA-256), if there is one. */
+export const find = (user, kind, name) => run("readonly", (s) => s.get([user, kind + name]));
 export const forget = (user, item) => run("readwrite", (s) => {
   if (item.kind === "sticker") s.put({ user, id: "gone" + item.name, name: item.name, kind: "gone", at: Date.now() });
   return s.delete([user, item.id]);

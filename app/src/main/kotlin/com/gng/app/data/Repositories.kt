@@ -22,7 +22,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
@@ -33,14 +36,47 @@ import kotlin.time.Duration.Companion.hours
 
 val IST: ZoneId = ZoneId.of("Asia/Kolkata")
 
+@OptIn(kotlin.time.ExperimentalTime::class)
 class AuthRepository(private val client: SupabaseClient) {
     val sessionStatus get() = client.auth.sessionStatus
-    val userId: String? get() = client.auth.currentUserOrNull()?.id
+    @Volatile private var lastUserId: String? = null
 
-    /** Waits for the stored session to load (it is read asynchronously at startup). */
+    /** Also while the login can't be renewed because you're offline: that's not the same as logged out. */
+    val userId: String? get() = when (val status = client.auth.sessionStatus.value) {
+        is SessionStatus.Authenticated -> status.session.user?.id.also { lastUserId = it }
+        is SessionStatus.NotAuthenticated -> null.also { lastUserId = null }
+        else -> lastUserId
+    }
+
+    /** Waits for the stored session to load (it is read asynchronously at startup). Never for the network. */
     suspend fun awaitUserId(): String? {
-        client.auth.sessionStatus.first { it !is SessionStatus.Initializing }
-        return userId
+        val status = client.auth.sessionStatus.first { it !is SessionStatus.Initializing }
+        return userId ?: if (status is SessionStatus.RefreshFailure) {
+            runCatching { client.auth.sessionManager.loadSession()?.user?.id }.getOrNull()?.also { lastUserId = it }
+        } else {
+            null
+        }
+    }
+
+    private val renewing = Mutex()
+
+    /**
+     * Before talking to the server from the background: renews the login if it ran out. The library does that with a
+     * timer, which stands still while Android has the app paused.
+     */
+    suspend fun ensureFresh() = renewing.withLock {
+        fun usable() = client.auth.currentSessionOrNull()?.let { it.expiresAt.epochSeconds > System.currentTimeMillis() / 1000 + 30 } == true
+        if (awaitUserId() == null || usable()) return@withLock
+        withTimeoutOrNull(8_000) {
+            client.auth.loadFromStorage()
+            client.auth.sessionStatus.first { it is SessionStatus.NotAuthenticated || usable() }
+        }
+        Unit
+    }
+
+    /** gng is on screen again: sets that timer right, and renews the login if it has to be. */
+    suspend fun onForeground() {
+        if (awaitUserId() != null) renewing.withLock { runCatching { client.auth.loadFromStorage() } }
     }
 
     suspend fun signUp(email: String, password: String) {
@@ -324,7 +360,7 @@ class StudyRepository(private val client: SupabaseClient) {
 
 // --- realtime helpers -------------------------------------------------------
 
-private fun anyChange(client: SupabaseClient, table: String, groupId: String, vararg moreTables: String): Flow<Unit> = flow {
+internal fun anyChange(client: SupabaseClient, table: String, groupId: String, vararg moreTables: String): Flow<Unit> = flow {
     val channel = client.channel("$table-$groupId-${UUID.randomUUID()}")
     val changes = (listOf(table) + moreTables).map { t ->
         channel.postgresChangeFlow<PostgresAction>(schema = "public") {

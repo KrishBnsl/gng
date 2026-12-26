@@ -197,6 +197,44 @@ data class GifInfo(val url: String, val w: Int? = null, val h: Int? = null, val 
     }
 }
 
+/**
+ * A photo each person can open once. Opening it is recorded like a poll vote (one small encrypted row per person:
+ * picks [0]), so everyone's devices know. There's no blurred preview, and the file goes once everybody has opened it.
+ */
+@Serializable
+data class OnceInfo(val media: MediaRef, val text: String? = null) {
+    companion object {
+        const val FALLBACK = "📷 View-once photo. Update gng to open it."
+        const val DAYS = 14L
+    }
+}
+
+/** What can still be done with a view-once photo. */
+sealed interface OnceState {
+    data object Ready : OnceState
+    data object Opened : OnceState
+    data object Expired : OnceState
+    /** One I sent: how many of the others opened it. */
+    data class Mine(val opened: Int, val of: Int) : OnceState
+}
+
+/** [members]: everyone in the chat. [votes]: who opened it. */
+fun onceState(m: ChatMessage, myId: String, members: Collection<String>, votes: Set<String>, now: Instant = Instant.now()): OnceState {
+    val others = members.filter { it != m.userId }
+    return when {
+        m.userId == myId -> OnceState.Mine(others.count { it in votes }, others.size)
+        myId in votes -> OnceState.Opened
+        m.createdAt.isBefore(now.minusSeconds(OnceInfo.DAYS * 86_400)) -> OnceState.Expired
+        else -> OnceState.Ready
+    }
+}
+
+/** Whether the photo I sent can go from the server: everybody has opened it, or nobody can any more. */
+fun onceDone(m: ChatMessage, members: Collection<String>, votes: Set<String>, now: Instant = Instant.now()): Boolean {
+    val others = members.filter { it != m.userId }
+    return (others.isNotEmpty() && others.all { it in votes }) || m.createdAt.isBefore(now.minusSeconds(OnceInfo.DAYS * 86_400))
+}
+
 @Serializable
 data class Payload(
     /** text | image | file | sticker | reaction, or locally: event | locked | legacy */
@@ -218,6 +256,14 @@ data class Payload(
     val voice: VoiceInfo? = null,
     /** A GIF from GIPHY. [t] is still "text", with a link to it in [text], for older versions. */
     val gif: GifInfo? = null,
+    /** A view-once photo. [t] is still "text", saying so, for older versions. */
+    val once: OnceInfo? = null,
+    /** A video that plays in the chat. [t] is still "file", so older versions can open it in another app. */
+    val video: VideoInfo? = null,
+    /** What the first link in [text] leads to. */
+    val link: LinkInfo? = null,
+    /** Sent on from another chat. */
+    @SerialName("fwd") val forwarded: Boolean? = null,
 ) {
     val isDeleted get() = t == "deleted"
     fun mentions(userId: String) = mentions?.contains(userId) == true
@@ -225,18 +271,18 @@ data class Payload(
     /** What searching a chat looks through; null if there's nothing readable here. */
     fun searchText(): String? = when (t) {
         "locked", "deleted", "sticker" -> null
-        "file" -> if (voice != null) null else media?.name
-        else -> text.takeIf { gif == null } // captions, and for polls the question and every option
+        "file" -> if (voice != null || video != null) null else media?.name
+        else -> text.takeIf { gif == null && once == null } // captions, and for polls the question and every option
     }
 
     /** One line for previews, notifications and reply quotes. */
     fun preview(): String = when (t) {
         "image" -> "📷 Photo" + (text?.let { " · $it" } ?: "")
-        "file" -> if (voice != null) "🎤 Voice message (${Waveform.clock(voice.durationMs)})" else "📎 ${media?.name ?: "File"}"
+        "file" -> if (voice != null) "🎤 Voice message (${Waveform.clock(voice.durationMs)})" else if (video != null) "🎥 Video (${Waveform.clock(video.durationMs)})" else "📎 ${media?.name ?: "File"}"
         "sticker" -> "Sticker"
         "locked" -> "🔒 Message (waiting to unlock)"
         "deleted" -> "This message was deleted"
-        else -> gif?.let { if (it.sticker == true) "Sticker" else "🎞️ GIF" } ?: poll?.let { "📊 ${it.question}" } ?: text.orEmpty()
+        else -> once?.let { "📷 View-once photo" } ?: gif?.let { if (it.sticker == true) "Sticker" else "🎞️ GIF" } ?: poll?.let { "📊 ${it.question}" } ?: text.orEmpty()
     }
 }
 
