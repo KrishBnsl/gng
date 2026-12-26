@@ -9,18 +9,19 @@
   <meta name="robots" content="noindex">
   <style>
     @font-face { font-family: "Plus Jakarta Sans"; src: url("../vendor/plus_jakarta_sans.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
-    :root { color-scheme: light dark; --canvas: light-dark(#f3f4f7, #0c0d11); --bg: light-dark(#ffffff, #14161c); --ink: light-dark(#14161d, #eceef4); --muted: light-dark(#5a6172, #9aa1b2); --line: light-dark(#e0e3ea, #262a35); --accent: light-dark(#2f56e6, #93aaff); --on-accent: light-dark(#ffffff, #0b1330); }
+    @font-face { font-family: "Bricolage Grotesque"; src: url("../vendor/bricolage_grotesque.woff2") format("woff2"); font-weight: 800; font-display: swap; }
+    :root { color-scheme: light dark; --canvas: #ff6a2b; --bg: light-dark(#ffffff, #121010); --ink: light-dark(#120d0a, #f8f3f0); --muted: light-dark(#635b56, #aaa09a); --line: light-dark(#f1efed, #262120); --accent: var(--ink); --on-accent: var(--bg); }
     * { box-sizing: border-box; }
     body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--canvas); color: var(--ink); font: 16px/1.55 "Plus Jakarta Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
-    main { width: 100%; max-width: 400px; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 32px; }
+    main { width: 100%; max-width: 400px; background: var(--bg); border-radius: 36px; padding: 32px; box-shadow: 0 24px 48px -18px rgb(60 16 0 / 0.55); }
     img { display: block; width: 44px; height: 44px; margin-bottom: 24px; }
-    h1 { font-size: 28px; line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 10px; text-wrap: balance; }
+    h1 { font: 800 38px/1 "Bricolage Grotesque", "Plus Jakarta Sans", sans-serif; letter-spacing: -0.04em; margin: 0 0 10px; text-wrap: balance; }
     p { margin: 0; color: var(--muted); }
     .code { font-size: 34px; line-height: 1; letter-spacing: 0.12em; font-weight: 700; font-variant-numeric: tabular-nums; margin: 28px 0; }
-    a.button { display: grid; place-items: center; min-height: 46px; border-radius: 10px; text-decoration: none; font-weight: 600; margin-top: 10px; }
+    a.button { display: grid; place-items: center; min-height: 50px; border-radius: 99px; text-decoration: none; font-weight: 600; margin-top: 10px; }
     a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .primary { background: var(--accent); color: var(--on-accent); }
-    .secondary { border: 1px solid var(--line); color: var(--ink); }
+    .secondary { background: var(--line); color: var(--ink); }
     small { display: block; margin-top: 24px; font-size: 14px; color: var(--muted); }
   </style>
 </head>

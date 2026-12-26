@@ -182,26 +182,29 @@ inBrowser("on a phone: big enough to tap, a long press opens the menu, Enter is 
   await p.gone(".bubble.mine");
 });
 
+/** Whatever text on the page has too little contrast with what's behind it. */
+const hardToRead = () => {
+  const rgb = (s) => { const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = s; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const behind = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c[3] > 0.99) return c.slice(0, 3); } return [255, 255, 255]; };
+  const out = [];
+  for (const e of document.querySelectorAll("#app *")) {
+    const said = [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    if (!said || !e.checkVisibility({ opacityProperty: true })) continue;
+    const [a, b] = [light(rgb(getComputedStyle(e).color).slice(0, 3)), light(behind(e))].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+    if (ratio < 4.5) out.push(`${e.tagName}.${e.className} "${e.textContent.slice(0, 20)}" ${ratio.toFixed(2)}`);
+  }
+  return out;
+};
+
 for (const dark of [false, true]) {
   inBrowser(`text is easy to read in ${dark ? "dark" : "light"} mode`, async (p) => {
     await p.dark(dark);
+    await p.go(); await p.see(".door"); assert.deepEqual(await p.run(hardToRead), [], "the landing page");
     await p.start("Chai Club");
     await p.write("mine https://example.com/x");
     await p.see(".when", "Sent");
     await p.click(".chat-title"); await p.see(".about-person"); await p.still();
-    const poor = await p.run(() => {
-      const rgb = (s) => { const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = s; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
-      const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const behind = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c[3] > 0.99) return c.slice(0, 3); } return [255, 255, 255]; };
-      const out = [];
-      for (const e of document.querySelectorAll("#app *")) {
-        const said = [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
-        if (!said || !e.checkVisibility({ opacityProperty: true })) continue;
-        const [a, b] = [light(rgb(getComputedStyle(e).color).slice(0, 3)), light(behind(e))].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
-        if (ratio < 4.5) out.push(`${e.tagName}.${e.className} "${e.textContent.slice(0, 20)}" ${ratio.toFixed(2)}`);
-      }
-      return out;
-    });
-    assert.deepEqual(poor, []);
+    assert.deepEqual(await p.run(hardToRead), []);
   });
 }
