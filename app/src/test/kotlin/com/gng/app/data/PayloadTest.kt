@@ -50,6 +50,17 @@ class PayloadTest {
         assertNull(p.voice)
     }
 
+    @Test fun `a GIF is a link to older versions, and only ever loaded from GIPHY`() {
+        val p = json.decodeFromString(Payload.serializer(), """{"t":"text","text":"https://giphy.com/x","gif":{"url":"https://media2.giphy.com/media/v1.a/giphy.gif?cid=1","w":200,"h":100}}""")
+        assertEquals("🎞️ GIF", p.preview())
+        assertEquals("Sticker", p.copy(gif = p.gif!!.copy(sticker = true)).preview())
+        assertNull(p.searchText())
+        assertEquals(OldPayload("text", "https://giphy.com/x"), json.decodeFromString(OldPayload.serializer(), json.encodeToString(Payload.serializer(), p)))
+        assertEquals(true, p.gif!!.isGiphy)
+        listOf("http://media.giphy.com/a.gif", "https://evil.co/media.giphy.com/a.gif", "https://media.giphy.com.evil.co/a.gif", "https://media.giphy.com@evil.co/a.gif", "https://evil.co\\media.giphy.com/")
+            .forEach { assertEquals(false, GifInfo(it).isGiphy, it) }
+    }
+
     @Test fun previews() {
         assertEquals("🎤 Voice message (1:07)", voice.preview())
         assertEquals("📎 notes.pdf", Payload("file", media = audio.copy(name = "notes.pdf")).preview())

@@ -47,6 +47,8 @@ android {
         buildConfigField("String", "TURN_URLS", "\"${secret("TURN_URLS")}\"")
         buildConfigField("String", "TURN_USERNAME", "\"${secret("TURN_USERNAME")}\"")
         buildConfigField("String", "TURN_CREDENTIAL", "\"${secret("TURN_CREDENTIAL")}\"")
+        // Optional: searching GIPHY for GIFs and stickers.
+        buildConfigField("String", "GIPHY_KEY", "\"${secret("GIPHY_ANDROID_KEY")}\"")
     }
 
     // Release signing key, from local.properties or CI secrets. Without it the release build is unsigned.

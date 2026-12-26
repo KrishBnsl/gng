@@ -29,7 +29,8 @@ data class ImportResult(val found: Int, val added: Int, val duplicates: Int, val
 }
 
 /**
- * Your personal sticker library, kept on this phone.
+ * Your personal sticker library, kept on this phone. The ones you made or saved also follow your account to
+ * the browsers you link (see [StickerSync]).
  *
  * WhatsApp doesn't let other apps read its stickers directly, so there are three ways in:
  * - pick WhatsApp's own stickers folder (Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Stickers),
@@ -45,7 +46,38 @@ class StickerStore(private val context: Context, private val media: MediaReposit
     private val _packs = MutableStateFlow<List<StickerPack>>(emptyList())
     val packs: StateFlow<List<StickerPack>> = _packs.asStateFlow()
 
+    /** Called when the stickers you made or saved changed, and when the panel opens: time to sync. */
+    var onChanged: () -> Unit = {}
+
     suspend fun load() = withContext(Dispatchers.IO) { _packs.value = scan() }
+
+    // --- what StickerSync needs -----------------------------------------------------------------
+
+    /** The ones that sync: made here or on the web, or saved from a chat. Named after the start of their SHA-256. */
+    fun synced(): List<File> = SYNCED_PACKS.flatMap { File(root, it).listFiles { f -> f.extension == "webp" }.orEmpty().toList() }
+
+    /** Every sticker's name, in any pack. */
+    fun names(): List<String> = existingNames().filter { it.endsWith(".webp") }.map { it.removeSuffix(".webp") }
+
+    /** Names of synced stickers removed here that the server hasn't been told about. */
+    @Synchronized fun removed(): Set<String> = removedFile.takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() }?.toSet().orEmpty()
+    @Synchronized fun forgetRemoved(names: Collection<String>) {
+        val left = removed() - names.toSet()
+        if (left.isEmpty()) removedFile.delete() else removedFile.writeText(left.joinToString("\n"))
+    }
+
+    fun addSynced(name: String, bytes: ByteArray, modified: Long) {
+        val dir = File(root, SAVED_PACK).apply { mkdirs() }
+        File(dir, "name.txt").takeIf { !it.exists() }?.writeText("Saved")
+        File(dir, "$name.webp").apply { writeBytes(bytes); setLastModified(modified) }
+    }
+
+    fun dropSynced(file: File) {
+        file.delete()
+        file.parentFile?.let(::removeIfEmpty)
+    }
+
+    private val removedFile get() = File(root, ".removed")
 
     /**
      * Imports WhatsApp's stickers from a folder you picked. Works whether you pick the
@@ -203,20 +235,28 @@ class StickerStore(private val context: Context, private val media: MediaReposit
 
     /** Saves a sticker that someone sent in a chat. */
     suspend fun saveReceived(file: File): Boolean = withContext(Dispatchers.IO) {
-        (save("saved", "Saved", file.readBytes(), existingNames()) == SaveResult.Added).also { load() }
+        (save(SAVED_PACK, "Saved", file.readBytes(), existingNames()) == SaveResult.Added).also { load(); onChanged() }
     }
 
     /** Saves a sticker you made (already a 512px WebP) to "My stickers" and returns its file. */
     suspend fun saveMade(webp: ByteArray): File = withContext(Dispatchers.IO) {
         save(MADE_PACK, "My stickers", webp, existingNames())
         load()
+        onChanged()
         File(File(root, MADE_PACK), webp.sha256().hex().take(24) + ".webp")
     }
 
     suspend fun delete(file: File) = withContext(Dispatchers.IO) {
+        val syncs = file.parentFile?.name in SYNCED_PACKS
+        if (syncs) synchronized(this@StickerStore) { removedFile.appendText(file.nameWithoutExtension + "\n") }
         file.delete()
-        file.parentFile?.takeIf { it.listFiles { f -> f.extension == "webp" }.isNullOrEmpty() }?.deleteRecursively()
+        file.parentFile?.let(::removeIfEmpty)
         load()
+        if (syncs) onChanged()
+    }
+
+    private fun removeIfEmpty(pack: File) {
+        if (pack.listFiles { f -> f.extension == "webp" }.isNullOrEmpty()) pack.deleteRecursively()
     }
 
     private suspend fun importPack(uri: Uri, fallbackName: String, known: MutableSet<String>): List<SaveResult> {
@@ -250,6 +290,7 @@ class StickerStore(private val context: Context, private val media: MediaReposit
         val name = sticker.sha256().hex().take(24) + ".webp"
         // Already saved, in this pack or any other.
         if (!known.add(name)) return SaveResult.Duplicate
+        if (packId in SYNCED_PACKS) forgetRemoved(listOf(name.removeSuffix(".webp")))
         val dir = File(root, packId).apply { mkdirs() }
         File(dir, "name.txt").takeIf { !it.exists() }?.writeText(packName)
         File(dir, name).apply {
@@ -270,10 +311,12 @@ class StickerStore(private val context: Context, private val media: MediaReposit
             }
             .filter { it.stickers.isNotEmpty() }
             // Your own first, then ones you saved from chats, then the rest by name.
-            .sortedBy { when (it.id) { MADE_PACK -> "0"; "saved" -> "1"; else -> "2" + it.name.lowercase() } }
+            .sortedBy { when (it.id) { MADE_PACK -> "0"; SAVED_PACK -> "1"; else -> "2" + it.name.lowercase() } }
 
     companion object {
         private const val MADE_PACK = "mine"
+        private const val SAVED_PACK = "saved"
+        private val SYNCED_PACKS = setOf(MADE_PACK, SAVED_PACK)
         private const val MAX_IMPORT = 3000
         private const val MAX_SCAN = 6000
 

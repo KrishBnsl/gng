@@ -497,7 +497,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     // --- edit & delete ----------------------------------------------------------------
 
     /** Your own text messages, for 15 minutes (the server enforces this too). */
-    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" && m.payload.poll == null &&
+    fun canEdit(m: ChatMessage) = m.userId == myId && !m.isPending && m.payload.t == "text" && m.payload.poll == null && m.payload.gif == null &&
         m.createdAt.isAfter(Instant.now().minusSeconds(EDIT_WINDOW_S - 15))
 
     /** Your own messages, for 2 days. */
@@ -564,6 +564,9 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         val base = withReply(Payload("sticker"))
         upload { base.copy(media = c.media.uploadSticker(groupId, file.readBytes())) }
     }
+
+    /** A GIF or sticker found on GIPHY. */
+    fun sendGif(payload: Payload) = send(withReply(payload))
 
     // --- voice notes --------------------------------------------------------------------
 

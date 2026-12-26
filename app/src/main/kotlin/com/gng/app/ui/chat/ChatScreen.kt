@@ -114,8 +114,10 @@ import coil3.compose.AsyncImage
 import com.gng.app.call.CallActivity
 import com.gng.app.container
 import com.gng.app.data.ChatMessage
+import com.gng.app.data.Giphy
 import com.gng.app.data.IST
 import com.gng.app.data.MediaRef
+import com.gng.app.data.Payload
 import com.gng.app.data.Profile
 import com.gng.app.data.SendState
 import com.gng.app.data.StickerPack
@@ -180,6 +182,7 @@ data class ChatActions(
     val onPhotos: () -> Unit = {},
     val onFile: () -> Unit = {},
     val onSticker: (File) -> Unit = {},
+    val onGif: (Payload) -> Unit = {},
     val onOpenFile: (MediaRef) -> Unit = {},
     val onSaveMedia: (MediaRef) -> Unit = {},
     val onSaveSticker: (MediaRef) -> Unit = {},
@@ -283,6 +286,7 @@ fun ChatScreen(
         ),
         media = media,
         stickers = c.stickers,
+        giphy = c.giphy,
         actions = ChatActions(
             onSend = vm::sendText,
             onReply = { vm.replyTo = it },
@@ -293,6 +297,7 @@ fun ChatScreen(
             onPhotos = { pickImages.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
             onFile = { pickFile.launch(arrayOf("*/*")) },
             onSticker = vm::sendSticker,
+            onGif = { vm.sendGif(it) },
             onOpenFile = { vm.openFile(context, it) },
             onSaveMedia = { vm.saveMedia(it) },
             onSaveSticker = { vm.saveSticker(it) },
@@ -392,6 +397,7 @@ fun ChatContent(
     stickers: StickerStore?,
     actions: ChatActions,
     today: LocalDate = LocalDate.now(IST),
+    giphy: Giphy = Giphy(""),
 ) {
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -606,7 +612,7 @@ fun ChatContent(
                         draft = it
                     }
                 },
-                placeholder = if (ctx.isDm) "Message ${ctx.title.substringBefore(' ')}" else "Message the gang",
+                placeholder = if (ctx.isDm) "Message ${ctx.title.substringBefore(' ')}" else if (ctx.group.isChannel) "Message ${ctx.title}" else "Message the gang",
                 stickersOpen = stickersOpen,
                 editing = state.editing != null,
                 focusRequester = composerFocus,
@@ -633,11 +639,16 @@ fun ChatContent(
             )
             if (stickers != null) {
                 AnimatedVisibility(stickersOpen) {
-                    StickerPanel(stickers, onSend = { actions.onSticker(it); stickersOpen = false })
+                    StickersAndGifs(giphy, onSend = { actions.onGif(it); stickersOpen = false }) {
+                        StickerPanel(stickers, onSend = { actions.onSticker(it); stickersOpen = false })
+                    }
                 }
             }
         } else {
-            ReadOnlyBar()
+            ReadOnlyBar(
+                if (ctx.group.announcements) "Only admins can post announcements"
+                else if (ctx.group.isChannel) "Only admins can post in this channel" else "Only admins can send messages in this gang",
+            )
         }
     }
 
@@ -826,7 +837,7 @@ private fun DeleteDialog(forEveryone: Boolean, onDismiss: () -> Unit, onDeleteFo
 
 /** Shown instead of the input when an admin has limited who can message. */
 @Composable
-private fun ReadOnlyBar() {
+private fun ReadOnlyBar(text: String) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         color = scheme.surfaceContainerHigh,
@@ -836,7 +847,7 @@ private fun ReadOnlyBar() {
         Row(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             GngIcon(GngIcons.Lock, null, tint = scheme.onSurfaceVariant, size = 20.dp)
             Spacer(Modifier.width(12.dp))
-            Text("Only admins can send messages in this gang", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
         }
     }
 }
@@ -893,7 +904,7 @@ private fun Composer(
                 ),
                 trailingIcon = {
                     IconButton(onClick = onToggleStickers) {
-                        GngIcon(GngIcons.Mood, if (stickersOpen) "Hide stickers" else "Stickers", tint = if (stickersOpen) scheme.primary else scheme.onSurfaceVariant)
+                        GngIcon(GngIcons.Mood, if (stickersOpen) "Hide stickers and GIFs" else "Stickers and GIFs", tint = if (stickersOpen) scheme.primary else scheme.onSurfaceVariant)
                     }
                 },
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
@@ -985,6 +996,7 @@ private fun StickerPanel(store: StickerStore, onSend: (File) -> Unit) {
     var linked by remember { mutableStateOf(store.hasWhatsAppSource) }
     LaunchedEffect(Unit) {
         store.load()
+        store.onChanged() // anything new from the web app
         // WhatsApp's folder was picked before: pull in anything new, no taps needed.
         store.syncWhatsApp()?.let { if (it.added > 0) message = it.describe() }
     }

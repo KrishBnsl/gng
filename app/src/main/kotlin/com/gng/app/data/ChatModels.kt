@@ -101,14 +101,52 @@ data class Conversation(
     @SerialName("unread_mentions") val unreadMentions: Long = 0,
     @SerialName("dm_status") val dmStatus: String = "accepted",
     @SerialName("requested_by") val requestedBy: String? = null,
+    /** For a channel: the gang it belongs to. */
+    @SerialName("parent_id") val parentId: String? = null,
+    val announcements: Boolean = false,
+    @SerialName("message_permission") val messagePermission: String = "everyone",
 ) {
+    val isChannel get() = parentId != null
+    val channelTitle get() = if (announcements) name else "#$name"
     fun isRequestFor(myId: String) = isDm && dmStatus == "pending" && requestedBy != myId
     val isDm get() = kind == "dm"
     val isMuted get() = mutedUntil?.let { parseInstant(it).isAfter(Instant.now()) } ?: false
     fun toGroup() = Group(
         id = id, name = name, icon = emoji, inviteCode = inviteCode, createdBy = createdBy, photoUrl = photoUrl, kind = kind,
-        dmStatus = dmStatus, requestedBy = requestedBy,
+        dmStatus = dmStatus, requestedBy = requestedBy, messagePermission = messagePermission, parentId = parentId, announcements = announcements,
     )
+}
+
+/** One line of the home list. A gang's stands for its channels too. */
+data class HomeChat(
+    /** The gang or DM, with the unread counts of all its channels and the last message of whichever is newest. */
+    val summary: Conversation,
+    /** Where that last message is: the gang itself, or a channel. */
+    val newest: Conversation,
+    /** The gang (or DM) and its channels, as they are. */
+    val parts: List<Conversation>,
+    /** Everything unread is in something you muted. */
+    val quiet: Boolean,
+)
+
+/** Folds channels into their gangs, most recently active first. */
+fun List<Conversation>.homeChats(): List<HomeChat> {
+    val channels = filter { it.isChannel }.groupBy { it.parentId }
+    fun at(c: Conversation) = c.lastMessageAt?.let(::parseInstant) ?: Instant.EPOCH
+    return filterNot { it.isChannel }.map { top ->
+        val parts = listOf(top) + channels[top.id].orEmpty()
+        // A channel nobody has written in yet isn't news.
+        val newest = parts.filter { it === top || it.lastMessageId != null }.maxBy(::at)
+        val loud = parts.filterNot { it.isMuted }.sumOf { it.unreadCount }
+        HomeChat(
+            summary = top.copy(
+                unreadCount = if (loud > 0) loud else parts.sumOf { it.unreadCount }, unreadMentions = parts.sumOf { it.unreadMentions },
+                lastMessageId = newest.lastMessageId, lastMessageAt = newest.lastMessageAt, lastMessageKind = newest.lastMessageKind,
+                lastMessageUserId = newest.lastMessageUserId, lastMessageBody = newest.lastMessageBody,
+            ),
+            newest = newest, parts = parts, quiet = loud == 0L,
+        )
+    }.sortedByDescending { at(it.newest) }
 }
 
 @Serializable
@@ -145,6 +183,20 @@ data class VoiceInfo(@SerialName("ms") val durationMs: Long, val wave: String = 
 @Serializable
 data class PollInfo(val question: String, val options: List<String>, val multiple: Boolean = false)
 
+/**
+ * A GIF or sticker picked from GIPHY. GIPHY's rules are that it's shown from their address and not
+ * copied, so the message carries the address.
+ */
+@Serializable
+data class GifInfo(val url: String, val w: Int? = null, val h: Int? = null, val sticker: Boolean? = null) {
+    /** Only GIPHY's own files are ever loaded, so nobody can send an address that tells them who looked. */
+    val isGiphy: Boolean get() = GIPHY.matches(url)
+
+    private companion object {
+        val GIPHY = Regex("""https://(media\d*|i)\.giphy\.com/[^\s\\]*""")
+    }
+}
+
 @Serializable
 data class Payload(
     /** text | image | file | sticker | reaction, or locally: event | locked | legacy */
@@ -164,6 +216,8 @@ data class Payload(
     val poll: PollInfo? = null,
     /** A voice note. [t] is still "file", so older versions show an audio file they can open. */
     val voice: VoiceInfo? = null,
+    /** A GIF from GIPHY. [t] is still "text", with a link to it in [text], for older versions. */
+    val gif: GifInfo? = null,
 ) {
     val isDeleted get() = t == "deleted"
     fun mentions(userId: String) = mentions?.contains(userId) == true
@@ -172,7 +226,7 @@ data class Payload(
     fun searchText(): String? = when (t) {
         "locked", "deleted", "sticker" -> null
         "file" -> if (voice != null) null else media?.name
-        else -> text // captions, and for polls the question and every option
+        else -> text.takeIf { gif == null } // captions, and for polls the question and every option
     }
 
     /** One line for previews, notifications and reply quotes. */
@@ -182,7 +236,7 @@ data class Payload(
         "sticker" -> "Sticker"
         "locked" -> "🔒 Message (waiting to unlock)"
         "deleted" -> "This message was deleted"
-        else -> poll?.let { "📊 ${it.question}" } ?: text.orEmpty()
+        else -> gif?.let { if (it.sticker == true) "Sticker" else "🎞️ GIF" } ?: poll?.let { "📊 ${it.question}" } ?: text.orEmpty()
     }
 }
 

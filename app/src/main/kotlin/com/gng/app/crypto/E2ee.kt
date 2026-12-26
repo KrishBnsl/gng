@@ -110,6 +110,10 @@ class E2ee(context: Context, private val client: SupabaseClient, private val cac
         })
     }
 
+    /** For things only my own devices should read: this phone, and the browsers it's linked to. */
+    fun sealForMe(secret: ByteArray, context: String): String = IdentityKeys.wrap(identity.publicKey, secret, context)
+    fun openForMe(sealed: String, context: String): ByteArray = identity.unwrap(sealed, context)
+
     suspend fun publicKeyOf(userId: String): UserKey? =
         client.from("user_keys").select { filter { eq("user_id", userId) } }.decodeSingleOrNull()
 

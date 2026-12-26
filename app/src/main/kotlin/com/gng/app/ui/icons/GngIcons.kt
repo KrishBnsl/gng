@@ -9,6 +9,7 @@ object GngIcons {
     @DrawableRes val Forum = R.drawable.ic_forum
     @DrawableRes val ForumFill = R.drawable.ic_forum_fill
     @DrawableRes val Event = R.drawable.ic_event
+    @DrawableRes val Campaign = R.drawable.ic_campaign
     @DrawableRes val EventFill = R.drawable.ic_event_fill
     @DrawableRes val Groups = R.drawable.ic_groups
     @DrawableRes val GroupsFill = R.drawable.ic_groups_fill

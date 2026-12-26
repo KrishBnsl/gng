@@ -102,7 +102,8 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
             title = { Text("Link this browser?") },
             text = {
                 Text(
-                    "It will be able to read and send your messages until you log out there. " +
+                    "It has to be logged in as ${me.displayName}${me.handle?.let { " ($it)" }.orEmpty()} too: this phone can only link its own account.\n\n" +
+                        "It will be able to read and send your messages until you log out there. " +
                         "Only continue if you opened gng in that browser yourself. If someone sent you this code, cancel.",
                 )
             },
@@ -111,7 +112,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
                     linkCode = null
                     scope.launch {
                         val message = runCatching { c.e2ee.linkBrowser(code, me.id) }
-                            .fold({ "Linked. Your chats are opening in the browser." }, { it.friendly() })
+                            .fold({ "Done. If the browser is logged in as ${me.displayName}, your chats are opening there." }, { it.friendly() })
                         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
                 }) { Text("Link") }

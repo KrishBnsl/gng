@@ -57,6 +57,7 @@ import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
 import com.gng.app.data.Group
 import com.gng.app.data.GroupPermission
+import com.gng.app.data.Conversation
 import com.gng.app.data.GroupRole
 import com.gng.app.data.parseInstant
 import com.gng.app.call.CallActivity
@@ -80,11 +81,17 @@ import com.gng.app.ui.components.EmptyState
 import com.gng.app.ui.components.GroupAvatar
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.components.LocalSnackbar
+import com.gng.app.ui.components.MessageEffect
 import com.gng.app.ui.components.Loading
 import com.gng.app.ui.friendly
 import com.gng.app.ui.gngViewModel
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.invite.InviteSheet
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
 /** Everything the tabs share: the group and who's in it. */
@@ -104,13 +111,14 @@ data class GroupContext(
     val isDm: Boolean get() = group.isDm
     /** In a DM, the other person. */
     val other: Profile? get() = if (isDm) members.values.firstOrNull { it.id != me.id } else null
-    val title: String get() = if (isDm) other?.displayName ?: "Direct message" else group.name
+    val title: String get() = if (isDm) other?.displayName ?: "Direct message" else if (group.isChannel) group.channelTitle else group.name
 
     fun nameOf(userId: String?): String = members[userId]?.displayName ?: "Someone"
     fun person(userId: String?): AvatarInfo =
         AvatarInfo(userId ?: "?", nameOf(userId), members[userId]?.avatarUrl)
 }
 
+@OptIn(FlowPreview::class)
 class GroupHomeViewModel(private val c: AppContainer, private val groupId: String) : ViewModel() {
     var ctx by mutableStateOf<GroupContext?>(null)
         private set
@@ -126,12 +134,53 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
         viewModelScope.launch {
             runCatching { c.groups.changes(groupId).collect { load(me).join() } }
         }
+        // Unread counts on the channels, and channels that come and go (both post a message).
+        viewModelScope.launch {
+            while (true) {
+                runCatching { c.chat.anyMessage().debounce(400).collect { refreshChannels() } }
+                delay(5_000)
+            }
+        }
     }
 
     var mutedUntil by mutableStateOf<Instant?>(null)
         private set
 
+    /** The gang itself in the chat list (for its unread count), and its channels. */
+    var gang by mutableStateOf<Conversation?>(null)
+        private set
+    var channels by mutableStateOf<List<Conversation>>(emptyList())
+        private set
+    /** The server has answered, so a channel that isn't in [channels] really is gone. */
+    var channelsLoaded by mutableStateOf(false)
+        private set
+
+    private fun show(all: List<Conversation>) {
+        gang = all.firstOrNull { it.id == groupId }
+        channels = all.filter { it.parentId == groupId }
+    }
+
+    suspend fun refreshChannels() {
+        runCatching { c.chat.conversations() }.onSuccess { show(it); channelsLoaded = true }
+    }
+
+    fun createChannel(name: String, adminsOnly: Boolean, onMade: (String) -> Unit) = act { c.chat.createChannel(groupId, name, adminsOnly).id.also { refreshChannels(); onMade(it) } }
+    fun renameChannel(channel: Conversation, name: String) = act { c.groups.updateInfo(channel.id, name = name.trimStart('#').trim()) }
+    fun deleteChannel(channel: Conversation) = act { c.chat.deleteChannel(channel.id); c.cache.clearGroup(channel.id) }
+    fun muteChannel(channel: Conversation, mute: Boolean) =
+        act { c.chat.mute(channel.id, c.auth.userId!!, if (mute) Instant.now().plus(Duration.ofDays(3650)) else null) }
+
+    var notice by mutableStateOf<String?>(null)
+        private set
+    fun dismissNotice() { notice = null }
+    private fun act(block: suspend () -> Unit) = viewModelScope.launch {
+        runCatching { block() }.onFailure { notice = it.friendly() }
+        refreshChannels()
+    }
+
     fun load(me: Profile) = viewModelScope.launch {
+        c.chat.cachedConversations()?.let(::show)
+        launch { refreshChannels() }
         // Open instantly from the cache, then refresh from the server.
         val cachedConversation = c.chat.cachedConversations()?.firstOrNull { it.id == groupId }
         if (ctx == null && cachedConversation != null) {
@@ -155,7 +204,7 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
     fun leave(onLeft: () -> Unit) = viewModelScope.launch {
         runCatching { c.groups.leave(groupId, c.auth.userId!!) }
             .onSuccess {
-                c.cache.clearGroup(groupId)
+                (channels.map { it.id } + groupId).forEach { c.cache.clearGroup(it) }
                 onLeft()
             }
             .onFailure { error = it.friendly() }
@@ -171,9 +220,10 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
             .onFailure { error = it.friendly() }
     }
 
-    fun call(video: Boolean) = viewModelScope.launch {
-        val title = ctx?.title ?: return@launch
-        runCatching { c.calls.start(groupId, title, video) }.onFailure { error = it.friendly() }
+    /** In [channel], or in the gang's main chat. */
+    fun call(video: Boolean, channel: Conversation? = null) = viewModelScope.launch {
+        val title = (ctx?.title ?: return@launch) + (channel?.let { " · ${it.channelTitle}" } ?: "")
+        runCatching { c.calls.start(channel?.id ?: groupId, title, video) }.onFailure { error = it.friendly() }
     }
 
     /** The code both people should see in a DM, if nobody's key was swapped. */
@@ -192,16 +242,35 @@ enum class GroupTab(val label: String, val icon: Int, val iconSelected: Int) {
     Study("Study", GngIcons.School, GngIcons.SchoolFill),
 }
 
+/** A gang or DM. [groupId] can also be one of a gang's channels (from a notification): then it opens on that. */
 @Composable
 fun GroupHomeScreen(
     groupId: String,
     me: Profile,
     onBack: () -> Unit,
     onTimetable: () -> Unit,
-    onSettings: () -> Unit,
+    /** With the gang's id. */
+    onSettings: (String) -> Unit,
     onMessage: (userId: String) -> Unit,
     /** "voice" or "video": start a call as soon as the chat opens (Call back from a missed call). */
     startCall: String? = null,
+) {
+    val chat = LocalContext.current.container.chat
+    val place by produceState<Pair<String, String?>?>(null, groupId) { value = chat.gangAndChannel(groupId) }
+    val (gangId, channelId) = place ?: return Loading()
+    GangScreen(gangId, channelId, me, onBack, onTimetable, { onSettings(gangId) }, onMessage, startCall)
+}
+
+@Composable
+private fun GangScreen(
+    groupId: String,
+    startChannel: String?,
+    me: Profile,
+    onBack: () -> Unit,
+    onTimetable: () -> Unit,
+    onSettings: () -> Unit,
+    onMessage: (userId: String) -> Unit,
+    startCall: String?,
 ) {
     val vm = gngViewModel(key = "group-$groupId") { GroupHomeViewModel(it, groupId) }
     LaunchedEffect(groupId, me) {
@@ -212,6 +281,10 @@ fun GroupHomeScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load(me) }
     var tab by rememberSaveable { mutableIntStateOf(GroupTab.Chat.ordinal) }
     var searching by rememberSaveable { mutableStateOf(false) }
+    var channelId by rememberSaveable { mutableStateOf(startChannel) }
+    val channel = vm.channels.firstOrNull { it.id == channelId }
+    // Deleted by an admin: back to the main chat.
+    LaunchedEffect(channelId, vm.channels, vm.channelsLoaded) { if (channelId != null && channel == null && vm.channelsLoaded) channelId = null }
     var safetyCode by remember { mutableStateOf<String?>(null) }
     var pendingCall by remember { mutableStateOf<Boolean?>(null) }
     val context = LocalContext.current
@@ -219,7 +292,8 @@ fun GroupHomeScreen(
     val ctx = vm.ctx
 
     fun startCall(video: Boolean) {
-        vm.call(video)
+        // Announcements are for reading: a call from there is in the gang's main chat.
+        vm.call(video, channel?.takeIf { !it.announcements })
         context.startActivity(CallActivity.intent(context, "", CallActivity.ACTION_SHOW))
     }
     val askCallPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
@@ -240,8 +314,8 @@ fun GroupHomeScreen(
     CompositionLocalProvider(LocalOpenPerson provides { personFor = it }) {
     // Opened with "Call back": start the call once the chat has loaded.
     var autoCalled by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(ctx != null, startCall) {
-        if (ctx != null && startCall != null && !autoCalled) {
+    LaunchedEffect(ctx != null, startCall, channel != null) {
+        if (ctx != null && (startChannel == null || channel != null) && startCall != null && !autoCalled) {
             autoCalled = true
             requestCall(startCall == "video")
         }
@@ -271,10 +345,29 @@ fun GroupHomeScreen(
                 OngoingCallBar(call) { context.startActivity(CallActivity.intent(context, call.callId, CallActivity.ACTION_SHOW)) }
             }
             when (if (ctx.isDm) GroupTab.Chat else current) {
-                GroupTab.Chat -> ChatScreen(
-                    ctx, onOpenEvent = { m -> tab = tabForEvent(m.kind).ordinal; searching = false }, onClosed = onBack,
-                    searching = searching, onSearchClosed = { searching = false },
-                )
+                GroupTab.Chat -> {
+                    MessageEffect(vm.notice, vm::dismissNotice)
+                    if (!ctx.isDm) {
+                        ChannelStrip(
+                            ctx, vm.gang, vm.channels, channelId,
+                            ChannelActions(
+                                onSelect = { channelId = it; searching = false; scope.launch { delay(1_000); vm.refreshChannels() } },
+                                onCreate = { name, adminsOnly -> vm.createChannel(name, adminsOnly) { channelId = it } },
+                                onRename = { ch, name -> vm.renameChannel(ch, name) }, onDelete = { vm.deleteChannel(it) }, onMute = { ch, on -> vm.muteChannel(ch, on) },
+                            ),
+                        )
+                    }
+                    // A channel is a chat of its own with the gang's people in it.
+                    val shown = if (channel != null) ctx.copy(group = channel.toGroup()) else ctx
+                    if (channelId == null || channel != null) key(shown.group.id) {
+                        ChatScreen(
+                            shown, onOpenEvent = { m -> tab = tabForEvent(m.kind).ordinal; searching = false }, onClosed = onBack,
+                            searching = searching, onSearchClosed = { searching = false },
+                        )
+                    } else {
+                        Loading()
+                    }
+                }
                 GroupTab.Plans -> PlansTab(ctx)
                 GroupTab.Map -> MapTab(ctx, onOpenSquad = { tab = GroupTab.Squad.ordinal }, onMessage = onMessage)
                 GroupTab.Squad -> SquadTab(ctx, onTimetable, onMessage)

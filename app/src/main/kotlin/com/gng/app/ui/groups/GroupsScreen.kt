@@ -104,6 +104,7 @@ import com.gng.app.ui.components.IconPicker
 import com.gng.app.ui.components.InfoChip
 import com.gng.app.ui.components.Loading
 import com.gng.app.ui.components.SegmentedChoice
+import com.gng.app.data.homeChats
 import com.gng.app.ui.friendly
 import com.gng.app.ui.gngViewModel
 import com.gng.app.ui.icons.GngIcons
@@ -124,6 +125,10 @@ data class ConversationRow(
     val preview: String,
     /** The other person, for DMs. */
     val other: Profile? = null,
+    /** The gang and its channels, each with its own counts; [conversation] adds them up. */
+    val parts: List<Conversation> = listOf(conversation),
+    /** Everything unread is in something you muted. */
+    val quiet: Boolean = conversation.isMuted,
 )
 
 @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -196,12 +201,14 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     }
 
     /** Builds rows from what's on the phone only (never waits on the network). */
-    private suspend fun build(list: List<Conversation>): List<ConversationRow> = list.map { conv ->
+    private suspend fun build(list: List<Conversation>): List<ConversationRow> = list.homeChats().map { chat ->
+        val conv = chat.summary
         val members = c.chat.cachedMembers(conv.id).orEmpty().associate { it.userId to it.profiles }
         val other = conv.otherUserId?.takeIf { conv.isDm }?.let { id ->
             members[id] ?: profileCache[id] ?: c.chat.cachedProfile(id)?.also { profileCache[id] = it }
         }
-        ConversationRow(conv, if (conv.isDm) other?.displayName ?: "Direct message" else conv.name, preview(conv, members), other)
+        ConversationRow(conv, if (conv.isDm) other?.displayName ?: "Direct message" else conv.name,
+            (if (chat.newest.isChannel) "${chat.newest.channelTitle} · " else "") + preview(conv, members), other, chat.parts, chat.quiet)
     }
 
     /** DM partners we've never seen: look them up once, save them, and redraw. */
@@ -230,14 +237,17 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     }
 
     fun markRead(row: ConversationRow) = viewModelScope.launch {
-        val last = row.conversation.lastMessageId ?: return@launch
-        runCatching { c.chat.markSeen(row.conversation.id, last, if (c.settings.readReceipts.first()) last else null) }
-        c.notifier.clearConversation(row.conversation.id)
+        val receipts = c.settings.readReceipts.first()
+        row.parts.filter { it.unreadCount > 0 }.forEach { part ->
+            val last = part.lastMessageId ?: return@forEach
+            runCatching { c.chat.markSeen(part.id, last, if (receipts) last else null) }
+            c.notifier.clearConversation(part.id)
+        }
         refresh()
     }
 
     fun joinCall(row: ConversationRow, onCallScreen: () -> Unit) = viewModelScope.launch {
-        val call = c.calls.activeCalls.value[row.conversation.id] ?: return@launch
+        val call = row.parts.firstNotNullOfOrNull { c.calls.activeCalls.value[it.id] } ?: return@launch
         onCallScreen()
         runCatching { c.calls.joinExisting(call, row.title) }.onFailure { error = it.friendly() }
     }
@@ -299,7 +309,7 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
     fun openCall(id: String) = context.startActivity(CallActivity.intent(context, id, CallActivity.ACTION_SHOW))
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         val row = joining
-        if (ok && row != null) vm.joinCall(row) { openCall(activeCalls[row.conversation.id]?.id.orEmpty()) }
+        if (ok && row != null) vm.joinCall(row) { openCall(row.parts.firstNotNullOfOrNull { activeCalls[it.id] }?.id.orEmpty()) }
         else if (!ok) vm.showError("Calls need the microphone")
     }
 
@@ -321,7 +331,7 @@ fun GroupsScreen(me: Profile, onOpen: (Group) -> Unit, onSettings: () -> Unit, o
         onJoinCall = { row ->
             joining = row
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                vm.joinCall(row) { openCall(activeCalls[row.conversation.id]?.id.orEmpty()) }
+                vm.joinCall(row) { openCall(row.parts.firstNotNullOfOrNull { activeCalls[it.id] }?.id.orEmpty()) }
             } else {
                 askMic.launch(Manifest.permission.RECORD_AUDIO)
             }
@@ -547,7 +557,7 @@ fun GroupsContent(
                         items(shown, key = { it.conversation.id }) { row ->
                             Box(Modifier.animateItem()) {
                                 ConversationRowItem(
-                                    row, pinned = row.conversation.id in pinned, inCall = row.conversation.id in activeCalls,
+                                    row, pinned = row.conversation.id in pinned, inCall = row.parts.any { it.id in activeCalls },
                                     onClick = { onOpen(row) }, onLongClick = { menuFor = row }, onJoinCall = { onJoinCall(row) },
                                 )
                                 DropdownMenu(menuFor == row, onDismissRequest = { menuFor = null }) {
@@ -655,7 +665,7 @@ private fun ConversationRowItem(
                 Text(
                     conv.lastMessageAt?.let { inboxTime(parseInstant(it)) }.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (unread && !conv.isMuted) scheme.primary else scheme.onSurfaceVariant,
+                    color = if (unread && !row.quiet) scheme.primary else scheme.onSurfaceVariant,
                 )
             }
             Spacer(Modifier.height(2.dp))
@@ -671,8 +681,8 @@ private fun ConversationRowItem(
                 }
                 if (unread) {
                     Badge(
-                        containerColor = if (conv.isMuted) scheme.outline else scheme.primary,
-                        contentColor = if (conv.isMuted) scheme.surface else scheme.onPrimary,
+                        containerColor = if (row.quiet) scheme.outline else scheme.primary,
+                        contentColor = if (row.quiet) scheme.surface else scheme.onPrimary,
                         modifier = Modifier.padding(start = 6.dp),
                     ) { Text(if (conv.unreadCount > 99) "99+" else conv.unreadCount.toString(), modifier = Modifier.padding(horizontal = 2.dp)) }
                 }
