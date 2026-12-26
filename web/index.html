@@ -3,49 +3,121 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <title>gng</title>
+  <title>gng, the group chat that knows where lunch is</title>
   <meta name="description" content="End-to-end encrypted chats for you and your gang, on the web and Android.">
   <!-- This page holds people's keys: nothing may run here except our own files. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: blob: data:; media-src blob:; connect-src 'self' https: wss: blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0f1216" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c0d11" media="(prefers-color-scheme: dark)">
+  <script src="js/early.js"></script>
+  <link rel="preload" href="vendor/plus_jakarta_sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/app.css">
+  <!-- Everything main.js imports, so it's fetched at once and not one file after another. -->
+  <link rel="modulepreload" href="js/config.js">
+  <link rel="modulepreload" href="js/backend.js">
+  <link rel="modulepreload" href="js/crypto.js">
+  <link rel="modulepreload" href="js/keystore.js">
+  <link rel="modulepreload" href="js/calls.js">
+  <link rel="modulepreload" href="js/chat.js">
+  <link rel="modulepreload" href="js/giphy.js">
+  <link rel="modulepreload" href="js/library.js">
+  <link rel="modulepreload" href="js/format.js">
+  <link rel="modulepreload" href="js/media.js">
+  <link rel="modulepreload" href="js/ui.js">
+  <link rel="modulepreload" href="js/icons.js">
   <script defer src="vendor/supabase.js"></script>
   <script type="module" src="js/main.js"></script>
 </head>
 <body>
-  <div id="app"><noscript>gng needs JavaScript.</noscript></div>
-
-  <template id="welcome">
-    <main class="welcome">
-      <section class="pitch">
+  <div id="app">
+    <!-- The landing page is plain HTML, so it's readable before any script has run. main.js brings the form to life. -->
+    <div class="welcome">
+      <header class="masthead wrap">
         <div class="brand"><svg class="mark" viewBox="24 20 60 68" aria-hidden="true"><path d="M68,32V68A12,12 0,0 1,45.6 74" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><circle cx="54" cy="48" r="18" fill="currentColor"/><circle class="dot" cx="42.5" cy="48" r="3.2"/><circle class="dot" cx="49.5" cy="48" r="3.8"/><circle class="dot" cx="56.5" cy="48" r="3.2"/></svg>gng</div>
-        <h1>Your gang's chat, now in the browser</h1>
-        <p>Messages, voice notes, polls and plans. End-to-end encrypted, and in sync with gng on your phone.</p>
-        <div class="talk" aria-hidden="true">
-          <p>anyone free after OS lab?</p>
-          <p class="me">yes please, finishing the lab</p>
-          <p>also it's my birthday so someone is paying <b>😂 2</b></p>
-          <p class="me">happy birthday!! chai on me</p>
-        </div>
-      </section>
-      <section class="door">
-        <form>
-          <h2>Log in</h2>
-          <label class="field"><span>Email</span><input type="email" name="email" id="email" autocomplete="email" required></label>
-          <label class="field"><span>Password</span><input type="password" name="password" id="password" minlength="6" required></label>
-          <p class="error" role="alert"></p>
-          <button class="primary" type="submit">Log in</button>
-          <button class="text swap" type="button">Create an account</button>
-          <hr>
-          <button class="tonal demo" type="button">Try the demo</button>
-          <a class="get" href="https://github.com/KrishBnsl/gng/releases/latest">Get gng for Android</a>
-        </form>
-      </section>
-    </main>
-  </template>
+        <a class="get" href="https://github.com/KrishBnsl/gng/releases/latest">Get the Android app</a>
+      </header>
+      <main>
+        <section class="intro wrap">
+          <div class="pitch">
+            <h1>The group chat that knows where lunch is</h1>
+            <p>Messages, calls, polls and plans for you and your gang. <span class="nb">End-to-end</span> encrypted, and in sync with gng on your phone.</p>
+            <div class="try"><button class="tonal demo" type="button" disabled>Try the demo</button><span>No account needed. The friends are made up.</span></div>
+          </div>
+          <div class="door">
+            <form>
+              <h2>Log in</h2>
+              <label class="field"><span>Email</span><input type="email" name="email" id="email" autocomplete="email" required></label>
+              <label class="field"><span>Password</span><input type="password" name="password" id="password" autocomplete="current-password" minlength="6" required></label>
+              <p class="error" role="alert"></p>
+              <button class="primary" type="submit" disabled>Log in</button>
+              <button class="text swap" type="button" disabled>Create an account</button>
+              <noscript><p class="error">gng needs JavaScript to log you in.</p></noscript>
+            </form>
+          </div>
+        </section>
+
+        <section class="stage" role="img" aria-label="gng in a browser: a chat about lunch, with a poll everyone has voted in and a plan for the day">
+          <svg class="stage-mark" viewBox="24 20 60 68" aria-hidden="true"><path d="M68,32V68A12,12 0,0 1,45.6 74" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><circle cx="54" cy="48" r="18" fill="currentColor"/></svg>
+          <div class="window" aria-hidden="true">
+            <div class="w-side">
+              <div class="brand"><svg class="mark" viewBox="24 20 60 68" aria-hidden="true"><path d="M68,32V68A12,12 0,0 1,45.6 74" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><circle cx="54" cy="48" r="18" fill="currentColor"/><circle class="dot" cx="42.5" cy="48" r="3.2"/><circle class="dot" cx="49.5" cy="48" r="3.8"/><circle class="dot" cx="56.5" cy="48" r="3.2"/></svg>gng</div>
+              <div class="w-row on"><span class="avatar small gang"><svg class="icon" viewBox="0 -960 960 960" aria-hidden="true"><path d="M280-600v-240q0-17 11.5-28.5T320-880q17 0 28.5 11.5T360-840v240h40v-240q0-17 11.5-28.5T440-880q17 0 28.5 11.5T480-840v240q0 56-34.5 98T360-446v326q0 17-11.5 28.5T320-80q-17 0-28.5-11.5T280-120v-326q-51-14-85.5-56T160-600v-240q0-17 11.5-28.5T200-880q17 0 28.5 11.5T240-840v240h40Zm400 200h-80q-17 0-28.5-11.5T560-440v-240q0-70 51.5-135T718-880q18 0 30 14t12 33v713q0 17-11.5 28.5T720-80q-17 0-28.5-11.5T680-120v-280Z"/></svg></span><span><b>Hostel H4 Maggi Club</b><small>Esha: Mic Mac it is</small></span></div>
+              <div class="w-row"><span class="avatar small hue1">DS</span><span><b>Diya Sharma</b><small>bring the charger pls</small></span><em>2</em></div>
+              <div class="w-row"><span class="avatar small gang"><svg class="icon" viewBox="0 -960 960 960" aria-hidden="true"><path d="M80-120q-17 0-28.5-11.5T40-160q0-17 11.5-28.5T80-200h800q17 0 28.5 11.5T920-160q0 17-11.5 28.5T880-120H80Zm80-120q-33 0-56.5-23.5T80-320v-440q0-33 23.5-56.5T160-840h640q33 0 56.5 23.5T880-760v440q0 33-23.5 56.5T800-240H160Zm0-80h640v-440H160v440Zm0 0v-440 440Z"/></svg></span><span><b>OS Lab G2</b><small>You: legend</small></span></div>
+            </div>
+            <div class="w-chat">
+              <div class="w-head"><span class="avatar small gang"><svg class="icon" viewBox="0 -960 960 960" aria-hidden="true"><path d="M280-600v-240q0-17 11.5-28.5T320-880q17 0 28.5 11.5T360-840v240h40v-240q0-17 11.5-28.5T440-880q17 0 28.5 11.5T480-840v240q0 56-34.5 98T360-446v326q0 17-11.5 28.5T320-80q-17 0-28.5-11.5T280-120v-326q-51-14-85.5-56T160-600v-240q0-17 11.5-28.5T200-880q17 0 28.5 11.5T240-840v240h40Zm400 200h-80q-17 0-28.5-11.5T560-440v-240q0-70 51.5-135T718-880q18 0 30 14t12 33v713q0 17-11.5 28.5T720-80q-17 0-28.5-11.5T680-120v-280Z"/></svg></span><span><b>Hostel H4 Maggi Club</b><small>5 members</small></span></div>
+              <div class="w-talk">
+                <div class="w-msg"><span class="avatar small hue6">AM</span><p>anyone free after OS lab?</p></div>
+                <div class="w-msg me"><p>yes please, finishing the lab</p></div>
+                <div class="w-msg"><span class="avatar small hue1">DS</span><p>also it's my birthday so someone is paying</p></div>
+                <div class="w-msg"><span class="avatar small hue3">EV</span><div class="w-poll"><b>Where's the birthday dinner?</b>
+                  <span>Mic Mac<b>3</b></span><i><i class="most"></i></i>
+                  <span>Haldiram's<b>1</b></span><i><i class="some"></i></i>
+                  <span>Domino's<b>1</b></span><i><i class="some"></i></i></div></div>
+                <div class="w-msg me"><p>happy birthday!! chai on me</p></div>
+              </div>
+              <div class="w-write"><svg class="icon" viewBox="0 -960 960 960" aria-hidden="true"><path d="M440-440H240q-17 0-28.5-11.5T200-480q0-17 11.5-28.5T240-520h200v-200q0-17 11.5-28.5T480-760q17 0 28.5 11.5T520-720v200h200q17 0 28.5 11.5T760-480q0 17-11.5 28.5T720-440H520v200q0 17-11.5 28.5T480-200q-17 0-28.5-11.5T440-240v-200Z"/></svg><span>Message</span><svg class="icon" viewBox="0 -960 960 960" aria-hidden="true"><path d="M395-435q-35-35-35-85v-240q0-50 35-85t85-35q50 0 85 35t35 85v240q0 50-35 85t-85 35q-50 0-85-35Zm85-205Zm-40 480v-83q-92-13-157.5-78T203-479q-2-17 9-29t28-12q17 0 28.5 11.5T284-480q14 70 69.5 115T480-320q72 0 127-45.5T676-480q4-17 15.5-28.5T720-520q17 0 28 12t9 29q-14 91-79 157t-158 79v83q0 17-11.5 28.5T480-120q-17 0-28.5-11.5T440-160Zm68.5-331.5Q520-503 520-520v-240q0-17-11.5-28.5T480-800q-17 0-28.5 11.5T440-760v240q0 17 11.5 28.5T480-480q17 0 28.5-11.5Z"/></svg></div>
+            </div>
+            <div class="w-plans">
+              <b>Plans and exams</b>
+              <div class="w-plan"><b>Birthday dinner</b><small>Today, 8:00 PM · Mic Mac</small><div><span class="on">I'm in</span><span>Maybe</span><span>Can't</span></div><small>Going: Aarav, Diya, Esha</small></div>
+              <div class="w-plan"><b>In 6 days</b><small>Operating Systems, midsem</small></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="does wrap">
+          <h2>From “anyone free?” to everyone there</h2>
+          <dl>
+            <div><dt>Plans</dt><dd>Suggest lunch, snacks, an outing or a study session. Everyone answers: in, maybe or can't.</dd></div>
+            <div><dt>Polls</dt><dd>Pick one or pick several. Votes land the moment they're cast.</dd></div>
+            <div><dt>Calls</dt><dd>Voice or video, one friend or the whole gang, straight from the chat.</dd></div>
+            <div><dt>Map</dt><dd>See who's at the library and who's at Mic Mac. Share just the spot, or go live for an hour.</dd></div>
+            <div><dt>Classes and exams</dt><dd>Find the hour everyone's free, and keep the notes for the midsem in one place.</dd></div>
+            <div><dt>Say it your way</dt><dd>Voice notes, photos, GIFs, files, contacts, and stickers you make from any picture.</dd></div>
+            <div><dt>Search</dt><dd>Finds old messages by unlocking them on your device, because the server can't read them.</dd></div>
+          </dl>
+        </section>
+
+        <section class="more wrap">
+          <div>
+            <h2>Only your gang can read it</h2>
+            <p>Messages, photos, voice notes and calls are encrypted before they leave your device. Already on gng? Your phone hands this browser its key only when you scan a code to link them, and logging out removes it again.</p>
+          </div>
+          <div>
+            <h2>Take it with you</h2>
+            <p>The Android app rings when it's closed, checks you in at the library while your phone's in your pocket, and answers from the notification.</p>
+            <a class="button" href="https://github.com/KrishBnsl/gng/releases/latest">Get gng for Android</a>
+          </div>
+        </section>
+      </main>
+      <footer class="foot wrap"><div class="brand"><svg class="mark" viewBox="24 20 60 68" aria-hidden="true"><path d="M68,32V68A12,12 0,0 1,45.6 74" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round"/><circle cx="54" cy="48" r="18" fill="currentColor"/><circle class="dot" cx="42.5" cy="48" r="3.2"/><circle class="dot" cx="49.5" cy="48" r="3.8"/><circle class="dot" cx="56.5" cy="48" r="3.2"/></svg>gng</div><a href="https://github.com/KrishBnsl/gng">Source on GitHub</a></footer>
+    </div>
+    <div class="boot" aria-hidden="true"><i></i></div>
+  </div>
 </body>
 </html>

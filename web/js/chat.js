@@ -1,7 +1,9 @@
 // One open conversation: its messages, the composer, pins and search.
-import { attempt, avatar, busyButton, confirmSheet, friendly, h, icon, iconButton, menu, sheet, toast } from "./ui.js";
+import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, iconButton, keepChildren, menu, sheet, toast } from "./ui.js";
 import * as f from "./format.js";
-import { preparePhoto, record, stopPlayback, voicePlayer } from "./media.js";
+import { isGiphy } from "./giphy.js";
+import * as library from "./library.js";
+import { prepareGif, preparePhoto, record, stopPlayback, voicePlayer } from "./media.js";
 
 const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "💀"];
 const EVENT_ICONS = { plan: "event", exam: "school", material: "description", call: "call", system: "groups" };
@@ -30,6 +32,9 @@ export class Chat {
   }
 
   get isRequest() { return this.conv.kind === "dm" && this.conv.dm_status === "pending" && this.conv.requested_by !== this.be.me; }
+  /** Plans, notes, classes and the map belong to the gang, whichever of its channels you're in. */
+  get gangId() { return this.conv.parent_id ?? this.id; }
+  get isAdmin() { return this.member(this.be.me)?.role === "admin"; }
   member(id) { return this.members.find((m) => m.user_id === id); }
   name(id) { return id === this.be.me ? "You" : this.member(id)?.profiles?.display_name ?? this.app.people.get(id)?.display_name ?? "Someone"; }
 
@@ -47,9 +52,10 @@ export class Chat {
     this.composer = h("div.composer");
     this.el = h("section.chat", { ariaLabel: "Chat" },
       h("header.chat-head", iconButton("arrow_back", "Back to chats", () => this.app.closeChat(), "back"), this.title,
-        iconButton("search", "Search this chat", () => this.openSearch()), iconButton("event", "Plans and exams", () => this.app.togglePanel("plans")),
-        iconButton("info", "Chat info", () => this.app.togglePanel("info"))),
-      this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer);
+        this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
+        iconButton("event", "Plans and exams", () => this.app.togglePanel("plans")), iconButton("map", "Map", () => this.app.togglePanel("map"), "roomy"),
+        iconButton("info", "Chat info", () => this.app.togglePanel("info"), "roomy")),
+      this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer);
     this.el.addEventListener("dragover", (e) => { e.preventDefault(); this.el.classList.add("dropping"); });
     this.el.addEventListener("dragleave", (e) => { if (!this.el.contains(e.relatedTarget)) this.el.classList.remove("dropping"); });
     this.el.addEventListener("drop", (e) => {
@@ -63,7 +69,9 @@ export class Chat {
       onpaste: (e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); this.sendFiles(files); } },
     });
     this.renderTitle();
-    this.list.append(h("p.note", "Loading messages…"));
+    this.renderCall();
+    this.renderChannels();
+    this.list.append(h("p.note", "Loading messages…"), h("div.ghosts", { ariaHidden: "true" }, h("i"), h("i"), h("i.mine"), h("i")));
     // Stay at the newest message when the space changes: the pinned bar, a taller composer, a picture loading.
     this.stick = true;
     this.resizer = new ResizeObserver(() => { if (this.stick) this.toBottom(); });
@@ -74,13 +82,19 @@ export class Chat {
   async open() {
     this.typing = this.be.typing(this.id, (id) => this.onTyping(id));
     const [members, group] = await Promise.all([this.be.members(this.id), this.be.group(this.id)]);
+    // Deleted while it was opening: the refreshed list takes us back to the gang.
+    if (!group) return this.app.refreshSoon();
     this.members = members;
     this.group = group;
-    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.member(this.be.me)?.role === "admin");
+    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.isAdmin);
+    if (this.conv.kind !== "dm") this.canMake = this.isAdmin || (this.conv.parent_id ? await this.be.group(this.conv.parent_id) : group).edit_permission !== "admins";
+    this.renderChannels();
+    this.renderCall();
     this.renderTitle();
     this.renderComposer();
     await this.refresh();
     this.toBottom();
+    this.settled = true; // from here on, new messages slide in
     // After the first messages are up, whatever is slower or may be missing on an older server.
     this.refreshPins();
     if (matchMedia("(hover: hover)").matches) this.input.focus();
@@ -92,6 +106,7 @@ export class Chat {
     drafts.set(this.id, this.edit ? "" : this.input.value);
     this.recording?.cancel();
     this.typing?.close();
+    this.closePicker?.();
     stopPlayback();
   }
 
@@ -99,7 +114,35 @@ export class Chat {
     const other = this.conv.kind === "dm" && this.app.person(this.conv.other_user_id);
     const names = this.members.filter((m) => m.user_id !== this.be.me).map((m) => m.profiles.display_name.split(" ")[0]);
     this.title.replaceChildren(this.app.convAvatar(this.conv), h("span", h("strong", this.app.convName(this.conv)),
-      h("small", other ? (other.status_text || (other.username ? "@" + other.username : "")) : names.length ? `${this.members.length} members · ${names.join(", ")}` : "Just you so far")));
+      h("small", this.conv.parent_id ? `${this.app.gangOf(this.conv).name} · ${this.members.length} members` : other ? (other.status_text || (other.username ? "@" + other.username : "")) : names.length ? `${this.members.length} members · ${names.join(", ")}` : "Just you so far")));
+  }
+
+  // --- calls: starting one, or joining the one that's going on ---
+
+  call(anchor) {
+    const start = (video) => attempt(() => this.app.call(this.conv, video));
+    const going = this.app.calls.active.get(this.id);
+    if (going) return start(going.video);
+    menu(anchor, [["call", "Voice call", () => start(false)], ["videocam", "Video call", () => start(true)]]);
+  }
+  renderCall() {
+    const { active, current } = this.app.calls, going = active.get(this.id);
+    this.callButton.hidden = this.isRequest || (this.conv.kind === "channel" && this.canSend === false);
+    this.callBar.replaceChildren(...(going && current?.id !== going.id && !this.isRequest ? [h("div.going", icon(going.video ? "videocam" : "call"), h("span", `${going.video ? "Video" : "Voice"} call going on`),
+      h("button.primary", { type: "button", disabled: !!current, onclick: () => this.call() }, "Join"))] : []));
+  }
+
+  /** The gang's chat and its channels, side by side. Redrawn with the chat list, for what's unread. */
+  renderChannels() {
+    if (this.conv.kind === "dm") return;
+    const gang = this.app.gangOf(this.conv), channels = this.app.channelsOf(gang.id);
+    this.strip.hidden = !channels.length;
+    keepChildren(this.strip, [...[gang, ...channels].map((v) => {
+      const name = v === gang ? "General" : this.app.convName(v), unread = v.id === this.id || !v.unread_count ? "" : v.unread_mentions ? "@" : v.unread_count > 99 ? "99+" : String(v.unread_count), quiet = this.app.isMuted(v);
+      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
+        h("span", name), unread && h("b.badge", { class: quiet ? "quiet" : "" }, unread)) };
+    }), ...(this.canMake ? [{ key: "new", sig: "", build: () => iconButton("add", "New channel", () => this.app.channelSheet(this)) }] : [])]);
+    if (!this.stripShown && this.strip.isConnected) { this.stripShown = true; this.strip.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" }); }
   }
 
   // --- loading ------------------------------------------------------------------------------------------
@@ -229,9 +272,10 @@ export class Chat {
     const shown = this.messages.filter((m) => !this.hidden.has(m.id));
     const rows = [];
     const lastMine = shown.findLast((m) => m.userId === this.be.me && m.kind === "text" && m.payload.t !== "deleted");
-    const keep = (key, sig, build) => {
+    const keep = (key, sig, build, newest) => {
       const old = this.nodes.get(key);
       const node = old?.sig === sig ? old : { sig, el: build() };
+      if (!old && newest && this.settled) node.el.classList.add("arrive");
       next.set(key, node);
       rows.push(node.el);
     };
@@ -247,7 +291,7 @@ export class Chat {
       const status = m === lastMine || m.state === "failed" ? this.status(m) : "";
       const reactions = [...(this.reactions.get(m.id) ?? [])], votes = [...(this.votes.get(m.id) ?? [])];
       const sig = JSON.stringify([m.id, m.payload, m.state, first, last, status, reactions, votes, this.name(m.userId), this.members.length]);
-      keep("m" + (m.clientId ?? m.id), sig, () => (m.kind === "text" ? this.bubble(m, { first, last, status, reactions, votes }) : this.eventRow(m)));
+      keep("m" + (m.clientId ?? m.id), sig, () => (m.kind === "text" ? this.bubble(m, { first, last, status, reactions, votes }) : this.eventRow(m)), !after);
     });
     this.nodes = next;
     // Only move what changed, so playing audio and selected text survive.
@@ -270,13 +314,13 @@ export class Chat {
   }
 
   eventRow(m) {
-    const planned = ["plan", "exam"].includes(m.kind);
-    return h(planned ? "button.event.tap" : "p.event", planned ? { type: "button", onclick: () => this.app.togglePanel("plans", true) } : {}, icon(EVENT_ICONS[m.kind] ?? "info"), h("span", m.payload.text));
+    const panel = { plan: "plans", exam: "plans", material: "notes" }[m.kind];
+    return h(panel ? "button.event.tap" : "p.event", panel ? { type: "button", onclick: () => this.app.togglePanel(panel, true) } : {}, icon(EVENT_ICONS[m.kind] ?? "info"), h("span", m.payload.text));
   }
 
   bubble(m, { first, last, status, reactions, votes }) {
-    const p = m.payload, mine = m.userId === this.be.me;
-    const body = h("div.bubble", { class: [mine ? "mine" : "", ["image", "sticker"].includes(p.t) ? p.t : "", ["deleted", "locked"].includes(p.t) ? "quiet" : ""].join(" ") });
+    const p = m.payload, mine = m.userId === this.be.me, gif = p.t === "text" && isGiphy(p.gif?.url) && p.gif;
+    const body = h("div.bubble", { class: [mine ? "mine" : "", gif ? (gif.sticker ? "sticker" : "image") : "", ["image", "sticker"].includes(p.t) ? p.t : "", p.t === "text" && !p.poll && !p.reply_to && f.onlyEmoji(p.text ?? "") ? "jumbo" : "", ["deleted", "locked"].includes(p.t) ? "quiet" : ""].join(" ") });
     if (p.reply_to || p.reply_text) {
       body.append(h("button.quote", { type: "button", onclick: () => attempt(() => this.jumpTo(p.reply_to)) },
         h("strong", this.name(p.reply_user)), h("span", p.reply_text ?? "Message")));
@@ -285,8 +329,10 @@ export class Chat {
     else if (p.t === "locked") body.append(h("span", icon("lock"), "Waiting for someone in the chat to share the key"));
     else if (p.t === "image" && p.media) body.append(this.photo(p));
     else if (p.t === "sticker" && p.media) body.append(this.lazyImage(p.media, "Sticker"));
+    else if (p.contact && p.media) body.append(this.contactCard(p));
     else if (p.t === "file" && p.media) body.append(p.voice ? voicePlayer(p.media, p.voice, (r) => this.be.mediaUrl(r)) : this.fileRow(p.media));
-    if (p.poll) body.append(this.poll(m, p.poll, new Map(votes)));
+    if (gif) body.append(h("img.giphy", { src: gif.url, alt: gif.sticker ? "Sticker" : "GIF", width: Number(gif.w) || 200, height: Number(gif.h) || 200, loading: "lazy" }));
+    else if (p.poll) body.append(this.poll(m, p.poll, new Map(votes)));
     else if (p.text && ["text", "legacy", "image"].includes(p.t)) body.append(h("div.text", this.richText(p)));
     const usable = m.id > 0 && !["deleted"].includes(p.t);
     const more = (anchor) => this.messageMenu(m, anchor);
@@ -345,6 +391,13 @@ export class Chat {
       icon(ref.mime === "application/pdf" ? "picture_as_pdf" : "description"), h("span", h("strong", ref.name ?? "File"), h("small", f.size(ref.size ?? 0) + " · Download")));
     return b;
   }
+  contactCard({ contact: { name, phones = [], emails = [] }, media }) {
+    name = String(name ?? "Contact");
+    const line = (kind, v) => h("a", { href: kind + String(v).replace(kind === "tel:" ? /[^+\d]/g : /[\s<>?&]/g, "") }, String(v));
+    return h("div.contact", h("div", avatar(name, null, name), h("strong", name)),
+      phones.slice(0, 5).map((p) => line("tel:", p)), emails.slice(0, 5).map((e) => line("mailto:", e)),
+      busyButton("button.text", "Save contact", () => this.download(media)));
+  }
   async download(ref) {
     const url = await this.be.mediaUrl(ref);
     h("a", { href: url, download: ref.name ?? "gng-photo.jpg" }).click();
@@ -382,9 +435,15 @@ export class Chat {
     const close = menu(anchor, [
       this.canSend && ["reply", "Reply", () => this.setReply(m)],
       p.text && ["content_copy", "Copy text", () => attempt(async () => { await navigator.clipboard.writeText(p.text); toast("Copied"); })],
+      p.media && (p.t === "sticker" || p.media.mime === "image/gif") && ["mood", p.t === "sticker" ? "Save sticker" : "Save GIF", () => attempt(async () => {
+        const kind = p.t === "sticker" ? "sticker" : "gif";
+        await library.keep(this.app.libraryId, kind, await (await fetch(await this.be.mediaUrl(p.media))).blob());
+        this.app.syncStickers();
+        toast(kind === "gif" ? "Saved to your GIFs" : "Saved to your stickers");
+      })],
       p.media && p.t !== "sticker" && ["download", "Download", () => attempt(() => this.download(p.media))],
       this.canSend && ["push_pin", pinned ? "Unpin" : "Pin", () => attempt(async () => { await this.be.setPinned(m.id, !pinned); await this.refreshPins(); })],
-      mine && p.t === "text" && !p.poll && age < EDIT_MS && ["edit", "Edit", () => this.setEdit(m)],
+      mine && p.t === "text" && !p.poll && !p.gif && age < EDIT_MS && ["edit", "Edit", () => this.setEdit(m)],
       mine && ["info", "Who's read it", () => this.showReceipts(m)],
       ["visibility_off", "Delete for me", () => this.hide(m), true],
       mine && age < DELETE_MS && ["delete", "Delete for everyone", () => confirmSheet("Delete for everyone?", "It disappears from everyone's chat.", "Delete",
@@ -495,14 +554,42 @@ export class Chat {
       return this.composer.replaceChildren(h("div.request", h("p", `${this.app.convName(this.conv)} wants to message you. They won't know you've seen this until you accept.`),
         h("div.actions", h("button.text", { type: "button", onclick: () => answer(false) }, "Decline"), h("button.primary", { type: "button", onclick: () => answer(true) }, "Accept"))));
     }
-    if (!this.canSend) return this.composer.replaceChildren(h("p.note", "Only admins can send messages here."));
+    if (!this.canSend) return this.composer.replaceChildren(h("p.note", this.conv.announcements ? "Only admins can post announcements." : "Only admins can send messages here."));
     this.sendButton = iconButton("send", "Send", () => (this.input.value.trim() ? this.submit() : this.startRecording()), "send");
     this.files = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.sendFiles([...this.files.files]); this.files.value = ""; } });
     this.composer.replaceChildren(this.files, iconButton("add", "Attach", (e) => menu(e.currentTarget, [
-      ["photo_library", "Photos and files", () => this.files.click()], ["bar_chart", "Poll", () => this.newPoll()],
-    ])), this.input, this.sendButton);
+      ["photo_library", "Photos and files", () => this.files.click()], ["person", "Contact", () => this.newContact()], ["bar_chart", "Poll", () => this.newPoll()],
+    ])), this.input, this.moodButton = iconButton("mood", "Emojis, stickers and GIFs", () => this.togglePicker()), this.sendButton);
     this.resize();
   }
+  async togglePicker() {
+    if (this.closePicker) return this.closePicker();
+    const { openPicker } = await import("./picker.js");
+    if (this.closed || this.closePicker) return;
+    this.closePicker = openPicker(this.composer, this.moodButton, this.app.libraryId, {
+      emoji: (e) => { this.input.setRangeText(e, this.input.selectionStart, this.input.selectionEnd, "end"); this.onInput(); },
+      changed: () => this.app.syncStickers(), online: (payload) => this.post(payload),
+      sticker: (blob) => attempt(() => this.sendSticker(blob)), gif: (blob) => attempt(() => this.sendGif(blob)),
+      closed: () => { this.closePicker = null; if (matchMedia("(hover: hover)").matches) this.input.focus(); },
+    });
+  }
+  async sendSticker(blob) {
+    const reply = this.withReply({});
+    const media = await this.be.upload(this.id, new Uint8Array(await blob.arrayBuffer()), blob.type || "image/webp", { name: "sticker.webp", w: 512, h: 512 });
+    await this.post({ t: "sticker", ...reply, media });
+  }
+  async sendGif(blob, reply = this.withReply({})) {
+    const { bytes, ...about } = await prepareGif(blob);
+    await this.post({ t: "image", ...reply, media: await this.be.upload(this.id, bytes, "image/gif", { name: "gif.gif", ...about }) });
+  }
+  async sendContact(contact) {
+    const reply = this.withReply({});
+    const name = (contact.name.replace(/[^\p{L}\p{N} ._-]/gu, "").trim() || "Contact") + ".vcf";
+    const media = await this.be.upload(this.id, new TextEncoder().encode(f.vcard(contact)), "text/vcard", { name });
+    // Still a file, so the phone app shows a contact file it can open.
+    await this.post({ t: "file", ...reply, media, contact });
+  }
+
   resize() {
     this.input.style.height = "auto";
     this.input.style.height = Math.min(this.input.scrollHeight, 180) + "px";
@@ -528,7 +615,7 @@ export class Chat {
     if (e.key === "Enter" && !e.shiftKey && matchMedia("(hover: hover)").matches) { e.preventDefault(); if (this.input.value.trim()) this.submit(); }
     if (e.key === "Escape") this.clearContext();
     if (e.key === "ArrowUp" && !this.input.value) {
-      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && m.payload.t === "text" && !m.payload.poll);
+      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && m.payload.t === "text" && !m.payload.poll && !m.payload.gif);
       if (last && Date.now() - last.at < EDIT_MS) { e.preventDefault(); this.setEdit(last); }
     }
   }
@@ -633,7 +720,10 @@ export class Chat {
       this.context.append(note);
       await attempt(async () => {
         if (file.size > 25 * 1024 * 1024) throw new Error("Files can be up to 25 MB");
-        if (/^image\/(jpeg|png|webp|heic|avif|bmp|gif)/.test(file.type)) {
+        if (file.type === "image/gif") {
+          await this.sendGif(file, reply);
+          library.keep(this.app.libraryId, "gif", file).catch(() => {});
+        } else if (/^image\/(jpeg|png|webp|heic|avif|bmp)/.test(file.type)) {
           const p = await preparePhoto(file);
           const media = await this.be.upload(this.id, p.bytes, "image/jpeg", { w: p.w, h: p.h, thumb: p.thumb });
           await this.post({ t: "image", ...reply, media });
@@ -676,6 +766,35 @@ export class Chat {
       }
     }, "send");
     this.composer.replaceChildren(discard, strip, send);
+  }
+
+  newContact() {
+    sheet("Send a contact", (close) => {
+      const text = (label, type, max) => h("input", { type, maxLength: max, autocomplete: "off", placeholder: label });
+      const name = text("Asha Rao", "text", 80), phone = text("+91 98765 43210", "tel", 30), email = text("Optional", "email", 100);
+      name.required = true;
+      const send = (contacts) => { close(); attempt(async () => { for (const c of contacts) await this.sendContact(c); }); };
+      const files = h("input", { type: "file", accept: ".vcf,text/vcard,text/x-vcard", hidden: true, onchange: () => attempt(async () => {
+        const found = f.readVcards(await files.files[0].text());
+        files.value = "";
+        if (!found.length) throw new Error("There's no contact in that file");
+        if (found.length === 1) return send(found);
+        // A whole address book: pick from it.
+        list.replaceChildren(h("h3", `${found.length} contacts in that file`), ...found.slice(0, 500).map((c) => h("button.person", { type: "button", onclick: () => send([c]) }, avatar(c.name, null, c.name), h("span", h("strong", c.name), h("small", c.phones[0] ?? c.emails[0] ?? "")))));
+      }) });
+      const list = h("div");
+      return [h("form.stacked", { onsubmit: (e) => {
+        e.preventDefault();
+        if (!phone.value.trim() && !email.value.trim()) return toast("Add a phone number or an email");
+        send([{ name: name.value.trim(), phones: [phone.value.trim()].filter(Boolean), emails: [email.value.trim()].filter(Boolean) }]);
+      } }, field("Name", name), field("Phone", phone), field("Email", email), h("div.actions", files,
+        // Only some phone browsers can open the address book, and then you choose who.
+        navigator.contacts?.select && h("button.tonal", { type: "button", onclick: () => attempt(async () => {
+          const chosen = await navigator.contacts.select(["name", "tel", "email"], { multiple: true });
+          if (chosen.length) send(chosen.map((c) => ({ name: c.name?.[0] || c.tel?.[0] || "Contact", phones: c.tel ?? [], emails: c.email ?? [] })));
+        }) }, "From my contacts"),
+        h("button.tonal", { type: "button", onclick: () => files.click() }, "From a .vcf file"), h("button.primary", { type: "submit" }, "Send"))), list];
+    });
   }
 
   newPoll() {

@@ -23,6 +23,7 @@ const rsvps = [
 type Json = any;
 let sent: Json[] = [];
 let rsvpsDown = false;
+let group: Json = { name: "Hostel gang", kind: "gang", dm_status: "accepted", requested_by: null };
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -41,7 +42,7 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
       assertEquals(await request.json(), { p_group: GROUP, p_except: null });
       return json(recipients);
     case "/rest/v1/groups":
-      return json([{ name: "Hostel gang", kind: "gang", dm_status: "accepted", requested_by: null }]);
+      return json([group]);
     case "/rest/v1/plan_rsvps": {
       if (rsvpsDown) return json({ message: "down" }, 400);
       // Answers like the database would, so a wrong filter shows up as wrong recipients.
@@ -147,4 +148,16 @@ test("a wrong secret is refused", async () => {
   const { status, to } = await remind(plan, "wrong");
   assertEquals(status, 403);
   assertEquals(to, []);
+});
+
+test("a channel's notification says whose it is", async () => {
+  const before = group;
+  try {
+    group = { name: "lunch", kind: "channel", dm_status: "accepted", requested_by: null, announcements: false, parent: { name: "Hostel gang" } };
+    assertEquals((await remind(plan)).messages[0].data.group_name, "Hostel gang · #lunch");
+    group = { ...group, name: "Announcements", announcements: true };
+    assertEquals((await remind(plan)).messages[0].data.group_name, "Hostel gang · Announcements");
+  } finally {
+    group = before;
+  }
 });

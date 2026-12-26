@@ -25,7 +25,7 @@ done'
 sql tests/supabase_stubs.sql
 for f in migrations/*.sql; do sql "$f"; done
 # These say they're safe to run more than once.
-for f in migrations/0013_*.sql migrations/0014_*.sql; do sql "$f"; done
+for f in migrations/0013_*.sql migrations/0014_*.sql migrations/0016_*.sql migrations/0017_*.sql; do sql "$f"; done
 sql tests/helpers.sql
 
 failed=0

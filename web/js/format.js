@@ -37,7 +37,8 @@ const fold = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]+/g, "").toLowerC
 export const searchWords = (q) => fold(q).split(/\s+/).filter(Boolean);
 export const matches = (words, s) => { const f = fold(s ?? ""); return words.length > 0 && words.every((w) => f.includes(w)); };
 export function searchText(p) {
-  if (["locked", "deleted", "sticker"].includes(p.t)) return "";
+  if (["locked", "deleted", "sticker"].includes(p.t) || p.gif) return "";
+  if (p.contact) return p.contact.name;
   if (p.t === "file") return p.voice ? "" : p.media?.name ?? "";
   return p.text ?? "";
 }
@@ -45,12 +46,12 @@ export function searchText(p) {
 /** One line for previews, notifications and quotes. */
 export function preview(p) {
   switch (p.t) {
-    case "image": return "📷 Photo" + (p.text ? " · " + p.text : "");
-    case "file": return p.voice ? `🎤 Voice message (${clock(p.voice.ms)})` : "📎 " + (p.media?.name ?? "File");
+    case "image": return (p.media?.mime === "image/gif" ? "🎞️ GIF" : "📷 Photo") + (p.text ? " · " + p.text : "");
+    case "file": return p.contact ? "👤 " + p.contact.name : p.voice ? `🎤 Voice message (${clock(p.voice.ms)})` : "📎 " + (p.media?.name ?? "File");
     case "sticker": return "Sticker";
     case "locked": return "🔒 Message (waiting to unlock)";
     case "deleted": return "This message was deleted";
-    default: return p.poll ? "📊 " + p.poll.question : p.text ?? "";
+    default: return p.gif ? (p.gif.sticker ? "Sticker" : "🎞️ GIF") : p.poll ? "📊 " + p.poll.question : p.text ?? "";
   }
 }
 
@@ -70,4 +71,55 @@ export function inviteCode(input) {
   const raw = /[?&](?:c|join)=([A-Za-z0-9-]+)/.exec(s)?.[1] ?? /^gng:\/\/join\/([A-Za-z0-9-]+)/i.exec(s)?.[1] ?? (s.includes("://") ? "" : s);
   const code = raw.toUpperCase().replace(/^GNG:/, "").replace(/[^A-Z0-9]/g, "");
   return code.length === 6 ? code : null;
+}
+
+/** One to three emojis and nothing else: shown large. */
+export const onlyEmoji = (t) => /^(?:\p{RI}\p{RI}|(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)(?:\uFE0F|\p{EMod})?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{EMod}?)*)(?:\s?(?:\p{RI}\p{RI}|(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)(?:\uFE0F|\p{EMod})?(?:\u200D\p{Extended_Pictographic}\uFE0F?\p{EMod}?)*)){0,2}$/u.test(t);
+
+// --- contacts, as the vCard files every phone can open ---------------------------------------------------
+
+const vEscape = (s) => s.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
+const vPlain = (s) => s.replace(/\\n/gi, " ").replace(/\\([\\;,])/g, "$1").trim();
+export const vcard = ({ name, phones = [], emails = [] }) => ["BEGIN:VCARD", "VERSION:3.0", `N:;${vEscape(name)};;;`, `FN:${vEscape(name)}`,
+  ...phones.map((p) => `TEL;TYPE=CELL:${vEscape(p)}`), ...emails.map((e) => `EMAIL:${vEscape(e)}`), "END:VCARD", ""].join("\r\n");
+/** The people in a .vcf file. */
+export function readVcards(text) {
+  return text.replace(/=\r?\n(?==)/g, "").replace(/\r?\n[ \t]/g, "").split(/BEGIN:VCARD/i).slice(1).map((card) => {
+    const all = (key) => [...card.matchAll(new RegExp(`^(?:item\\d+\\.)?${key}((?:;[^:\\r\\n]*)?):(.+)$`, "gim"))].map(([, how, v]) => {
+      v = v.trim();
+      if (!/QUOTED-PRINTABLE/i.test(how)) return vPlain(v);
+      try { return vPlain(decodeURIComponent(v.replace(/%/g, "%25").replace(/=([0-9A-F]{2})/gi, "%$1"))); } catch { return vPlain(v); }
+    }).filter(Boolean);
+    const phones = [...new Set(all("TEL"))].slice(0, 5), emails = [...new Set(all("EMAIL"))].slice(0, 5);
+    const name = all("FN")[0] || (all("N")[0] ?? "").split(";").slice(0, 2).reverse().join(" ").trim() || phones[0] || emails[0];
+    return name && { name: name.slice(0, 80), phones, emails };
+  }).filter(Boolean);
+}
+
+// --- classes (core/Timetable.kt); times are "HH:MM", days 1 (Monday) to 7 -------------------------------------
+
+/** The day and time at college, wherever this browser is. */
+export function campusNow(at = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((x) => [x.type, x.value]));
+  return { day: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday) + 1, time: `${p.hour}:${p.minute}` };
+}
+export function classStatus(slots, { day, time: at }) {
+  const today = slots.filter((s) => s.day === day).sort((a, b) => (a.starts < b.starts ? -1 : 1));
+  return { now: today.find((s) => s.starts.slice(0, 5) <= at && at < s.ends.slice(0, 5)) ?? null, next: today.find((s) => s.starts.slice(0, 5) > at) ?? null };
+}
+const minutes = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+/** When nobody has a class on [day], in stretches of at least half an hour. */
+export function freeTogether(slots, day, from = "09:00", to = "18:00") {
+  const out = [];
+  let at = from;
+  for (const s of slots.filter((x) => x.day === day && x.ends.slice(0, 5) > from && x.starts.slice(0, 5) < to).sort((a, b) => (a.starts < b.starts ? -1 : 1))) {
+    if (s.starts.slice(0, 5) > at) out.push([at, s.starts.slice(0, 5)]);
+    if (s.ends.slice(0, 5) > at) at = s.ends.slice(0, 5);
+  }
+  if (to > at) out.push([at, to]);
+  return out.filter(([a, b]) => minutes(b) - minutes(a) >= 30);
+}
+export function hhmm(t) {
+  const h = Number(t.slice(0, 2)), m = t.slice(3, 5);
+  return `${h % 12 || 12}${m === "00" ? "" : ":" + m}${h < 12 ? "am" : "pm"}`;
 }

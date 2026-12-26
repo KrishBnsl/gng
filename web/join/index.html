@@ -8,23 +8,25 @@
   <meta name="description" content="You've been invited to a gang on gng.">
   <meta name="robots" content="noindex">
   <style>
-    :root { --bg: #fdf7ff; --card: #ffffff; --text: #1d1b20; --muted: #49454f; --accent: #6750a4; --on-accent: #ffffff; --line: #e7e0ec; }
-    @media (prefers-color-scheme: dark) { :root { --bg: #141218; --card: #211f26; --text: #e6e0e9; --muted: #cac4d0; --accent: #d0bcff; --on-accent: #381e72; --line: #36343b; } }
+    @font-face { font-family: "Plus Jakarta Sans"; src: url("../vendor/plus_jakarta_sans.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+    :root { color-scheme: light dark; --canvas: light-dark(#f3f4f7, #0c0d11); --bg: light-dark(#ffffff, #14161c); --ink: light-dark(#14161d, #eceef4); --muted: light-dark(#5a6172, #9aa1b2); --line: light-dark(#e0e3ea, #262a35); --accent: light-dark(#2f56e6, #93aaff); --on-accent: light-dark(#ffffff, #0b1330); }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 16px;
-           background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-    main { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--line); border-radius: 28px; padding: 32px 24px; text-align: center; }
-    h1 { font-size: 24px; margin: 0 0 8px; }
-    p { margin: 0 0 20px; color: var(--muted); }
-    .code { font-size: 28px; letter-spacing: 6px; font-weight: 700; margin: 4px 0 24px; }
-    a.button { display: block; padding: 14px; border-radius: 100px; text-decoration: none; font-weight: 600; margin-top: 12px; }
+    body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--canvas); color: var(--ink); font: 16px/1.55 "Plus Jakarta Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+    main { width: 100%; max-width: 400px; background: var(--bg); border: 1px solid var(--line); border-radius: 16px; padding: 32px; }
+    img { display: block; width: 44px; height: 44px; margin-bottom: 24px; }
+    h1 { font-size: 28px; line-height: 1.1; letter-spacing: -0.03em; margin: 0 0 10px; text-wrap: balance; }
+    p { margin: 0; color: var(--muted); }
+    .code { font-size: 34px; line-height: 1; letter-spacing: 0.12em; font-weight: 700; font-variant-numeric: tabular-nums; margin: 28px 0; }
+    a.button { display: grid; place-items: center; min-height: 46px; border-radius: 10px; text-decoration: none; font-weight: 600; margin-top: 10px; }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     .primary { background: var(--accent); color: var(--on-accent); }
-    .secondary { border: 1px solid var(--line); color: var(--accent); }
-    small { display: block; margin-top: 20px; color: var(--muted); }
+    .secondary { border: 1px solid var(--line); color: var(--ink); }
+    small { display: block; margin-top: 24px; font-size: 14px; color: var(--muted); }
   </style>
 </head>
 <body>
   <main>
+    <img src="../icon.svg" alt="gng">
     <h1>You're invited to a gang</h1>
     <p>Open it in gng to see who's in and join.</p>
     <div class="code" id="code">······</div>

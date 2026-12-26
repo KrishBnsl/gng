@@ -26,7 +26,7 @@ function serve(req, res) {
   let body;
   try { body = readFileSync(join(web, path)); } catch { res.writeHead(404).end(); return; }
   if (connected && path === "/index.html") body = String(body).replace('<script type="module"', '<script type="module" src="test/browser/world.js"></script>\n  $&');
-  if (connected && path === "/js/config.js") body = 'export const SUPABASE_URL = "https://test.invalid"; export const SUPABASE_ANON_KEY = "x";';
+  if (connected && path === "/js/config.js") body = `export const SUPABASE_URL = "https://test.invalid"; export const SUPABASE_ANON_KEY = "x"; export const GIPHY_KEY = "${/(^|; )giphy=1/.test(req.headers.cookie ?? "") ? "k" : ""}";`;
   if (connected && path === "/vendor/supabase.js") body = "globalThis.supabase = { createClient: () => T.client };";
   res.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
 }
@@ -46,7 +46,10 @@ before(async () => {
   base = `http://localhost:${http.address().port}/`;
   profile = mkdtempSync(join(tmpdir(), "gng-chrome-"));
   chrome = spawn(CHROME, ["--headless=new", "--remote-debugging-port=0", "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--mute-audio",
-    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required", ...(process.env.CI ? ["--no-sandbox"] : []), "about:blank"], { stdio: "ignore" });
+    "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+    // A mouse, even on a machine without one (like GitHub's): otherwise the site acts as on a phone. Tests of phones emulate touch.
+    "--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
+    ...(process.env.CI ? ["--no-sandbox"] : []), "about:blank"], { stdio: "ignore" });
   const portFile = join(profile, "DevToolsActivePort");
   for (let i = 0; i < 150 && !(existsSync(portFile) && readFileSync(portFile, "utf8").includes("\n/")); i++) await sleep(100);
   const [port, path] = readFileSync(portFile, "utf8").split("\n");
@@ -131,6 +134,8 @@ class Page {
   /** Before any of the page's own scripts. */
   early(fn) { return this.cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(${fn})()` }); }
   unconfigured() { return this.cdp("Network.setCookie", { name: "unconfigured", value: "1", url: base }); }
+  /** With a GIPHY key. The test has to answer for GIPHY itself. */
+  giphy() { return this.cdp("Network.setCookie", { name: "giphy", value: "1", url: base }); }
   /** Errors in the console fail a test, unless they're [pattern]. */
   expect(pattern) { this.expected.push(pattern); }
 

@@ -71,6 +71,7 @@ inBrowser("an account from the phone has to be linked, and its key is left alone
   const before = await p.run(() => JSON.stringify(T.server.table("user_keys")));
   await login(p);
   await p.see("h1", "Link this browser with your phone");
+  await p.see("main p", "logged in here as Me Myself (@myself)");
   await p.see("canvas.qr");
   const read = await p.run(async () => {
     if (!globalThis.BarcodeDetector || !(await BarcodeDetector.getSupportedFormats()).includes("qr_code")) return null; // not on every system
@@ -126,6 +127,7 @@ inBrowser("logging out removes the key from this browser", async (p) => {
   await p.see(".sheet", "Log out of this browser?");
   await p.click(".sheet .danger", "Log out");
   await p.see("h2", "Log in");
+  await p.until(() => globalThis.T); // the page shows before its scripts have loaded
   assert.equal(await p.run(() => T.browserKeystore.get("me-id").then((x) => x === undefined)), true);
 });
 

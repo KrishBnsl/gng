@@ -20,6 +20,23 @@ export async function preparePhoto(file) {
   const bytes = async (b) => new Uint8Array(await b.arrayBuffer());
   return { bytes: await bytes(blob), w, h: height, thumb: btoa(String.fromCharCode(...await bytes(tiny.blob))) };
 }
+/** GIFs are sent as they are, or they'd stop moving. */
+export async function prepareGif(blob) {
+  const bitmap = await createImageBitmap(blob).catch(() => { throw new Error("Couldn't open that GIF"); });
+  const tiny = new Uint8Array(await (await jpeg(bitmap, 24, 0.5)).blob.arrayBuffer());
+  return { bytes: new Uint8Array(await blob.arrayBuffer()), w: bitmap.width, h: bitmap.height, thumb: btoa(String.fromCharCode(...tiny)) };
+}
+/** A picture as a sticker: 512 px square like WhatsApp's, with its transparency. Ones that already are stickers stay as they are (they may move). */
+export async function makeSticker(file) {
+  const bitmap = await createImageBitmap(file).catch(() => { throw new Error("Couldn't open that image"); });
+  if (file.type === "image/webp" && bitmap.width === 512 && bitmap.height === 512 && file.size < 1024 * 1024) return file;
+  const canvas = h("canvas", { width: 512, height: 512 }), scale = Math.min(496 / bitmap.width, 496 / bitmap.height);
+  const g = canvas.getContext("2d"), w = bitmap.width * scale, high = bitmap.height * scale, x = (512 - w) / 2, y = (512 - high) / 2;
+  g.imageSmoothingQuality = "high";
+  if (/jpe?g|heic|avif/.test(file.type)) { g.beginPath(); g.roundRect(x, y, w, high, 40); g.clip(); } // photos have no shape of their own
+  g.drawImage(bitmap, x, y, w, high);
+  return new Promise((ok, no) => canvas.toBlob((b) => (b ? ok(b) : no(new Error("Couldn't make that sticker"))), "image/webp", 0.85));
+}
 export async function squareJpeg(file) {
   const b = await createImageBitmap(file);
   const side = Math.min(b.width, b.height);

@@ -8,8 +8,9 @@ const DEFAULT_KEYS = {
   profiles: ["id"], user_keys: ["user_id"], group_members: ["group_id", "user_id"], conversation_keys: ["group_id", "epoch", "recipient_id"],
   reactions: ["message_id", "user_id"], poll_votes: ["message_id", "user_id"], read_states: ["group_id", "user_id"],
   plan_rsvps: ["plan_id", "user_id"], message_pins: ["message_id"], web_links: ["user_id", "id"],
+  material_votes: ["material_id", "user_id"], locations: ["user_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
 };
-const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links"]; // user_id defaults to the caller
+const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "sticker_keys", "stickers"]; // user_id defaults to the caller
 
 export class DemoServer {
   constructor() {
@@ -22,7 +23,7 @@ export class DemoServer {
   notify(table, eventType, row) {
     for (const ch of this.channels) {
       for (const l of ch.listeners) {
-        if (l.type === "postgres_changes" && l.filter.table === table && (l.filter.event === "*" || l.filter.event === eventType) && ch.client.canSee(table, row)) {
+        if (l.type === "postgres_changes" && l.filter.table === table && (l.filter.event === "*" || l.filter.event === eventType) && (!l.filter.filter || l.filter.filter === `id=eq.${row.id}`) && ch.client.canSee(table, row)) {
           setTimeout(() => l.fn({ eventType, new: structuredClone(row) }));
         }
       }
@@ -31,7 +32,9 @@ export class DemoServer {
   write(table, row, userId, upsert) {
     const rows = this.table(table);
     if (MINE.includes(table)) row = { user_id: userId, ...row };
-    if (["plans", "exams"].includes(table)) row = { created_by: userId, ...row };
+    if (["plans", "exams", "zones"].includes(table)) row = { created_by: userId, ...row };
+    if (table === "materials") row = { uploaded_by: userId, ...row };
+    if (table === "stickers") row = { ...row, updated_at: new Date().toISOString(), deleted_at: row.deleted_at && new Date().toISOString() };
     const keys = DEFAULT_KEYS[table];
     const old = keys && rows.find((r) => keys.every((k) => r[k] === row[k]));
     if (old) {
@@ -43,6 +46,8 @@ export class DemoServer {
     if (table === "messages" && row.client_id && rows.some((r) => r.client_id === row.client_id)) throw { message: "duplicate key", code: "23505" };
     const full = { created_at: new Date().toISOString(), ...(table === "messages" ? { id: this.nextId++, kind: "text" } : keys ? {} : { id: crypto.randomUUID() }), ...row };
     rows.push(full);
+    // A gang's channels always have the gang's members.
+    if (table === "group_members") for (const c of this.table("groups").filter((g) => g.parent_id === row.group_id)) this.write(table, { ...row, group_id: c.id }, userId, true);
     this.notify(table, "INSERT", full);
     return full;
   }
@@ -62,7 +67,7 @@ class Query {
   is(k, v) { return this.where((r) => (r[k] ?? null) === v); }
   in(k, v) { return this.where((r) => v.includes(r[k])); }
   lt(k, v) { return this.where((r) => r[k] < v); }
-  gte(k, v) { return this.where((r) => r[k] >= v); }
+  gte(k, v) { return this.where((r) => r[k] != null && r[k] >= v); }
   order(k, { ascending }) { this.sort = (a, b) => (a[k] < b[k] ? -1 : a[k] > b[k] ? 1 : 0) * (ascending ? 1 : -1); return this; }
   limit(n) { this.max = n; return this; }
   single() { this.one = true; return this; }
@@ -84,8 +89,15 @@ class Query {
     }
     const all = server.table(this.table);
     let found = all.filter((r) => this.client.canSee(this.table, r) && this.filters.every((f) => f(r)));
-    if (this.action === "update") for (const r of found) { Object.assign(r, this.row); server.notify(this.table, "UPDATE", r); }
-    if (this.action === "delete") server.tables[this.table] = all.filter((r) => !found.includes(r));
+    if (this.action === "update") for (const r of found) {
+      Object.assign(r, this.row);
+      server.notify(this.table, "UPDATE", r);
+      if (this.table === "group_members") for (const c of server.table("groups").filter((g) => g.parent_id === r.group_id)) Object.assign(all.find((m) => m.group_id === c.id && m.user_id === r.user_id), this.row);
+    }
+    if (this.action === "delete") {
+      const parent = (r) => this.table === "group_members" && server.table("groups").find((g) => g.id === r.group_id)?.parent_id;
+      server.tables[this.table] = all.filter((r) => !found.includes(r) && !found.some((x) => x.user_id === r.user_id && x.group_id === parent(r)));
+    }
     if (this.sort) found = found.sort(this.sort);
     if (this.max) found = found.slice(0, this.max);
     found = structuredClone(found);
@@ -106,6 +118,7 @@ class DemoClient {
         upload: async (path, blob) => { server.files.set(path, blob); return { data: { path }, error: null }; },
         download: async (path) => (server.files.has(path) ? { data: server.files.get(path), error: null } : { data: null, error: { message: "Not found" } }),
         remove: async (paths) => { paths.forEach((p) => server.files.delete(p)); return { data: [], error: null }; },
+        createSignedUrl: async (path) => (server.files.has(path) ? { data: { signedUrl: URL.createObjectURL(server.files.get(path)) }, error: null } : { data: null, error: { message: "Not found" } }),
         getPublicUrl: (path) => ({ data: { publicUrl: server.files.has(path) ? URL.createObjectURL(server.files.get(path)) : "" } }),
       }),
     };
@@ -115,7 +128,8 @@ class DemoClient {
   canSee(table, row) {
     if (table === "web_links") return row.user_id === this.userId;
     if (table === "groups") return this.member(row.id);
-    return row.group_id === undefined || this.member(row.group_id);
+    if (["locations", "stickers", "sticker_keys"].includes(table)) return row.user_id === this.userId;
+    return row.group_id == null || this.member(row.group_id);
   }
   from(table) { return new Query(this, table); }
   async rpc(name, args = {}) {
@@ -127,8 +141,12 @@ class DemoClient {
     }
   }
   channel(name) {
+    const others = () => [...this.server.channels].filter((c) => c.name === name);
+    const sync = () => others().forEach((c) => c.listeners.filter((l) => l.type === "presence").forEach((l) => setTimeout(l.fn)));
     const ch = {
-      client: this, name, listeners: [],
+      client: this, name, listeners: [], sync,
+      presenceState: () => Object.fromEntries(others().filter((c) => c.state).map((c) => [c.client.userId, [c.state]])),
+      track: async (state) => { ch.state = structuredClone(state); sync(); },
       on(type, filter, fn) { this.listeners.push({ type, filter, fn }); return this; },
       subscribe: (fn) => { this.server.channels.add(ch); setTimeout(() => fn?.("SUBSCRIBED")); return ch; },
       send: ({ event, payload }) => {
@@ -139,10 +157,31 @@ class DemoClient {
     };
     return ch;
   }
-  async removeChannel(ch) { this.server.channels.delete(ch); }
+  async removeChannel(ch) { this.server.channels.delete(ch); ch.sync(); }
 }
 
 const now = () => new Date().toISOString();
+/** Gangs and DMs, or the gangs' channels. */
+function chatList(s, me, channels) {
+    return s.table("group_members").filter((m) => m.user_id === me && (s.table("groups").find((x) => x.id === m.group_id).kind === "channel") === channels).map((m) => {
+      const g = s.table("groups").find((x) => x.id === m.group_id);
+      const messages = s.table("messages").filter((x) => x.group_id === g.id);
+      const read = s.table("read_states").find((r) => r.group_id === g.id && r.user_id === me)?.read_id ?? 0;
+      const unread = messages.filter((x) => x.id > read && x.user_id !== me);
+      const last = messages.at(-1);
+      return {
+        ...g, other_user_id: s.table("group_members").find((o) => o.group_id === g.id && o.user_id !== me)?.user_id ?? null, muted_until: m.muted_until ?? null,
+        last_message_id: last?.id ?? null, last_message_at: last?.created_at ?? g.created_at, last_message_kind: last?.kind ?? null,
+        last_message_user_id: last?.user_id ?? null, last_message_body: last?.body ?? null,
+        unread_count: unread.length, unread_mentions: unread.filter((x) => x.mentions?.includes(me)).length,
+      };
+    }).sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1));
+  }
+function addChannel(s, me, parent_id, name, adminsOnly, announcements) {
+  const c = s.write("groups", { name, emoji: announcements ? "campaign" : "forum", kind: "channel", parent_id, announcements, invite_code: crypto.randomUUID(), created_by: me, dm_status: "accepted", message_permission: adminsOnly ? "admins" : "everyone" }, me);
+  for (const m of s.table("group_members").filter((x) => x.group_id === parent_id)) s.write("group_members", { ...m, group_id: c.id }, me, true);
+  return c;
+}
 const RPC = {
   publish_epoch(s, me, { gid, p_epoch, p_wraps }) {
     const latest = Math.max(0, ...s.table("conversation_keys").filter((k) => k.group_id === gid).map((k) => k.epoch));
@@ -164,20 +203,25 @@ const RPC = {
     return out;
   },
   share_epoch_keys(s, me, { gid, p_wraps }) { p_wraps.forEach((w) => s.write("conversation_keys", { group_id: gid, ...w }, me, true)); return p_wraps.length; },
-  my_conversations(s, me) {
-    return s.table("group_members").filter((m) => m.user_id === me).map((m) => {
-      const g = s.table("groups").find((x) => x.id === m.group_id);
-      const messages = s.table("messages").filter((x) => x.group_id === g.id);
-      const read = s.table("read_states").find((r) => r.group_id === g.id && r.user_id === me)?.read_id ?? 0;
-      const unread = messages.filter((x) => x.id > read && x.user_id !== me);
-      const last = messages.at(-1);
-      return {
-        ...g, other_user_id: s.table("group_members").find((o) => o.group_id === g.id && o.user_id !== me)?.user_id ?? null, muted_until: m.muted_until ?? null,
-        last_message_id: last?.id ?? null, last_message_at: last?.created_at ?? g.created_at, last_message_kind: last?.kind ?? null,
-        last_message_user_id: last?.user_id ?? null, last_message_body: last?.body ?? null,
-        unread_count: unread.length, unread_mentions: unread.filter((x) => x.mentions?.includes(me)).length,
-      };
-    }).sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1));
+  my_conversations: (s, me) => chatList(s, me, false),
+  my_channels(s, me) {
+    const made = (c) => s.table("groups").findIndex((g) => g.id === c.id);
+    return chatList(s, me, true).sort((a, b) => b.announcements - a.announcements || made(a) - made(b));
+  },
+  create_channel(s, me, { p_gang, p_name, p_admins_only }) {
+    const name = p_name.trim().replace(/^#+\s*/, "");
+    if (!name) throw new Error("Channel names have 1 to 30 characters");
+    if (s.table("groups").some((g) => g.parent_id === p_gang && g.name.toLowerCase() === name.toLowerCase())) throw new Error("There's already a channel called that");
+    const c = addChannel(s, me, p_gang, name, p_admins_only, false);
+    s.write("messages", { group_id: c.id, user_id: me, kind: "system", body: `${s.table("profiles").find((p) => p.id === me).display_name} made this channel` }, me);
+    return c;
+  },
+  update_group_info(s, me, { p_group, p_name }) { const g = s.table("groups").find((x) => x.id === p_group); g.name = p_name; s.notify("groups", "UPDATE", g); return g; },
+  delete_channel(s, me, { p_channel }) {
+    const c = s.table("groups").find((g) => g.id === p_channel && g.kind === "channel" && !g.announcements);
+    if (!s.table("group_members").some((m) => m.group_id === c.parent_id && m.user_id === me && m.role === "admin")) throw new Error("Only admins can delete channels");
+    for (const t of ["groups", "group_members", "messages"]) s.tables[t] = s.table(t).filter((r) => r.id !== c.id && r.group_id !== c.id);
+    s.write("messages", { group_id: c.parent_id, user_id: me, kind: "system", body: `${s.table("profiles").find((p) => p.id === me).display_name} deleted the channel #${c.name}` }, me);
   },
   group_member_profiles: (s, me, { gid }) => s.table("group_members").filter((m) => m.group_id === gid)
     .map((m) => ({ user_id: m.user_id, role: m.role, profiles: s.table("profiles").find((p) => p.id === m.user_id) })),
@@ -213,6 +257,7 @@ const RPC = {
   },
   create_group(s, me, { p_name, p_emoji }) {
     const g = s.write("groups", { name: p_name, emoji: p_emoji, kind: "gang", invite_code: Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "X"), created_by: me, dm_status: "accepted", message_permission: "everyone" }, me);
+    addChannel(s, me, g.id, "Announcements", true, true);
     s.write("group_members", { group_id: g.id, user_id: me, role: "admin" }, me);
     s.write("messages", { group_id: g.id, user_id: null, kind: "system", body: `${p_name} is live. Share the code ${g.invite_code} to bring in the gang.` }, me);
     return g;
@@ -240,6 +285,36 @@ const RPC = {
   respond_dm_request(s, me, { gid, p_accept }) {
     if (p_accept) s.table("groups").find((g) => g.id === gid).dm_status = "accepted";
     else for (const t of ["groups", "group_members", "messages"]) s.tables[t] = s.table(t).filter((r) => r.id !== gid && r.group_id !== gid);
+  },
+  group_presence: (s, me, { gid }) => s.table("locations").filter((l) => l.mode !== "off" && s.table("group_members").some((m) => m.group_id === gid && m.user_id === l.user_id)).map((l) => {
+    const z = s.table("zones").find((x) => x.id === l.zone_id), live = l.mode === "live" && l.live_until > now();
+    return { user_id: l.user_id, mode: live ? "live" : "zone", zone_name: z?.name ?? null, zone_emoji: z?.emoji ?? null, zone_lat: z?.lat ?? null, zone_lng: z?.lng ?? null,
+      lat: live ? l.lat : null, lng: live ? l.lng : null, live_until: live ? l.live_until : null, updated_at: l.updated_at };
+  }),
+  replace_sticker_key(s, me, { p_old_key_id, p_key_id, p_wrapped_key }) {
+    const k = s.table("sticker_keys").find((x) => x.user_id === me && x.key_id === p_old_key_id);
+    if (!k || p_old_key_id === p_key_id) return false;
+    Object.assign(k, { key_id: p_key_id, wrapped_key: p_wrapped_key });
+    s.tables.stickers = s.table("stickers").filter((x) => x.user_id !== me);
+    return true;
+  },
+  start_call(s, me, { gid, p_video }) {
+    const going = s.table("calls").find((c) => c.group_id === gid && !c.ended_at);
+    if (going) return going;
+    const c = s.write("calls", { group_id: gid, started_by: me, video: p_video, started_at: now(), ended_at: null, answered_at: null }, me);
+    s.write("messages", { group_id: gid, user_id: me, kind: "call", ref_id: c.id, body: `${s.table("profiles").find((p) => p.id === me).display_name} started a ${p_video ? "video" : "voice"} call` }, me);
+    return c;
+  },
+  mark_call_answered(s, me, { p_call }) { const c = s.table("calls").find((x) => x.id === p_call && !x.ended_at); if (c) c.answered_at ??= now(); },
+  end_call(s, me, { p_call }) {
+    const c = s.table("calls").find((x) => x.id === p_call && !x.ended_at);
+    if (!c) return;
+    c.ended_at = now();
+    s.notify("calls", "UPDATE", c);
+    const m = s.table("messages").find((x) => x.kind === "call" && x.ref_id === c.id), kind = c.video ? "video" : "voice";
+    m.body = c.answered_at ? `${kind[0].toUpperCase() + kind.slice(1)} call · ${Math.max(1, Math.ceil((Date.now() - Date.parse(c.answered_at)) / 60_000))} min` : `Missed ${kind} call`;
+    m.edited_at = now();
+    s.notify("messages", "UPDATE", m);
   },
   search_people: (s, me, { q }) => s.table("profiles").filter((p) => p.id !== me && (p.display_name + " @" + p.username).toLowerCase().includes(q.toLowerCase())),
 };
@@ -302,11 +377,28 @@ export async function startDemo() {
   await Promise.all([aarav.rsvp(plan, "in"), diya.rsvp(plan, "in"), chirag.rsvp(plan, "maybe")]);
   await aarav.addExam({ group_id: gang.id, subject: "Operating Systems", kind: "midterm", exam_date: new Date(Date.now() + 6 * 86400_000).toLocaleDateString("en-CA") });
 
-  // Friends answer what you write.
+  const lunch = await aarav.createChannel(gang.id, "lunch", false);
+  await aarav.createChannel(gang.id, "trips", false);
+  const news = server.table("groups").find((g) => g.parent_id === gang.id && g.announcements);
+  await say(aarav, news.id, "Mess is closed on Sunday. Plan accordingly 🙏", 1);
+  await say(esha, lunch.id, "Mic Mac has the good rajma today", 1);
+  await say(chirag, lunch.id, "saving seats", 1);
+  await demoCampus(server, { me, aarav, diya, chirag, esha }, gang);
+
+  // Friends answer what you write, and pick up when you call.
+  me.addEventListener("call", async ({ detail: row }) => {
+    if (row.ended_at || row.started_by !== me.me) return;
+    const { Calls } = await import("./calls.js");
+    const quiet = { mic: async () => new AudioContext().createMediaStreamDestination().stream, camera: async () => { throw new Error("no camera"); } };
+    (row.group_id === dm.id ? [diya] : row.group_id === lab.id ? [chirag] : [aarav, esha]).forEach((b, i) => setTimeout(() => {
+      if (!server.table("calls").find((c) => c.id === row.id).ended_at) new Calls(b, quiet).join(row, "", false);
+    }, 2200 + i * 1600));
+  });
   const lines = ["haha true", "okay but who's paying", "on my way", "say less", "10 min", "sure!"];
   let n = 0;
   me.addEventListener("message", async ({ detail: row }) => {
     if (row.user_id !== me.me) return;
+    if (row.group_id === news.id) return;
     const friend = row.group_id === dm.id ? diya : row.group_id === lab.id ? chirag : [aarav, esha, diya][n % 3];
     const read = (b) => b.markSeen(row.group_id, row.id, row.id);
     const members = await friend.members(row.group_id).catch(() => []);
@@ -320,6 +412,24 @@ export async function startDemo() {
     }, 3000);
   });
   return me;
+}
+
+/** Classes, notes and people around campus. */
+async function demoCampus(server, { me, aarav, diya, chirag, esha }, gang) {
+  const spot = (name, emoji, lat, lng, radius_m) => server.write("zones", { group_id: gang.id, name, emoji, lat, lng, radius_m }, aarav.me);
+  server.write("zones", { group_id: null, name: "DTU campus", emoji: "school", lat: 28.7499, lng: 77.117, radius_m: 700 }, null);
+  const library = spot("Library", "local_library", 28.7506, 77.1163, 60), micMac = spot("Mic Mac", "restaurant", 28.7489, 77.1182, 40);
+  spot("Hostel H4", "home", 28.7478, 77.1152, 60);
+  await aarav.shareLocation("zone", { zone: library.id });
+  await esha.shareLocation("zone", { zone: library.id });
+  await chirag.shareLocation("live", { zone: micMac.id, lat: 28.74902, lng: 77.11805, until: new Date(Date.now() + 40 * 60_000).toISOString() });
+  const week = { [me.me]: [["Operating Systems", "09:00", "10:00", "SPS-12"], ["Computer Networks", "11:00", "12:00", "SPS-9"]], [aarav.me]: [["DBMS", "10:00", "11:00", "AB4-203"], ["Maths", "14:00", "15:00", null]],
+    [diya.me]: [["Design", "09:00", "11:00", "Studio 2"]], [chirag.me]: [["OS Lab", "15:00", "17:00", "Lab 3"]], [esha.me]: [["Physics", "12:00", "13:00", "SPS-4"]] };
+  for (const [user_id, slots] of Object.entries(week)) for (const day of [1, 2, 3, 4, 5]) for (const [subject, starts, ends, room] of slots.filter((_, i) => (day + i) % 3)) server.write("timetable_slots", { user_id, day, subject, starts: starts + ":00", ends: ends + ":00", room }, user_id);
+  await esha.addNote({ group: gang.id, subject: "Operating Systems", title: "Unit 3 handwritten notes", file: new File(["Deadlock needs four things at once: mutual exclusion, hold and wait, no preemption, and a circular wait."], "os-unit-3.txt", { type: "text/plain" }) });
+  await chirag.addNote({ group: gang.id, subject: "Operating Systems", title: "Paging, explained with animations", link: "https://en.wikipedia.org/wiki/Memory_paging" });
+  const [, first] = await aarav.notes(gang.id);
+  await Promise.all([aarav, diya].map((b) => b.voteNote(first, true)));
 }
 
 /** A short, quiet hum as a WAV file, standing in for a voice note. */

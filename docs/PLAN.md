@@ -184,8 +184,9 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - [x] Voice notes: hold or tap to record, waveform, 1x / 1.5x / 2x
 - [x] Polls with one or several answers; votes are encrypted
 - [x] Pinned messages (up to 3 per chat) and search inside a chat (on the phone, since the server can't read messages)
-- [x] gng in the browser (`web/`): chats, DMs, voice notes, polls, pins, search, plans and exams. Calls, the map, timetables,
-  sticker sending and the notes stack are only in the app
+- [x] Channels: a channel is a conversation with a `parent_id`, whose members and roles are always the gang's (0017)
+- [x] gng in the browser (`web/`): chats, DMs, voice notes, polls, pins, search, plans and exams, calls, the map,
+  classes, shared notes, stickers (synced with the phone), GIFs from GIPHY and contacts. Ringing and check-ins while gng is closed are only in the app
 - [x] Reminders 30 minutes before plans and the evening before exams (`pg_cron`)
 
 ## 6. Roadmap

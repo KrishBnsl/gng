@@ -101,7 +101,8 @@ test("every request fits the database", async () => {
     "rpc delete_message_for_everyone": () => b.deleteForEveryone({ ...m, id: 1 }), "rpc message_receipts": () => b.receipts(GROUP, 1), "GET read_states": () => b.readStates(GROUP),
     "rpc mark_seen": () => b.markSeen(GROUP, 1, null), "GET reactions": () => b.reactions(GROUP, 1), "POST reactions": () => b.react(GROUP, 1, "🔥"),
     "GET poll_votes": () => b.votes(GROUP, 1), "POST poll_votes": () => b.vote(GROUP, 1, [0]), "GET message_pins": () => b.pins(GROUP),
-    "rpc pin_message": () => b.setPinned(1, true), "rpc unpin_message": () => b.setPinned(1, false), "rpc my_conversations": () => b.conversations(),
+    "rpc pin_message": () => b.setPinned(1, true), "rpc unpin_message": () => b.setPinned(1, false), "rpc my_conversations": () => b.conversations(), "rpc my_channels": () => b.conversations(),
+    "rpc create_channel": () => b.createChannel(GROUP, "lunch", false), "rpc update_group_info": () => b.renameChannel(GROUP, "food"), "rpc delete_channel": () => b.deleteChannel(GROUP),
     "rpc group_member_profiles": () => b.members(GROUP), "GET profiles ": () => b.people(), "rpc search_people": () => b.searchPeople("ri"), "GET groups": () => b.group(GROUP),
     "rpc create_group": () => b.createGang("A", "groups"), "rpc gang_preview": () => b.gangPreview("K7P2QX"), "rpc join_group": () => b.joinGang("K7P2QX"),
     "rpc request_direct_chat": () => b.openDm(ME), "rpc respond_dm_request": () => b.respond(GROUP, true), "DELETE group_members": () => b.leave(GROUP),
@@ -109,11 +110,21 @@ test("every request fits the database", async () => {
     "POST plans": () => b.addPlan({ group_id: GROUP, kind: "lunch", title: "x", place: null, note: null, starts_at: "2026-01-01" }),
     "POST plan_rsvps": () => b.rsvp({ id: GROUP, group_id: GROUP }, "in"), "GET exams": () => b.exams(GROUP),
     "POST exams": () => b.addExam({ group_id: GROUP, subject: "OS", kind: "quiz", exam_date: "2026-01-01" }),
+    "GET materials": () => b.notes(GROUP), "GET material_votes": () => b.notes(GROUP), "DELETE materials": () => b.deleteNote({ id: GROUP }),
+    "POST materials": () => b.addNote({ group: GROUP, subject: "OS", title: "Unit 3", link: "https://x.co" }),
+    "POST material_votes": () => b.voteNote({ id: GROUP, group_id: GROUP }, true), "DELETE material_votes": () => b.voteNote({ id: GROUP, group_id: GROUP }, false),
+    "GET timetable_slots": () => b.classes([ME]), "DELETE timetable_slots": () => b.removeClass(GROUP),
+    "POST timetable_slots": () => b.addClass({ day: 1, starts: "09:00", ends: "10:00", subject: "OS", room: null }),
+    "GET zones": () => b.zones(), "DELETE zones": () => b.removeZone(GROUP), "POST zones": () => b.addZone({ group_id: GROUP, name: "Library", emoji: "local_library", lat: 1, lng: 2, radius_m: 60 }),
+    "GET locations": () => b.myLocation(), "POST locations": () => b.shareLocation("zone", { zone: GROUP }), "rpc group_presence": () => b.presence(GROUP),
+    "GET stickers": () => b.stickerRows(), "POST stickers": () => b.putSticker(c.randomBytes(32), "a".repeat(32), new Uint8Array(9)), "PATCH stickers": () => b.removeSticker("a".repeat(32)),
+    "GET sticker_keys": () => b.stickerKey(), "rpc replace_sticker_key": () => b.db.rpc("replace_sticker_key", { p_old_key_id: "a", p_key_id: "b", p_wrapped_key: "c" }),
+    "GET calls": () => b.activeCalls(), "rpc start_call": () => b.startCall(GROUP, true), "rpc end_call": () => b.endCall(GROUP), "rpc mark_call_answered": () => b.markAnswered(GROUP),
   };
   for (const [name, call] of Object.entries(calls)) {
     requests.length = 0;
     await call();
-    const made = requests.map(check);
+    const made = requests.filter((r) => r.path.startsWith("/rest/")).map(check);
     assert.ok(made.includes(name.trim()), `${name}: ${made.join(", ")}`);
   }
 });
@@ -204,7 +215,7 @@ test("live updates only ask for tables the database broadcasts", async () => {
   b.db.channel = (name) => ({ name, on(type, filter) { asked.push(filter); return this; }, subscribe() { return this; } });
   b.start();
   const published = sql.match(/add table[\s\S]*?;/g).join(" ") + [...sql.matchAll(/foreach tbl in array array\[([^\]]*)\]/g)].map((x) => x[1]).join(" ");
-  assert.equal(asked.length, 9);
+  assert.equal(asked.length, 12);
   for (const { table, schema } of asked) {
     assert.equal(schema, "public");
     assert.match(published, new RegExp(`\\b${table}\\b`), `${table} isn't in the realtime publication`);
