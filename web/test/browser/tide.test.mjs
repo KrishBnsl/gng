@@ -177,5 +177,9 @@ inBrowser("the top of a chat pulls down: it stretches, and then shows the profil
   await p.click(".more-tools"); await p.see(".hub.shown"); await p.until(() => !document.querySelector(".about").offsetHeight); await p.click(".more-tools"); // one at a time
   await p.still(); await p.click(".handle"); await p.see(".about.shown"); await p.still(); assert.equal(await p.run(() => document.querySelector(".handle").ariaExpanded), "true");
   await pull(30, 10, -60); await mouse("mouseReleased", -60); await p.until(() => !document.querySelector(".about").offsetHeight);
+  // It slides both ways, also once it has settled.
+  const slides = () => p.run(async () => { const a = document.querySelector(".about"), all = []; document.querySelector(".handle").click(); for (const end = performance.now() + 600; performance.now() < end;) { await new Promise(requestAnimationFrame); all.push(a.offsetHeight); } const top = Math.max(...all); return { between: all.filter((x) => x > 4 && x < top - 4).length, last: all.at(-1), top }; });
+  const out = await slides(), back = await slides();
+  assert.ok(out.between > 3 && out.last === out.top, JSON.stringify(out)); assert.ok(back.between > 3 && back.last === 0, JSON.stringify(back));
   await p.open(C); await p.still(); await p.click(".handle"); await p.see(".about.shown .about-people", "Bilal"); await p.see(".about-button", "Invite");
 });

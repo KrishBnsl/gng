@@ -139,7 +139,7 @@ export class Chat {
     const el = this.about, now = el.offsetHeight;
     if (open) { this.toggleHub(false); this.fillAbout(); }
     el.style.height = now + "px";
-    const to = open ? el.firstChild.offsetHeight : 0; // measuring also starts the change from where it is now
+    const full = el.firstChild.offsetHeight, to = open ? full : 0; // measured both ways: that's what makes the change start from where it is now
     el.classList.toggle("shown", open);
     el.style.height = to + "px";
     this.handle.ariaExpanded = String(open);
