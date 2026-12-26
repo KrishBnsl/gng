@@ -1,95 +1,102 @@
 package com.gng.app.ui.group
 
-import kotlinx.coroutines.async
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.gng.app.container
-import com.gng.app.call.CallPhase
-import com.gng.app.ui.groups.OngoingCallBar
-import androidx.compose.foundation.shape.CircleShape
-import com.gng.app.ui.people.PhotoViewer
-import com.gng.app.ui.people.PersonSheet
-import com.gng.app.ui.people.LocalOpenPerson
-import android.content.Intent
+import com.gng.app.data.balances
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
+import com.gng.app.call.CallActivity
+import com.gng.app.call.CallPhase
+import com.gng.app.call.callPermissions
+import com.gng.app.container
+import com.gng.app.crypto.IdentityKeys
+import com.gng.app.data.Conversation
 import com.gng.app.data.Group
 import com.gng.app.data.GroupPermission
-import com.gng.app.data.Conversation
 import com.gng.app.data.GroupRole
-import com.gng.app.data.parseInstant
-import com.gng.app.call.CallActivity
-import com.gng.app.call.callPermissions
-import com.gng.app.crypto.IdentityKeys
-import com.gng.app.ui.chat.ChatScreen
-import com.gng.app.ui.components.Avatar
-import android.content.pm.PackageManager
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.text.font.FontFamily
-import androidx.core.content.ContextCompat
-import java.time.Duration
-import java.time.Instant
 import com.gng.app.data.Profile
+import com.gng.app.data.parseInstant
+import com.gng.app.ui.chat.ChatScreen
 import com.gng.app.ui.components.AvatarInfo
 import com.gng.app.ui.components.EmptyState
-import com.gng.app.ui.components.GroupAvatar
 import com.gng.app.ui.components.GngIcon
+import com.gng.app.ui.components.Loading
 import com.gng.app.ui.components.LocalSnackbar
 import com.gng.app.ui.components.MessageEffect
-import com.gng.app.ui.components.Loading
 import com.gng.app.ui.friendly
 import com.gng.app.ui.gngViewModel
+import com.gng.app.ui.groups.OngoingCallBar
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.invite.InviteSheet
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
+import com.gng.app.ui.people.LocalOpenPerson
+import com.gng.app.ui.people.PersonSheet
+import com.gng.app.ui.theme.LocalChatColor
+import com.gng.app.ui.tide.ChatFrame
+import com.gng.app.ui.tide.Hub
+import com.gng.app.ui.tide.LocalStage
+import com.gng.app.ui.tide.HubButton
+import com.gng.app.ui.tide.HubTile
+import com.gng.app.ui.tide.Motion
+import com.gng.app.ui.tide.VeilButton
+import java.time.Duration
+import java.time.Instant
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
@@ -141,6 +148,39 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
                 delay(5_000)
             }
         }
+    }
+
+    /** In a DM: you're in a gang together, so you can already see each other's spots and classes there. */
+    var sharesGang by mutableStateOf(false)
+        private set
+
+    /** What the tools say about themselves, by tab. From last time until the new ones are in. */
+    var lines by mutableStateOf<Map<GroupTab, HubLine>>(emptyMap())
+        private set
+
+    /** Each on its own: one that can't be reached mustn't hold up the rest. */
+    fun loadLines() = viewModelScope.launch {
+        val g = ctx ?: return@launch
+        val other = g.other?.displayName?.substringBefore(' ')
+        val now = Instant.now()
+        fun put(tab: GroupTab, line: HubLine?) { lines = if (line == null) lines - tab else lines + (tab to line) }
+        launch { runCatching { c.cache.photos(listOf(groupId) + channels.map { it.id }).size }.onSuccess { put(GroupTab.Photos, HubLine("Photos", if (it == 0) "None yet" else "$it shared")) } }
+        launch {
+            runCatching { c.plans.upcoming(groupId) to c.plans.rsvps(groupId) }
+                .onSuccess { (plans, answers) -> put(GroupTab.Plans, HubLines.plan(plans, answers.filter { it.answer == "in" }.groupingBy { it.planId }.eachCount(), now)) }
+        }
+        launch { runCatching { c.expenses.all(groupId) }.onSuccess { put(GroupTab.Money, HubLines.money(it.balances()[g.me.id] ?: 0, other)) } }
+        launch {
+            runCatching { c.locations.presence(groupId).filter { it.userId != g.me.id } }.onSuccess { there ->
+                val sharing = !g.isDm || sharesGang || runCatching { g.me.id in c.locations.spots(groupId) }.getOrDefault(true)
+                put(GroupTab.Map, HubLines.map(there, other) ?: if (sharing) null else HubLine("Share my spot", "Only $other sees it"))
+            }
+        }
+        launch {
+            runCatching { c.timetable.forUsers(g.members.keys.toList()).groupBy({ it.userId }, { it.toCore() }) }
+                .onSuccess { put(GroupTab.Squad, HubLines.free(it, g.members.size, java.time.LocalDateTime.ofInstant(now, com.gng.app.data.IST))) }
+        }
+        launch { runCatching { c.study.exams(groupId) to c.study.materials(groupId) }.onSuccess { (exams, notes) -> put(GroupTab.Study, HubLines.study(exams, notes.size, java.time.LocalDate.now(com.gng.app.data.IST))) } }
     }
 
     var mutedUntil by mutableStateOf<Instant?>(null)
@@ -198,7 +238,10 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
             }
             c.chat.cacheMembers(groupId, rows)
             GroupContext(group, me, rows.associate { it.userId to it.profiles }, rows.associate { it.userId to it.role })
-        }.onSuccess { ctx = it; error = null }.onFailure { if (ctx == null) error = it.friendly() }
+        }.onSuccess {
+            ctx = it; error = null
+            it.other?.let { other -> sharesGang = c.chat.cachedConversations().orEmpty().any { g -> g.kind == "gang" && c.chat.cachedMembers(g.id).orEmpty().any { m -> m.userId == other.id } } }
+        }.onFailure { if (ctx == null) error = it.friendly() }
     }
 
     fun leave(onLeft: () -> Unit) = viewModelScope.launch {
@@ -240,6 +283,8 @@ enum class GroupTab(val label: String, val icon: Int, val iconSelected: Int) {
     Map("Map", GngIcons.Map, GngIcons.MapFill),
     Squad("Squad", GngIcons.Groups, GngIcons.GroupsFill),
     Study("Study", GngIcons.School, GngIcons.SchoolFill),
+    Money("Money", GngIcons.ReceiptLong, GngIcons.ReceiptLong),
+    Photos("Photos", GngIcons.PhotoLibrary, GngIcons.PhotoLibrary),
 }
 
 /** A gang or DM. [groupId] can also be one of a gang's channels (from a notification): then it opens on that. */
@@ -254,11 +299,69 @@ fun GroupHomeScreen(
     onMessage: (userId: String) -> Unit,
     /** "voice" or "video": start a call as soon as the chat opens (Call back from a missed call). */
     startCall: String? = null,
+    /** A tool to open on instead of the messages. */
+    startTool: String? = null,
 ) {
     val chat = LocalContext.current.container.chat
-    val place by produceState<Pair<String, String?>?>(null, groupId) { value = chat.gangAndChannel(groupId) }
+    // Opened from home, the stage knows which gang it is.
+    val card = LocalStage.current?.current?.takeIf { it.id == groupId }?.card
+    val place by produceState(card?.let { it to groupId.takeIf { id -> id != it } }, groupId) { if (value == null) value = chat.gangAndChannel(groupId) }
     val (gangId, channelId) = place ?: return Loading()
-    GangScreen(gangId, channelId, me, onBack, onTimetable, { onSettings(gangId) }, onMessage, startCall)
+    GangScreen(gangId, channelId, me, onBack, onTimetable, { onSettings(gangId) }, onMessage, startCall, GroupTab.entries.firstOrNull { it.name == startTool } ?: GroupTab.Chat)
+}
+
+private fun toolName(tab: GroupTab, dm: Boolean) = when (tab) { GroupTab.Squad -> if (dm) "You two" else "Everyone"; GroupTab.Study -> "Notes"; else -> tab.label }
+
+/** Which tool is on the paper, and the way back to the messages. */
+@Composable
+private fun ToolStrip(name: String, onChat: () -> Unit) {
+    val color = LocalChatColor.current
+    Row(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(onClick = onChat, color = color.veil, contentColor = color.ink, shape = CircleShape) {
+            Row(Modifier.height(48.dp).padding(start = 14.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                GngIcon(GngIcons.ArrowBack, null, size = 20.dp)
+                Text("Chat", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+        Text(name, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 16.dp))
+    }
+}
+
+/** Swipe the messages sideways for the next channel. (To the right, a message itself is a reply.) */
+@Composable
+private fun ChannelSwipe(all: List<String?>, current: String?, onSelect: (String?) -> Unit, content: @Composable () -> Unit) {
+    if (all.size < 2) return content()
+    val scope = rememberCoroutineScope()
+    val dx = remember { Animatable(0f) }
+    val at = all.indexOf(current)
+    val latest by rememberUpdatedState(at)
+    BoxWithConstraints {
+        val width = constraints.maxWidth.toFloat()
+        Box(
+            Modifier.fillMaxSize().draggable(
+                rememberDraggableState { d ->
+                    // Nothing that way: it gives a little and comes back.
+                    val stuck = (latest == 0 && dx.value + d > 0) || (latest == all.lastIndex && dx.value + d < 0)
+                    scope.launch { dx.snapTo(dx.value + if (stuck) d * 0.25f else d) }
+                },
+                Orientation.Horizontal,
+                onDragStopped = { velocity ->
+                    val step = when {
+                        dx.value < -width * 0.22f || (velocity < -1200f && dx.value < 0) -> 1
+                        dx.value > width * 0.22f || (velocity > 1200f && dx.value > 0) -> -1
+                        else -> 0
+                    }
+                    val next = latest + step
+                    if (step != 0 && next in all.indices) {
+                        dx.animateTo(-step * width, Motion.snap(4f), velocity)
+                        onSelect(all[next])
+                        dx.snapTo(step * width * 0.35f)
+                    }
+                    dx.animateTo(0f, Motion.travel(0.5f))
+                },
+            ).graphicsLayer { translationX = dx.value; alpha = 1f - 0.5f * (kotlin.math.abs(dx.value) / width).coerceIn(0f, 1f) },
+        ) { content() }
+    }
 }
 
 @Composable
@@ -271,6 +374,7 @@ private fun GangScreen(
     onSettings: () -> Unit,
     onMessage: (userId: String) -> Unit,
     startCall: String?,
+    startTab: GroupTab,
 ) {
     val vm = gngViewModel(key = "group-$groupId") { GroupHomeViewModel(it, groupId) }
     LaunchedEffect(groupId, me) {
@@ -279,7 +383,7 @@ private fun GangScreen(
     }
     // Coming back from group settings: pick up whatever changed.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load(me) }
-    var tab by rememberSaveable { mutableIntStateOf(GroupTab.Chat.ordinal) }
+    var tab by rememberSaveable { mutableIntStateOf(startTab.ordinal) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var channelId by rememberSaveable { mutableStateOf(startChannel) }
     val channel = vm.channels.firstOrNull { it.id == channelId }
@@ -320,9 +424,21 @@ private fun GangScreen(
             requestCall(startCall == "video")
         }
     }
+    fun pickChannel(id: String?) { channelId = id; searching = false; scope.launch { delay(1_000); vm.refreshChannels() } }
     GroupScaffold(
         ctx = ctx,
         error = vm.error,
+        lines = vm.lines, onHubOpened = { vm.loadLines() },
+        strip = if (ctx == null || ctx.isDm || vm.channels.isEmpty()) null else ({
+            ChannelStrip(
+                ctx, vm.gang, vm.channels, channelId,
+                ChannelActions(
+                    onSelect = ::pickChannel,
+                    onCreate = { name, adminsOnly -> vm.createChannel(name, adminsOnly) { channelId = it } },
+                    onRename = { ch, name -> vm.renameChannel(ch, name) }, onDelete = { vm.deleteChannel(it) }, onMute = { ch, on -> vm.muteChannel(ch, on) },
+                ),
+            )
+        }),
         tab = GroupTab.entries[tab],
         onTab = { tab = it.ordinal; searching = false },
         onSearch = { tab = GroupTab.Chat.ordinal; searching = true },
@@ -344,34 +460,27 @@ private fun GangScreen(
             ongoing?.takeIf { it.phase != CallPhase.Ended && it.phase != CallPhase.Ringing }?.let { call ->
                 OngoingCallBar(call) { context.startActivity(CallActivity.intent(context, call.callId, CallActivity.ACTION_SHOW)) }
             }
-            when (if (ctx.isDm) GroupTab.Chat else current) {
+            when (current) {
                 GroupTab.Chat -> {
                     MessageEffect(vm.notice, vm::dismissNotice)
-                    if (!ctx.isDm) {
-                        ChannelStrip(
-                            ctx, vm.gang, vm.channels, channelId,
-                            ChannelActions(
-                                onSelect = { channelId = it; searching = false; scope.launch { delay(1_000); vm.refreshChannels() } },
-                                onCreate = { name, adminsOnly -> vm.createChannel(name, adminsOnly) { channelId = it } },
-                                onRename = { ch, name -> vm.renameChannel(ch, name) }, onDelete = { vm.deleteChannel(it) }, onMute = { ch, on -> vm.muteChannel(ch, on) },
-                            ),
-                        )
-                    }
                     // A channel is a chat of its own with the gang's people in it.
                     val shown = if (channel != null) ctx.copy(group = channel.toGroup()) else ctx
-                    if (channelId == null || channel != null) key(shown.group.id) {
+                    val all = listOf<String?>(null) + vm.channels.map { it.id }
+                    if (channelId == null || channel != null) ChannelSwipe(all, channelId, ::pickChannel) { key(shown.group.id) {
                         ChatScreen(
                             shown, onOpenEvent = { m -> tab = tabForEvent(m.kind).ordinal; searching = false }, onClosed = onBack,
                             searching = searching, onSearchClosed = { searching = false },
                         )
-                    } else {
+                    } } else {
                         Loading()
                     }
                 }
                 GroupTab.Plans -> PlansTab(ctx, onMessage)
-                GroupTab.Map -> MapTab(ctx, onOpenSquad = { tab = GroupTab.Squad.ordinal }, onMessage = onMessage)
+                GroupTab.Photos -> PhotosTab(listOf(groupId) + vm.channels.map { it.id })
+                GroupTab.Map -> MapTab(ctx, vm.sharesGang, onOpenSquad = { tab = GroupTab.Squad.ordinal }, onMessage = onMessage)
                 GroupTab.Squad -> SquadTab(ctx, onTimetable, onMessage)
                 GroupTab.Study -> StudyTab(ctx)
+                GroupTab.Money -> ExpensesScreen(ctx, gngViewModel(key = "expenses-${ctx.group.id}") { ExpensesViewModel(it, ctx.group.id) }, titled = false) { tab = GroupTab.Chat.ordinal }
             }
           }
         }
@@ -407,7 +516,7 @@ private fun tabForEvent(kind: String): GroupTab = when (kind) {
     else -> GroupTab.Study
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/** An open gang or DM: its name on its colour, the tools behind the paper, and what's on the paper. */
 @Composable
 fun GroupScaffold(
     ctx: GroupContext?,
@@ -423,159 +532,97 @@ fun GroupScaffold(
     onCall: ((video: Boolean) -> Unit)? = null,
     onVerify: () -> Unit = {},
     onSearch: (() -> Unit)? = null,
+    /** The gang's channels. */
+    strip: (@Composable () -> Unit)? = null,
+    /** What the tools have to say. */
+    lines: Map<GroupTab, HubLine> = emptyMap(),
+    onHubOpened: () -> Unit = {},
+    startHub: Boolean = false,
     content: @Composable (GroupTab) -> Unit,
 ) {
     val dm = ctx?.isDm == true
     val snackbar = remember { SnackbarHostState() }
+    var hub by rememberSaveable { mutableStateOf(startHub) }
+    var muting by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     var inviting by remember { mutableStateOf(false) }
-    val context = LocalContext.current
+    val openPerson = LocalOpenPerson.current
+    val color = LocalChatColor.current
     if (inviting && ctx != null) InviteSheet(ctx.group, onDismiss = { inviting = false })
+    BackHandler(enabled = tab != GroupTab.Chat) { onTab(GroupTab.Chat) }
+    BackHandler(enabled = hub) { hub = false }
+    fun show(t: GroupTab) { hub = false; onTab(t) }
+    val waiting = ctx?.group?.dmStatus == "pending"
+    LaunchedEffect(hub, ctx != null) { if (hub && ctx != null) onHubOpened() }
+    fun tile(t: GroupTab, title: String, note: String) = lines[t].let { HubTile(it?.title ?: title, it?.note ?: note) { show(t) } }.takeUnless { waiting }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (ctx != null) {
-                        val openPerson = LocalOpenPerson.current
-                        var viewPhoto by remember { mutableStateOf(false) }
-                        if (viewPhoto) PhotoViewer(ctx.group.photoUrl, ctx.group.name, ctx.group.id, onDismiss = { viewPhoto = false })
-                        Row(
-                            Modifier.clip(MaterialTheme.shapes.medium)
-                                // A gang's name opens its settings; a DM's opens the other person's profile.
-                                .clickable { if (dm) ctx.other?.let { openPerson(it.id) } else onSettings() }
-                                .padding(vertical = 4.dp, horizontal = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val other = ctx.other
-                            if (dm) {
-                                Avatar(ctx.title, other?.avatarUrl, size = 40.dp, colorKey = other?.id ?: ctx.group.id)
-                            } else {
-                                // Tap the gang's photo to see it big.
-                                Box(Modifier.clip(CircleShape).clickable { viewPhoto = true }) {
-                                    GroupAvatar(ctx.group.icon, ctx.group.photoUrl, size = 40.dp, colorKey = ctx.group.id)
-                                }
-                            }
-                            Column(Modifier.padding(start = 12.dp)) {
-                                Text(ctx.title, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (mutedUntil != null) {
-                                        GngIcon(GngIcons.NotificationsOff, "Muted", size = 14.dp, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Spacer(Modifier.width(4.dp))
-                                    }
-                                    Text(
-                                        if (dm) "End-to-end encrypted" else "${ctx.members.size} members",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { GngIcon(GngIcons.ArrowBack, "Back") }
-                },
-                actions = {
-                    if (ctx != null && onCall != null) {
-                        IconButton(onClick = { onCall(false) }) { GngIcon(GngIcons.Call, "Voice call") }
-                        IconButton(onClick = { onCall(true) }) { GngIcon(GngIcons.Videocam, "Video call") }
-                    }
-                    if (ctx != null && !dm && onCall == null) {
-                        IconButton(onClick = { inviting = true }) { GngIcon(GngIcons.QrCode, "Invite") }
-                    }
-                    Box {
-                        IconButton(onClick = { menu = true }) { GngIcon(GngIcons.MoreVert, "More") }
-                        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (onSearch != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Search chat") },
-                                    leadingIcon = { GngIcon(GngIcons.Search, null) },
-                                    onClick = { menu = false; onSearch() },
-                                )
-                            }
-                            if (!dm) {
-                                DropdownMenuItem(
-                                    text = { Text("Group settings") },
-                                    leadingIcon = { GngIcon(GngIcons.Settings, null) },
-                                    onClick = { menu = false; onSettings() },
-                                )
-                                if (ctx != null && onCall != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Invite people") },
-                                        leadingIcon = { GngIcon(GngIcons.PersonAdd, null) },
-                                        onClick = {
-                                            menu = false
-                                            inviting = true
-                                        },
-                                    )
-                                }
-                            }
-                            if (mutedUntil != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Unmute") },
-                                    leadingIcon = { GngIcon(GngIcons.Notifications, null) },
-                                    onClick = { menu = false; onMute(null) },
-                                )
-                            } else {
-                                listOf("Mute for 8 hours" to Duration.ofHours(8), "Mute for a week" to Duration.ofDays(7), "Mute always" to Duration.ofDays(3650))
-                                    .forEach { (label, d) ->
-                                        DropdownMenuItem(
-                                            text = { Text(label) },
-                                            leadingIcon = { GngIcon(GngIcons.NotificationsOff, null) },
-                                            onClick = { menu = false; onMute(d) },
-                                        )
-                                    }
-                            }
-                            if (dm) {
-                                DropdownMenuItem(
-                                    text = { Text("Verify encryption") },
-                                    leadingIcon = { GngIcon(GngIcons.VerifiedUser, null) },
-                                    onClick = { menu = false; onVerify() },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("My classes") },
-                                leadingIcon = { GngIcon(GngIcons.CalendarMonth, null) },
-                                onClick = { menu = false; onTimetable() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (dm) "Delete chat" else "Leave gang") },
-                                leadingIcon = { GngIcon(if (dm) GngIcons.Delete else GngIcons.Logout, null) },
-                                onClick = { menu = false; confirmLeave = true },
-                            )
-                        }
-                    }
-                },
-            )
+    ChatFrame(
+        // From the card until the chat has loaded, so the name is there from the first frame.
+        title = ctx?.title ?: LocalStage.current?.spot?.name.orEmpty(),
+        subtitle = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (mutedUntil != null) {
+                    GngIcon(GngIcons.NotificationsOff, "Muted", size = 14.dp)
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (ctx != null) Text(if (dm) "End-to-end encrypted" else if (ctx.members.size == 1) "Just you" else "${ctx.members.size} people", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+            }
         },
-        bottomBar = {
-            if (!dm) NavigationBar {
-                GroupTab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = tab == t,
-                        onClick = { onTab(t) },
-                        icon = { GngIcon(if (tab == t) t.iconSelected else t.icon, null) },
-                        label = { Text(t.label) },
-                    )
+        // A gang's name opens its settings; a DM's opens the other person's profile.
+        onTitle = { if (dm) ctx?.other?.let { openPerson(it.id) } else if (ctx != null) onSettings() },
+        onBack = onBack,
+        actions = { if (ctx != null && onCall != null && !waiting) VeilButton(GngIcons.Call, "Voice call", color, { onCall(false) }) },
+        strip = if (tab == GroupTab.Chat) strip else ({ ToolStrip(toolName(tab, dm)) { onTab(GroupTab.Chat) } }),
+        hubOpen = hub, onHub = { hub = it },
+        hub = {
+            if (ctx != null) Hub(
+                listOfNotNull(
+                    tile(GroupTab.Plans, "Plans", if (dm) "Lunch, study, trips" else "And who's bored"),
+                    tile(GroupTab.Money, "Money", "Split expenses"),
+                    tile(GroupTab.Map, "Map", if (dm) "Where you both are" else "Who's where"),
+                    tile(GroupTab.Squad, "Free time", if (dm) "You two" else "Classes, birthdays"),
+                    tile(GroupTab.Study, "Notes", "And exams"),
+                    tile(GroupTab.Photos, "Photos", "Everything shared"),
+                ),
+            ) {
+                if (onSearch != null) HubButton(GngIcons.Search, "Search") { hub = false; onSearch() }
+                if (onCall != null && !waiting) HubButton(GngIcons.Videocam, "Video") { hub = false; onCall(true) }
+                HubButton(if (mutedUntil != null) GngIcons.Notifications else GngIcons.NotificationsOff, if (mutedUntil != null) "Unmute" else "Mute") { if (mutedUntil != null) onMute(null) else muting = true }
+                Box(Modifier.weight(1f)) {
+                    Row { HubButton(GngIcons.MoreHoriz, "More") { menu = true } }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        @Composable
+                        fun entry(icon: Int, label: String, then: () -> Unit) = DropdownMenuItem(text = { Text(label) }, leadingIcon = { GngIcon(icon, null) }, onClick = { menu = false; then() })
+                        if (!dm) {
+                            entry(GngIcons.PersonAdd, "Invite people") { inviting = true }
+                            entry(GngIcons.Settings, "Gang settings", onSettings)
+                        } else entry(GngIcons.VerifiedUser, "Verify encryption", onVerify)
+                        entry(GngIcons.CalendarMonth, "My classes", onTimetable)
+                        entry(if (dm) GngIcons.Delete else GngIcons.Logout, if (dm) "Delete chat" else "Leave gang") { confirmLeave = true }
+                    }
+                    DropdownMenu(expanded = muting, onDismissRequest = { muting = false }) {
+                        listOf("Mute for 8 hours" to Duration.ofHours(8), "Mute for a week" to Duration.ofDays(7), "Mute always" to Duration.ofDays(3650)).forEach { (label, d) ->
+                            DropdownMenuItem(text = { Text(label) }, leadingIcon = { GngIcon(GngIcons.NotificationsOff, null) }, onClick = { muting = false; onMute(d) })
+                        }
+                    }
                 }
             }
         },
-    ) { padding ->
+    ) {
         CompositionLocalProvider(LocalSnackbar provides snackbar) {
-            Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+            Box(Modifier.fillMaxSize()) {
                 when {
                     ctx == null && error != null ->
                         EmptyState(GngIcons.WifiOff, "Couldn't load the gang", error, Modifier.align(Alignment.Center))
                     ctx == null -> Loading()
                     else -> AnimatedContent(
                         targetState = tab,
-                        transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) },
+                        transitionSpec = { fadeIn(tween(220, delayMillis = 60)) + slideInVertically(Motion.travel()) { it / 12 } togetherWith fadeOut(tween(120)) },
                         label = "tab",
                     ) { current -> content(current) }
                 }
+                SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 76.dp))
             }
         }
     }

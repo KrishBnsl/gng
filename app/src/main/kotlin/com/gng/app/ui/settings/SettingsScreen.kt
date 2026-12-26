@@ -166,7 +166,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
             scope.launch {
                 // Stop sharing before logging out so nobody sees a stale spot,
                 // stop pushes to this phone, and forget the decrypted message cache.
-                runCatching { c.checkIn.setMode(SharingMode.Off) }
+                runCatching { c.settings.clearDmSpots(); c.checkIn.setMode(SharingMode.Off) }
                 runCatching { c.push.unregister() }
                 c.cache.wipe()
                 c.today.forget()

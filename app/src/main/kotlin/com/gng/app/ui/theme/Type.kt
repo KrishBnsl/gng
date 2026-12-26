@@ -11,15 +11,22 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.gng.app.R
 
-/** Plus Jakarta Sans (OFL), one variable font file covering every weight we use. */
+/** Bricolage Grotesque (OFL): names and headings. Its letters get tighter as they get bigger. */
+@OptIn(ExperimentalTextApi::class)
+val NameFont = FontFamily(
+    listOf(600, 700, 800).map { w ->
+        Font(
+            resId = R.font.bricolage_grotesque, weight = FontWeight(w),
+            variationSettings = FontVariation.Settings(FontVariation.weight(w), FontVariation.Setting("opsz", 32f), FontVariation.width(100f)),
+        )
+    },
+)
+
+/** Geist (OFL): everything you read. */
 @OptIn(ExperimentalTextApi::class)
 val GngFont = FontFamily(
-    listOf(300, 400, 500, 600, 700, 800).map { w ->
-        Font(
-            resId = R.font.plus_jakarta_sans,
-            weight = FontWeight(w),
-            variationSettings = FontVariation.Settings(FontVariation.weight(w)),
-        )
+    listOf(400, 500, 600, 700).map { w ->
+        Font(resId = R.font.geist, weight = FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
     },
 )
 
@@ -31,25 +38,20 @@ private fun style(size: Int, line: Int, weight: Int, tracking: Float = 0f, famil
     letterSpacing = tracking.em,
 )
 
-/**
- * The Material 3 type scale. Headings and titles are set in Plus Jakarta Sans (our look); body text and
- * labels use the phone's own font (Google Sans / Roboto on most phones), which reads best at chat sizes
- * and matches the rest of Material You.
- */
 val GngTypography = Typography(
-    displayLarge = style(57, 64, 800, -0.02f),
-    displayMedium = style(45, 52, 800, -0.015f),
-    displaySmall = style(36, 44, 700, -0.01f),
-    headlineLarge = style(32, 40, 700, -0.01f),
-    headlineMedium = style(28, 36, 700, -0.005f),
-    headlineSmall = style(24, 32, 700),
-    titleLarge = style(22, 28, 700),
-    titleMedium = style(16, 24, 600, 0.005f),
-    titleSmall = style(14, 20, 600, 0.005f),
-    bodyLarge = style(16, 24, 400, 0.005f, FontFamily.Default),
-    bodyMedium = style(14, 20, 400, 0.015f, FontFamily.Default),
-    bodySmall = style(12, 16, 400, 0.025f, FontFamily.Default),
-    labelLarge = style(14, 20, 500, 0.006f, FontFamily.Default),
-    labelMedium = style(12, 16, 500, 0.03f, FontFamily.Default),
-    labelSmall = style(11, 16, 500, 0.04f, FontFamily.Default),
+    displayLarge = style(57, 60, 800, -0.04f, NameFont),
+    displayMedium = style(45, 48, 800, -0.04f, NameFont),
+    displaySmall = style(36, 40, 800, -0.035f, NameFont),
+    headlineLarge = style(32, 36, 800, -0.03f, NameFont),
+    headlineMedium = style(28, 32, 800, -0.03f, NameFont),
+    headlineSmall = style(24, 28, 800, -0.025f, NameFont),
+    titleLarge = style(22, 26, 800, -0.02f, NameFont),
+    titleMedium = style(17, 23, 600, -0.005f),
+    titleSmall = style(15, 20, 600),
+    bodyLarge = style(16, 23, 400),
+    bodyMedium = style(15, 21, 400),
+    bodySmall = style(13, 18, 400),
+    labelLarge = style(15, 20, 600),
+    labelMedium = style(13, 17, 500),
+    labelSmall = style(12, 16, 500),
 )

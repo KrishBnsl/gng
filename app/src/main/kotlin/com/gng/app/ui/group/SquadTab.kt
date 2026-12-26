@@ -240,6 +240,18 @@ fun SquadContent(
                         }
                     }
                 }
+                // Everyone who added their classes, today.
+                val free = remember(classes, nowIst.toLocalTime().minute) { HubLines.freeWindows(classes.values, nowIst) }
+                if (classes.size > 1) {
+                    SectionHeader("Free together today")
+                    Card(colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer), shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(horizontal = 18.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (free.isEmpty()) Text("Not at the same time any more", style = MaterialTheme.typography.titleMedium)
+                            free.take(3).forEach { Text("${if (it.start <= nowIst.toLocalTime()) "Now" else it.start.hhmm()} to ${it.end.hhmm()}", style = MaterialTheme.typography.titleMedium) }
+                            if (classes.size < ctx.members.size) Text("${classes.size} of ${ctx.members.size} have added their classes", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        }
+                    }
+                }
                 SectionHeader("Your location")
                 Card(
                     colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
@@ -284,7 +296,7 @@ fun SquadContent(
                         }
                     }
                 }
-                SectionHeader("The gang")
+                SectionHeader(if (ctx.isDm) "You two" else "The gang")
             }
             items(ctx.members.values.sortedBy { it.displayName.lowercase() }, key = { it.id }) { p ->
                 MemberRow(

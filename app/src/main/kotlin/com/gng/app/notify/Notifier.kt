@@ -182,6 +182,42 @@ class Notifier(private val context: Context) {
         updateSummary(totalUnread, unreadChats)
     }
 
+    /** Something in a hidden chat that may be noticed: not where, who or what. Opens gng, not the chat. */
+    @SuppressLint("MissingPermission")
+    fun showNameless(text: String = "New message") {
+        if (!canPost()) return
+        val now = System.currentTimeMillis()
+        val alert = now - lastAlert > ALERT_GAP_MS
+        if (alert) lastAlert = now
+        manager.notify(
+            NAMELESS_ID,
+            NotificationCompat.Builder(context, CH_MESSAGES)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("gng")
+                .setContentText(text)
+                .setSilent(!alert)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        context, NAMELESS_ID, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    ),
+                )
+                .build(),
+        )
+    }
+
+    fun clearNameless() = manager.cancel(NAMELESS_ID)
+
+    /** A chat that was just hidden: nothing about it stays in the notifications, the launcher or the share sheet. */
+    fun forget(groupIds: List<String>) {
+        groupIds.forEach(::clearConversation)
+        runCatching { androidx.core.content.pm.ShortcutManagerCompat.removeLongLivedShortcuts(context, groupIds) }
+        runCatching { androidx.core.content.pm.ShortcutManagerCompat.removeDynamicShortcuts(context, groupIds) }
+    }
+
     /** Adds what you just replied from the notification, so the thread looks right. */
     fun appendMyReply(groupId: String, title: String, isDm: Boolean, myName: String, text: String) =
         showMessage(groupId, title, isDm, myName, text, 0, myName, counts = false, quiet = true)
@@ -417,6 +453,7 @@ class Notifier(private val context: Context) {
         const val CH_MISSED = "missed_calls"
         const val CH_REMINDERS = "reminders"
         private const val UPDATE_ID = 2
+        private const val NAMELESS_ID = 3
         private const val GROUP = "gng-messages"
         private const val SUMMARY_ID = 1
         private const val MAX_LINES = 8

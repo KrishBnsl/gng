@@ -22,6 +22,7 @@ import com.gng.core.LatLng
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -58,7 +59,9 @@ class CheckIn(
         val state = settings.currentSharing()
         val mode = state.effective()
         if (mode != state.mode) settings.setSharing(mode) // live timer ran out
-        if (mode == SharingMode.Off) return Result.SharingOff
+        // Invisible to the gangs, but one person (or two) may still see it.
+        val forDms = mode == SharingMode.Off && settings.dmSpots.first().isNotEmpty()
+        if (mode == SharingMode.Off && !forDms) return Result.SharingOff
         if (!hasPermission()) return Result.NoPermission
         val here = currentLatLng() ?: return Result.NoFix
 
@@ -66,10 +69,12 @@ class CheckIn(
             CampusZone(it.id, it.name, it.icon, LatLng(it.lat, it.lng), it.radiusM)
         }
         val zone = Geo.resolveZone(here, zones)
+        // Only mentioned once it's been used, for servers from before it.
+        val dmOnly = forDms.takeIf { it || settings.dmSpotsUsed() }
         if (mode == SharingMode.Live) {
-            locations.upload("live", zone?.id, here.lat, here.lng, state.liveUntil)
+            locations.upload("live", zone?.id, here.lat, here.lng, state.liveUntil, dmOnly)
         } else {
-            locations.upload("zone", zone?.id, null, null, null)
+            locations.upload("zone", zone?.id, null, null, null, dmOnly)
         }
         return Result.Shared(zone?.name)
     }
@@ -77,13 +82,20 @@ class CheckIn(
     suspend fun setMode(mode: SharingMode, liveFor: java.time.Duration? = null) {
         val until = liveFor?.let { Instant.now().plus(it) }
         settings.setSharing(mode, until)
-        if (mode == SharingMode.Off) {
-            locations.goDark()
+        if (mode == SharingMode.Off && settings.dmSpots.first().isEmpty()) {
+            locations.goDark(false.takeIf { settings.dmSpotsUsed() })
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
         } else {
             schedule(context)
             run()
         }
+    }
+
+    /** Your spot for the one person in this DM, whatever the gangs see. The server hears it first, so off is really off. */
+    suspend fun shareInDm(dmId: String, myId: String, on: Boolean) {
+        locations.shareSpot(dmId, myId, on)
+        settings.setDmSpot(dmId, on)
+        setMode(settings.currentSharing().mode, settings.currentSharing().liveUntil?.let { java.time.Duration.between(Instant.now(), it) }?.takeIf { !it.isNegative })
     }
 
     companion object {

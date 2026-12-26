@@ -42,7 +42,8 @@ private suspend fun targets(c: AppContainer): List<Target> {
     val all = c.chat.cachedConversations() ?: runCatching { c.chat.conversations() }.getOrDefault(emptyList())
     val me = c.auth.userId
     val names = all.associate { it.id to it.name }
-    return all.filterNot { it.isDm && it.dmStatus == "pending" }.filter { chat ->
+    val hidden = if (c.hidden.unlocked.value) emptySet() else c.hidden.load().ids
+    return all.filterNot { it.isDm && it.dmStatus == "pending" || (it.parentId ?: it.id) in hidden }.filter { chat ->
         chat.messagePermission == GroupPermission.EVERYONE ||
             c.chat.cachedMembers(chat.parentId ?: chat.id).orEmpty().any { it.userId == me && it.role == GroupRole.ADMIN }
     }.map { chat ->

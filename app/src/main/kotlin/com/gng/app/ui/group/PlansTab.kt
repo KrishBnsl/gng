@@ -196,7 +196,7 @@ fun PlansTab(ctx: GroupContext, onMessage: (String) -> Unit = {}) {
     )
 
     newPlan?.let { kind ->
-        NewPlanSheet(kind, ctx.group.id, onDismiss = { newPlan = null }) { plan -> vm.create(plan) { newPlan = null } }
+        NewPlanSheet(kind, ctx.group.id, dm = ctx.isDm, onDismiss = { newPlan = null }) { plan -> vm.create(plan) { newPlan = null } }
     }
     if (logLunch) {
         LunchSheet(onDismiss = { logLunch = false }) { dish, place, icon ->
@@ -234,7 +234,7 @@ fun PlansContent(
                 PlanKind.entries.forEach { k -> QuickTile(k, onClick = { onNewPlan(k) }) }
             }
             Spacer(Modifier.height(16.dp))
-            BoredCard(bored, ctx, onBored, onNotBored, onMessage)
+            if (!ctx.isDm) BoredCard(bored, ctx, onBored, onNotBored, onMessage)
             if (expenses != null) {
                 Spacer(Modifier.height(16.dp))
                 ExpensesCard(expenses, ctx.me.id, onExpenses)
@@ -451,7 +451,7 @@ private fun PlanCard(p: Plan, rsvps: List<Rsvp>, ctx: GroupContext, onRsvp: (Str
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, onCreate: (NewPlan) -> Unit) {
+fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, dm: Boolean = false, onCreate: (NewPlan) -> Unit) {
     val now = ZonedDateTime.now(IST)
     var title by remember {
         mutableStateOf(
@@ -523,7 +523,7 @@ fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, onCreat
                 onCreate(NewPlan(groupId, kind.db, title.trim(), place.trim().ifBlank { null }, startsAt.toString(), note.trim().ifBlank { null }))
             },
             modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text("Send it to the gang") }
+        ) { Text(if (dm) "Send it" else "Send it to the gang") }
     }
     if (pickTime) GngTimePickerDialog(time, onDismiss = { pickTime = false }) { time = it; pickTime = false }
 }

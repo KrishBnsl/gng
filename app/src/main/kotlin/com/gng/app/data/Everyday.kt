@@ -99,6 +99,9 @@ data class TodayData(
     fun toMark(now: LocalDateTime): TimetableSlot? =
         todays(now).firstOrNull { !it.startTime.isAfter(now.toLocalTime()) && statusOf(now.toLocalDate(), it) == null }
 
+    /** Without the plans of hidden chats. */
+    fun without(hidden: Set<String>): TodayData = if (hidden.isEmpty()) this else copy(plans = plans.filterNot { it.groupId in hidden })
+
     fun nextPlan(now: Instant): Plan? {
         val today = now.atZone(IST).toLocalDate()
         return plans.filter { it.startsInstant.isAfter(now.minusSeconds(1800)) && it.startsInstant.atZone(IST).toLocalDate() == today }
@@ -284,6 +287,9 @@ class ExpensesRepository(private val client: SupabaseClient) {
             filter { eq("group_id", groupId) }
             order("created_at", Order.DESCENDING)
         }.decodeList()
+
+    /** Every chat's (the server only gives out those I'm in). */
+    suspend fun everything(): List<Expense> = client.from("expenses").select(Columns.raw("*, expense_shares(user_id, amount)")).decodeList()
 
     suspend fun add(groupId: String, title: String, amount: Int, paidBy: String, shares: Map<String, Int>, payment: Boolean = false) {
         client.postgrest.rpc("add_expense", buildJsonObject {

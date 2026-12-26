@@ -13,6 +13,7 @@ import com.gng.app.container
 import com.gng.app.data.CallRow
 import com.gng.app.update.AutoUpdate
 import com.gng.app.data.ChatMessage
+import com.gng.app.data.Hush
 import com.gng.app.data.MessageRow
 import com.gng.app.data.Payload
 import com.gng.app.data.ReactionRow
@@ -100,6 +101,7 @@ class Inbox(private val c: AppContainer) {
             val taggedMe = m.payload.mentions(me) || data["mentions"]?.split(',')?.contains(me) == true
             // Muted chats stay quiet, unless someone tags you. (The server already skips them; this covers old servers.)
             if (conversation?.isMuted == true && !taggedMe) return
+            if (hushed(groupId)) return
             val members = c.chat.cachedMembers(groupId).orEmpty().associate { it.userId to it.profiles }
             val senderName = data["sender_name"] ?: m.userId?.let { uid ->
                 members[uid]?.displayName ?: runCatching { c.profiles.get(uid)?.displayName }.getOrNull()
@@ -151,6 +153,13 @@ class Inbox(private val c: AppContainer) {
         }
     }
 
+    /** True for a hidden chat, after saying as much as may be said about it. */
+    private suspend fun hushed(groupId: String, say: String? = "New message"): Boolean = when (c.hidden.hush(groupId)) {
+        Hush.None -> false
+        Hush.Nameless -> true.also { say?.let(c.notifier::showNameless) }
+        Hush.Silent -> true
+    }
+
     /** Decrypts the message carried in the push itself, if it fit. */
     private suspend fun fromPush(data: Map<String, String>, groupId: String, messageId: Long, me: String): ChatMessage? {
         val kind = data["kind"] ?: return null
@@ -174,6 +183,7 @@ class Inbox(private val c: AppContainer) {
         if (reactor == me || (openConversation == groupId && c.foreground) || !c.settings.push.first()) return
         val row = ReactionRow(messageId, reactor, groupId, data["epoch"]?.toIntOrNull(), data["ciphertext"])
         val emoji = c.chat.openReaction(row, me) ?: return
+        if (hushed(groupId, say = null)) return
         val members = c.chat.cachedMembers(groupId).orEmpty().associate { it.userId to it.profiles }
         val name = data["sender_name"] ?: members[reactor]?.displayName ?: "Someone"
         val isDm = data["group_kind"] == "dm"
@@ -198,7 +208,7 @@ class Inbox(private val c: AppContainer) {
         if (data["missed"] != "true" || answeredHere) return
         val me = c.auth.awaitUserId() ?: return
         val groupId = data["group_id"] ?: return
-        if (data["started_by"] == me || !c.settings.push.first()) return
+        if (data["started_by"] == me || !c.settings.push.first() || hushed(groupId, "Missed call")) return
         val isDm = data["group_kind"] != "gang"
         val caller = data["sender_name"] ?: "Someone"
         c.notifier.showMissedCall(groupId, callId, caller, if (isDm) null else data["group_name"], data["video"] == "true")
@@ -209,7 +219,7 @@ class Inbox(private val c: AppContainer) {
         val groupId = data["group_id"] ?: return
         val refId = data["ref_id"] ?: return
         val title = data["title"] ?: return
-        if (c.auth.awaitUserId() == null || !c.settings.push.first() || !c.settings.reminders.first()) return
+        if (c.auth.awaitUserId() == null || !c.settings.push.first() || !c.settings.reminders.first() || hushed(groupId, "Reminder")) return
         val type = data["event_type"].orEmpty()
         val reminder = if (data["reminder"] == "plan") {
             val at = data["at"]?.let { runCatching { parseInstant(it) }.getOrNull() } ?: return
@@ -226,7 +236,7 @@ class Inbox(private val c: AppContainer) {
         val who = data["user_id"] ?: return
         val until = data["free_until"]?.let { runCatching { parseInstant(it) }.getOrNull() } ?: return
         val me = c.auth.awaitUserId() ?: return
-        if (who == me || until.isBefore(Instant.now()) || !c.settings.push.first()) return
+        if (who == me || until.isBefore(Instant.now()) || !c.settings.push.first() || hushed(groupId)) return
         val members = c.chat.cachedMembers(groupId).orEmpty().associate { it.userId to it.profiles }
         val name = data["sender_name"] ?: members[who]?.displayName ?: "Someone"
         c.notifier.showMessage(
@@ -239,7 +249,7 @@ class Inbox(private val c: AppContainer) {
     suspend fun onSettle(data: Map<String, String>) {
         val groupId = data["group_id"] ?: return
         val amount = data["amount"] ?: return
-        if (c.auth.awaitUserId() == null || !c.settings.push.first() || !c.settings.reminders.first()) return
+        if (c.auth.awaitUserId() == null || !c.settings.push.first() || !c.settings.reminders.first() || hushed(groupId, say = null)) return
         c.notifier.showReminder(groupId, "settle:$groupId", "Settle up?", "You owe $amount", data["group_name"])
     }
 
@@ -253,6 +263,15 @@ class Inbox(private val c: AppContainer) {
     suspend fun onCall(call: CallRow, callerName: String? = null, groupName: String? = null, isDm: Boolean? = null) {
         val me = c.auth.awaitUserId() ?: return
         if (call.startedBy == me || call.endedAt != null) return
+        val hush = c.hidden.hush(call.groupId)
+        // Rings for them, not here: a ringing phone with a name on it isn't hidden.
+        if (hush == Hush.Silent && !c.hidden.unlocked.value) return
+        if (hush == Hush.Nameless && !c.hidden.unlocked.value) {
+            if (!c.calls.ring(call, "gng", "Someone on gng", isDm = true)) return
+            if (c.foreground) c.appContext.startActivity(CallActivity.intent(c.appContext, call.id, CallActivity.ACTION_SHOW))
+            else c.notifier.showIncomingCall(call.id, "Someone on gng", "Someone on gng", call.video)
+            return
+        }
         val conversation = if (isDm == null || (!isDm && groupName == null)) {
             (c.chat.cachedConversations() ?: runCatching { c.chat.conversations() }.getOrNull())?.firstOrNull { it.id == call.groupId }
         } else {
@@ -334,7 +353,7 @@ class NotificationActions : BroadcastReceiver() {
                     MARK_READ -> {
                         val groupId = intent.getStringExtra(EXTRA_GROUP) ?: return@launch
                         val lastId = intent.getLongExtra(EXTRA_LAST_ID, 0)
-                        runCatching { c.chat.markSeen(groupId, lastId, if (c.settings.readReceipts.first()) lastId else null) }
+                        runCatching { c.chat.markRead(groupId, lastId, c.settings.readReceipts.first()) }
                         c.notifier.clearConversation(groupId)
                     }
                     DECLINE_CALL -> intent.getStringExtra(EXTRA_CALL)?.let { c.calls.decline(it) }
@@ -354,7 +373,7 @@ class NotificationActions : BroadcastReceiver() {
         val lastId = intent.getLongExtra(EXTRA_LAST_ID, 0)
         val draft = c.chat.draft(groupId, me, Payload("text", text = text))
         runCatching { c.chat.send(draft, me) }
-        runCatching { c.chat.markSeen(groupId, lastId, if (c.settings.readReceipts.first()) lastId else null) }
+        runCatching { c.chat.markRead(groupId, lastId, c.settings.readReceipts.first()) }
         val conversation = c.chat.cachedConversations()?.firstOrNull { it.id == groupId }
         val myName = c.chat.cachedMembers(groupId)?.firstOrNull { it.userId == me }?.profiles?.displayName ?: "You"
         val title = conversation?.let { if (it.isDm) "Direct message" else it.name } ?: "gng"

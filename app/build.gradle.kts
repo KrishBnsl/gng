@@ -133,6 +133,9 @@ dependencies {
     implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.effect)
     implementation(libs.coil.network.okhttp)
+    // The camera inside gng.
+    implementation(libs.androidx.camera.camera2)
+    implementation(libs.androidx.camera.view)
     // Any emoji as a reaction.
     implementation(libs.androidx.emoji.picker)
     // Cutting the subject out of a photo for stickers (model comes via Google Play services).

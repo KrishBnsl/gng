@@ -1,5 +1,11 @@
 package com.gng.app.ui.chat
 
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import com.gng.app.ui.theme.LocalChatColor
+import com.gng.app.ui.theme.readableOn
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.LinkAnnotation
@@ -12,7 +18,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -132,7 +137,12 @@ fun MessageBubble(
     /** If this message is a view-once photo. */
     once: OnceState? = null,
     onOpenOnce: () -> Unit = {},
+    /** Tapped, and there was nothing in it to open. */
+    onTap: () -> Unit = {},
+    /** Another message is being reacted to. */
+    faded: Boolean = false,
 ) {
+    val shade by animateFloatAsState(if (faded) 0.22f else 1f, label = "shade")
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     val openPerson = LocalOpenPerson.current
@@ -148,24 +158,27 @@ fun MessageBubble(
     Box(
         Modifier
             .fillMaxWidth()
+            .graphicsLayer { alpha = shade }
             .background(scheme.primary.copy(alpha = 0.10f * flash), RoundedCornerShape(12.dp))
             // Swipe right to reply, like Telegram.
-            .pointerInput(m.id) {
-                detectHorizontalDragGestures(
-                    onDragEnd = {
-                        if (swipe.value > maxSwipe * 0.7f) onReply()
-                        scope.launch { swipe.animateTo(0f) }
-                    },
-                    onDragCancel = { scope.launch { swipe.animateTo(0f) } },
-                    onHorizontalDrag = { change, amount ->
-                        change.consume()
-                        val before = swipe.value
-                        val after = (before + amount).coerceIn(0f, maxSwipe)
+            .pointerInput(m.id, mine) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // Only on the message's own side, and only to the right: anything else changes channel.
+                    if (if (mine) down.position.x < size.width * 0.35f else down.position.x > size.width * 0.75f) return@awaitEachGesture
+                    var pulled = 0f
+                    val start = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over -> if (over > 0) { change.consume(); pulled = over } } ?: return@awaitEachGesture
+                    fun pull(to: Float) {
+                        val before = pulled
+                        pulled = to.coerceIn(0f, maxSwipe)
                         // A tick when you've pulled far enough to reply.
-                        if (before <= maxSwipe * 0.7f && after > maxSwipe * 0.7f) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        scope.launch { swipe.snapTo(after) }
-                    },
-                )
+                        if (before <= maxSwipe * 0.7f && pulled > maxSwipe * 0.7f) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        scope.launch { swipe.snapTo(pulled) }
+                    }
+                    val done = horizontalDrag(start.id) { change -> pull(pulled + change.positionChange().x); change.consume() }
+                    if (done && pulled > maxSwipe * 0.7f) onReply()
+                    scope.launch { swipe.animateTo(0f) }
+                }
             },
     ) {
         if (swipe.value > 8f) {
@@ -207,6 +220,7 @@ fun MessageBubble(
                                 m.payload.t == "sticker" -> m.payload.media?.let(onOpenSticker)
                                 m.payload.video != null -> m.payload.media?.let(onOpenVideo)
                                 m.payload.t == "file" && m.payload.voice == null -> m.payload.media?.let(onOpenFile)
+                                !m.isPending && !m.payload.isDeleted && m.payload.voice == null -> onTap()
                             }
                         },
                         onDoubleClick = onDoubleTap,
@@ -215,7 +229,10 @@ fun MessageBubble(
                             onLongPress()
                         },
                     )
-                    BubbleBody(m, ctx, mine, run, media, clicks, onQuoteTap, poll, onLongPress, once)
+                    // Yours are the chat's own colour.
+                    val chat = LocalChatColor.current
+                    val own = remember(scheme, chat, mine) { if (mine) scheme.copy(primary = chat.color, onPrimary = chat.ink) else scheme }
+                    MaterialTheme(own) { BubbleBody(m, ctx, mine, run, media, clicks, onQuoteTap, poll, onLongPress, once) }
                     if (reactions.isNotEmpty()) {
                         TapbackBadge(
                             reactions, ctx.me.id,
@@ -315,15 +332,21 @@ private fun BubbleBody(
         return
     }
 
-    val big = 20.dp
-    val tight = 6.dp
+    // Just emoji: big, with nothing around it.
+    val emoji = if (p.t == "text" && p.replyTo == null && p.forwarded != true && p.poll == null && p.link == null && once == null) emojiOnlyCount(p.text.orEmpty()) else 0
+    if (emoji in 1..6) {
+        Text(p.text.orEmpty().trim(), fontSize = (if (emoji <= 3) 46 else 34).sp, lineHeight = (if (emoji <= 3) 56 else 44).sp, modifier = modifier.alpha(pendingAlpha).padding(horizontal = 2.dp))
+        return
+    }
+
+    val big = 23.dp
+    val tight = 8.dp
     val shape = if (mine) {
         RoundedCornerShape(big, if (run.first) big else tight, tight, big)
     } else {
         RoundedCornerShape(if (run.first) big else tight, big, big, tight)
     }
     val taggedMe = !mine && p.mentions(ctx.me.id)
-    // Material You, the way Google Messages does it: yours in your theme's primary colour, theirs neutral.
     Surface(
         color = if (mine) scheme.primary else scheme.surfaceContainerHigh,
         contentColor = if (mine) scheme.onPrimary else scheme.onSurface,
@@ -374,8 +397,8 @@ private fun BubbleBody(
             if (text != null) {
                 Text(
                     withMentions(text, p.mentions, ctx, mine, everyone = p.all == true),
-                    style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 22.sp),
-                    modifier = Modifier.longPressOverLinks(onLongPress).padding(horizontal = 14.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.longPressOverLinks(onLongPress).padding(horizontal = 16.dp, vertical = 10.dp),
                 )
             }
         }
@@ -636,9 +659,7 @@ fun prettySize(bytes: Long): String = when {
 }
 
 /** A person's colour for their name above their messages, or a plain grey if it wouldn't be readable here. */
-private fun nameColor(color: Color, background: Color, fallback: Color): Color =
-    if (androidx.core.graphics.ColorUtils.calculateContrast(color.copy(alpha = 1f).toArgb(), background.copy(alpha = 1f).toArgb()) >= 3.0) color
-    else fallback
+private fun nameColor(color: Color, background: Color, fallback: Color): Color = lerp(color.readableOn(background), fallback, 0.25f).readableOn(background)
 
 /** Web links in a message: http(s)://… or www.… */
 private val LINK = LinkPreviews.LINK
