@@ -74,6 +74,9 @@
 .channels { border: 0; margin: 0 16px 8px; padding: 4px; gap: 4px; border-radius: 99px; background: color-mix(in srgb, var(--gi) 11%, transparent); touch-action: pan-x; }
 .channel { flex: 1 0 auto; justify-content: center; min-height: 38px; padding: 0 16px; border-radius: 99px; color: inherit !important; font-size: 15px; } .channel[aria-current="page"] { background: var(--gi); color: var(--g) !important; } .channel .badge { background: var(--gi); color: var(--g); } .channel .badge.quiet { background: color-mix(in srgb, var(--gi) 16%, transparent); color: inherit; }
 .channels .icon-button { width: 38px; height: 38px; border-radius: 50%; background: none; }
+/* A tab being dragged to another place, and the others making room. */
+.channel { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } .channels.moving { position: relative; } .channels.moving .channel { cursor: grabbing; transition: translate 0.2s var(--out); }
+.channels.moving .channel.held { z-index: 1; transition: none; box-shadow: 0 4px 14px rgb(0 0 0 / 0.28); } .channels.moving .channel.held:not([aria-current]) { background: color-mix(in srgb, var(--gi) 20%, var(--g)) !important; }
 .hub { display: grid; grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows 0.42s var(--out), visibility 0.42s; } .hub.shown { grid-template-rows: 1fr; visibility: visible; } .hub > div { overflow: hidden; }
 .hub .tile-grid { padding: 2px 16px 12px; grid-template-columns: repeat(3, 1fr); } .hub .tile-button { background: color-mix(in srgb, var(--gi) 11%, transparent); } .hub .tile-button small { color: inherit; }
 .paper { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); border-radius: 36px 36px 0 0; overflow: clip; position: relative; }

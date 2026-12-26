@@ -178,6 +178,8 @@ class App {
     Object.assign(this, { be, profile, isDemo, settings });
     this.convs = [];
     this.channelOrder = new Map();
+    this.tabsKey = `gng:tabs:${isDemo ? "demo" : be.me}`; // the order I dragged channels into, on this computer
+    this.tabOrder = JSON.parse(localStorage.getItem(this.tabsKey) ?? "{}");
     this.people = new Map([[profile.id, profile]]);
     this.pinnedKey = `gng:pinned:${isDemo ? "demo" : be.me}`; // chats kept at the top, on this computer
     this.pinned = new Set(JSON.parse(localStorage.getItem(this.pinnedKey) ?? "[]"));
@@ -402,7 +404,12 @@ class App {
   /** Opens a chat and then does something in it. */
   openWith(id, then) { if (this.chat?.id === id) return then(this.chat); this.then = then; this.open(id); }
   /** The gang and its channels, in the order of the tabs. */
-  siblings(v) { const gang = this.gangOf(v); return [gang, ...this.channelsOf(gang.id)]; }
+  siblings(v) {
+    const gang = this.gangOf(v), mine = this.tabOrder[gang.id] ?? [], at = (x) => { const i = mine.indexOf(x.id); return i < 0 ? mine.length : i; };
+    return [gang, ...this.channelsOf(gang.id)].sort((a, b) => at(a) - at(b));
+  }
+  /** The tabs the way I put them. A channel made later goes to the end. */
+  orderTabs(gangId, ids) { this.tabOrder[gangId] = ids; localStorage.setItem(this.tabsKey, JSON.stringify(this.tabOrder)); }
   /** Chats I can send to, newest first. Where only admins may write, I have to be one. */
   async writable() {
     const ok = await Promise.all(this.convs.map(async (v) => this.shows(v) && !(v.kind === "dm" && v.dm_status === "pending") && (v.message_permission !== "admins" || (await this.be.members(v.id)).some((x) => x.user_id === this.be.me && x.role === "admin"))));

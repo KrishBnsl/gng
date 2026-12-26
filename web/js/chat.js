@@ -3,7 +3,7 @@ import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, ic
 import * as f from "./format.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
-import { gestures, hubTiles } from "./tide.js";
+import { arrange, gestures, hubTiles } from "./tide.js";
 import { viewPhoto } from "./viewer.js";
 import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
@@ -60,6 +60,7 @@ export class Chat {
         this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub);
     this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
     gestures(this, top, this.scroller);
+    arrange(this.strip, (ids) => this.app.orderTabs(this.app.gangOf(this.conv).id, ids), () => this.renderChannels());
     this.el.addEventListener("dragover", (e) => { e.preventDefault(); this.el.classList.add("dropping"); });
     this.el.addEventListener("dragleave", (e) => { if (!this.el.contains(e.relatedTarget)) this.el.classList.remove("dropping"); });
     this.el.addEventListener("drop", (e) => {
@@ -161,12 +162,12 @@ export class Chat {
 
   /** The gang's chat and its channels, side by side. Redrawn with the chat list, for what's unread. */
   renderChannels() {
-    if (this.conv.kind === "dm") return;
-    const gang = this.app.gangOf(this.conv), channels = this.app.channelsOf(gang.id);
-    this.strip.hidden = !channels.length;
-    keepChildren(this.strip, [...[gang, ...channels].map((v) => {
+    if (this.conv.kind === "dm" || this.strip.moving) return; // it's drawn again when the tab is let go
+    const gang = this.app.gangOf(this.conv), tabs = this.app.siblings(this.conv);
+    this.strip.hidden = tabs.length < 2;
+    keepChildren(this.strip, [...tabs.map((v) => {
       const name = v === gang ? "General" : this.app.convName(v), unread = v.id === this.id || !v.unread_count ? "" : v.unread_mentions ? "@" : v.unread_count > 99 ? "99+" : String(v.unread_count), quiet = this.app.isMuted(v);
-      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
+      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, draggable: false, ariaKeyShortcuts: "Shift+ArrowLeft Shift+ArrowRight", ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
         h("span", name), unread && h("b.badge", { class: quiet ? "quiet" : "" }, unread)) };
     }), ...(this.canMake ? [{ key: "new", sig: "", build: () => iconButton("add", "New channel", () => this.app.channelSheet(this)) }] : [])]);
     if (!this.stripShown && this.strip.isConnected) { this.stripShown = true; this.strip.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" }); }

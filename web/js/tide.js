@@ -131,3 +131,84 @@ export function edge(list, save) {
   el.onfocus = say;
   return el;
 }
+
+/**
+ * Tabs that can be put in another order: drag one (a finger holds it for a moment first, as sliding scrolls them), or
+ * press Shift and an arrow key. [save] gets the ids in their new order, then [draw] draws them.
+ */
+export function arrange(strip, save, draw) {
+  const tabs = () => [...strip.querySelectorAll(".channel")], id = (el) => el.hash.slice(3);
+  let held = null, timer, dropped = false;
+  const lift = () => {
+    const all = tabs(), from = all.indexOf(held.el);
+    if (from < 0) { held = null; return; } // redrawn since
+    const gap = parseFloat(getComputedStyle(strip).columnGap) || 0;
+    Object.assign(held, { all, from, to: from, step: held.el.offsetWidth + gap, at: all.map((e) => [e.offsetLeft, e.offsetWidth]), scroll: strip.scrollLeft });
+    strip.moving = true;
+    strip.classList.add("moving"); held.el.classList.add("held");
+    try { held.el.setPointerCapture(held.pointer); } catch { /* let go already */ }
+    requestAnimationFrame(slide);
+  };
+  const place = () => {
+    const { all, from, at } = held, last = at.at(-1), [left, wide] = at[from];
+    const by = Math.max(at[0][0] - left, Math.min(last[0] + last[1] - left - wide, held.x - held.start + strip.scrollLeft - held.scroll));
+    // It takes a neighbour's place once its edge is past that one's middle.
+    held.to = from;
+    at.forEach(([l, w], i) => { if (i > from && left + wide + by > l + w / 2) held.to = Math.max(held.to, i); if (i < from && left + by < l + w / 2) held.to = Math.min(held.to, i); });
+    all.forEach((e, i) => { e.style.translate = i === from ? `${by}px` : i > from && i <= held.to ? `${-held.step}px` : i < from && i >= held.to ? `${held.step}px` : ""; });
+  };
+  /** Held at an end, the tabs scroll on. */
+  const slide = () => {
+    if (!held?.all) return;
+    if (!strip.isConnected) return drop(false);
+    const box = strip.getBoundingClientRect(), was = strip.scrollLeft;
+    if (held.x < box.left + 32) strip.scrollLeft -= 6; else if (held.x > box.right - 32) strip.scrollLeft += 6;
+    if (strip.scrollLeft !== was) place();
+    requestAnimationFrame(slide);
+  };
+  const drop = (keep) => {
+    clearTimeout(timer);
+    const was = held; held = null;
+    if (!was?.all) return;
+    const x = was.el.getBoundingClientRect().left;
+    for (const e of was.all) e.style.translate = "";
+    strip.moving = false;
+    strip.classList.remove("moving"); was.el.classList.remove("held");
+    dropped = true; setTimeout(() => { dropped = false; }); // the click that follows doesn't open it
+    if (keep && was.to !== was.from) { const ids = was.all.map(id); ids.splice(was.to, 0, ...ids.splice(was.from, 1)); save(ids); }
+    draw();
+    const by = x - was.el.getBoundingClientRect().left;
+    if (by && was.el.isConnected && !still()) was.el.animate([{ translate: `${by}px` }, { translate: "0px" }], { duration: 180, easing: "ease-out" });
+  };
+  strip.addEventListener("pointerdown", (e) => {
+    const el = e.target.closest(".channel");
+    if (!el || e.button || !e.isPrimary) return;
+    drop(false);
+    held = { el, pointer: e.pointerId, start: e.clientX, x: e.clientX, y: e.clientY, touch: e.pointerType === "touch" };
+    if (held.touch) timer = setTimeout(lift, 350);
+  });
+  strip.addEventListener("pointermove", (e) => {
+    if (!held || e.pointerId !== held.pointer) return;
+    if (!held.all) {
+      if (Math.hypot(e.clientX - held.start, e.clientY - held.y) < 6) return;
+      if (held.touch || !(e.buttons & 1)) { clearTimeout(timer); held = null; return; }
+      lift();
+      if (!held) return;
+    }
+    held.x = e.clientX;
+    place();
+  });
+  strip.addEventListener("pointerup", () => drop(true)); strip.addEventListener("pointercancel", () => drop(false));
+  strip.addEventListener("touchmove", (e) => { if (held?.all) e.preventDefault(); }, { passive: false });
+  strip.addEventListener("contextmenu", (e) => { if (held?.touch) e.preventDefault(); });
+  strip.addEventListener("click", (e) => { if (dropped) { e.preventDefault(); e.stopPropagation(); } }, true);
+  strip.addEventListener("keydown", (e) => {
+    const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key], all = tabs(), from = all.indexOf(e.target), to = from + by;
+    if (!by || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || from < 0) return;
+    e.preventDefault();
+    if (strip.moving || to < 0 || to >= all.length) return;
+    const ids = all.map(id); [ids[from], ids[to]] = [ids[to], ids[from]];
+    save(ids); draw();
+    tabs()[to].focus();
+  });
+}

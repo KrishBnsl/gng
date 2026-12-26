@@ -128,3 +128,36 @@ inBrowser("an open chat fills the width it has: messages, and the box to write i
   const gaps = () => p.run(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), chat = box(".paper"); return [box(".composer").left - chat.left, chat.right - box(".composer").right, chat.right - box(".bubble.mine").right, box(".row:not(.mine)").left - chat.left].map(Math.round); });
   for (const w of [1600, 1000]) { await p.size(w, 900); await p.until(() => true); const all = await gaps(); assert.ok(all.every((x) => x >= 0 && x <= 36), `${w}: ${all}`); }
 });
+
+inBrowser("channels go in the order I drag them into, and stay so", async (p) => {
+  await p.start(C);
+  for (const name of ["lunch", "trips"]) { await p.click(".channels [aria-label='New channel']"); await p.fill(".sheet input[type=text]", name); await p.click(".sheet .primary"); await p.see(".chat-title", "#" + name); await p.still(); }
+  const order = () => p.texts(".channel span"), mid = (name) => p.run((n) => { const b = $t(".channel", n).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }, name);
+  const mouse = (type, x, y, more) => p.cdp("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1, ...more });
+  const drag = async (name, onto, past) => { const [x, y] = await mid(name), [to] = await mid(onto); await mouse("mousePressed", x, y); for (const at of [(x + to) / 2, to + past]) await mouse("mouseMoved", at, y, { buttons: 1 }); return () => mouse("mouseReleased", to + past, y); };
+  assert.deepEqual(await order(), ["General", "Announcements", "#lunch", "#trips"]);
+  const drop = await drag("#trips", "General", -10); await p.see(".channel.held", "#trips");
+  await p.says("Asha", "meanwhile"); await p.see(".channel.held", "#trips"); await drop(); // a message doesn't knock it out of your hand
+  await p.until(() => !document.querySelector(".channel.held")); await p.still();
+  assert.deepEqual(await order(), ["#trips", "General", "Announcements", "#lunch"]);
+  await (await drag("General", "#lunch", 10))(); await p.still();
+  assert.deepEqual(await order(), ["#trips", "Announcements", "#lunch", "General"]); await p.see(".chat-title", "#trips"); // dragging one doesn't open it
+  await p.click(".channel", "#lunch"); await p.see(".chat-title", "#lunch"); await p.still(); // a click does
+  await p.reload(); await p.see(".chat"); await p.see(".channel", "General"); assert.deepEqual(await order(), ["#trips", "Announcements", "#lunch", "General"], "kept");
+  const arrow = (name, key) => p.run((n, k) => { const el = $t(".channel", n); el.focus(); el.dispatchEvent(new KeyboardEvent("keydown", { key: k, shiftKey: true, bubbles: true, cancelable: true })); return document.activeElement.textContent.includes(n); }, name, key);
+  assert.ok(await arrow("General", "ArrowLeft"), "still on it"); await arrow("#trips", "ArrowLeft");
+  assert.deepEqual(await order(), ["#trips", "Announcements", "General", "#lunch"]);
+});
+
+inBrowser("a finger holds a channel to move it; without holding, it scrolls", async (p) => {
+  await p.size(390, 844, true); await p.start(C); await p.still();
+  const order = () => p.texts(".channel span"), ends = () => p.run(() => ["General", "Announcements"].map((n) => { const b = $t(".channel", n).getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }));
+  const [a, b] = await ends();
+  await swipe(p, a, b); assert.deepEqual(await order(), ["General", "Announcements"]);
+  await new Promise((r) => setTimeout(r, 700)); // while the tabs still glide, the browser keeps a touch for scrolling
+  const [from, to] = await ends(), touch = (type, at) => p.cdp("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+  await touch("touchStart", from); await p.see(".channel.held", "General");
+  for (const t of [0.3, 0.6, 1]) await touch("touchMove", [from[0] + (to[0] + 20 - from[0]) * t, from[1]]);
+  await touch("touchEnd"); await p.until(() => !document.querySelector(".channel.held"));
+  assert.deepEqual(await order(), ["Announcements", "General"]); await p.see(".chat-title", C);
+});
