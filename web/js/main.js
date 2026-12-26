@@ -148,20 +148,26 @@ const supportsKeys = () => crypto.subtle.generateKey({ name: "X25519" }, false, 
  * stop. [failed] may say an error can't be helped by trying again.
  */
 async function waitForPhone(box, start, finish, over, failed = () => false) {
+  let renew = false, wake;
+  const pause = (ms) => new Promise((r) => { wake = r; setTimeout(r, ms); });
+  // Asked for a new code: the old one stops working, as the key that opens its answer is dropped.
+  const again = h("button.text", { type: "button", onclick: () => { renew = true; again.disabled = true; wake?.(); } }, "New code");
   while (!over()) {
     try {
+      renew = false;
       const link = await start();
-      box.replaceChildren(await qr(link.code));
+      box.replaceChildren(await qr(link.code), again);
+      again.disabled = false;
       // A fresh code every few minutes; the server forgets old ones too.
-      for (const until = Date.now() + 5 * 60_000; !over() && Date.now() < until;) {
-        await new Promise((r) => setTimeout(r, 2000));
-        if (!document.hidden && !over() && await finish(link)) return true;
+      for (const until = Date.now() + 5 * 60_000; !over() && !renew && Date.now() < until;) {
+        await pause(2000);
+        if (!document.hidden && !over() && !renew && await finish(link)) return true;
       }
     } catch (e) {
       console.error(e);
       if (failed(e)) return false;
       toast(friendly(e));
-      await new Promise((r) => setTimeout(r, 5000));
+      await pause(5000);
     }
   }
   return false;

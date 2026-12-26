@@ -79,6 +79,7 @@ inBrowser("an account from the phone has to be linked, and its key is left alone
     return hit?.rawValue === link.code;
   });
   assert.notEqual(read, false, "the QR code on screen reads back");
+  await p.run(() => { globalThis.first = link.code; }); await p.click("button", "New code"); await p.until(() => link.code !== first);
   await scan(p);
   await p.open("Chai Club");
   await p.see(".bubble", "welcome everyone");
@@ -100,6 +101,24 @@ inBrowser("logging in with a QR code instead of a password", async (p) => {
   assert.deepEqual(await p.run(() => [T.server.table("web_logins").length, T.tokens.size]), [0, 0], "picked up and used once");
   assert.equal(await p.run(() => JSON.stringify(T.server.table("user_keys"))), before, "the phone's key is left alone");
   await p.reload();
+  await p.see(".chat-row", "Chai Club");
+});
+
+inBrowser("a new QR code whenever you ask, and the old one stops working", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  const picture = () => p.run(() => document.querySelector("canvas.qr").toDataURL());
+  const scanned = (code, token) => p.run(async (code, token) => { T.tokens.set(token, "me-id"); await T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), code, token); }, code, token);
+  await p.click(".by-code"); await p.see(".door canvas.qr");
+  const old = await p.run(() => link.code), before = await picture();
+  await p.click(".door button", "New code");
+  await p.until((old) => link.code !== old, old); await p.until((b) => document.querySelector("canvas.qr").toDataURL() !== b, before);
+  await p.until(() => !$t(".door button", "New code").disabled);
+  await scanned(old, "late");
+  await new Promise((r) => setTimeout(r, 2600)); // longer than it takes to ask again
+  assert.equal(await p.run(() => T.client.userId), null);
+  await scanned(await p.run(() => link.code), "once");
   await p.see(".chat-row", "Chai Club");
 });
 
