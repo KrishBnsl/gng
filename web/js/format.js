@@ -254,5 +254,11 @@ export function whenLabel(slot, at) {
   const n = minutes(start) - minutes(at);
   return n >= 1 && n <= 45 ? `In ${n} min` : `At ${hhmm(start)}`;
 }
+/** Who's free right now, of people with classes today; nobody once the day's classes are over, or everyone would be. */
+export function freeNow(slots, now) {
+  const at = now.time, on = slots.filter((s) => s.day === now.day), by = Map.groupBy(on, (s) => s.user_id);
+  if (!on.some((s) => s.ends.slice(0, 5) > at)) return [];
+  return [...by].filter(([, all]) => !all.some((s) => s.starts.slice(0, 5) <= at && at < s.ends.slice(0, 5))).map(([id]) => id);
+}
 /** The first class today that has started and isn't marked yet. */
 export const toMark = (slots, marks, now) => slots.filter((s) => s.day === now.day && s.starts.slice(0, 5) <= now.time).sort((a, b) => (a.starts < b.starts ? -1 : 1)).find((s) => !markOf(marks, s, now.date));

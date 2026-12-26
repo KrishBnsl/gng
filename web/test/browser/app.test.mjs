@@ -122,7 +122,7 @@ inBrowser("chat info: members, muting, leaving", async (p) => {
 
 inBrowser("checking a friend's safety code, and messaging from the member list", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Chat info']");
+  await p.tool("Chat info");
   await p.click(".panel .person", "Asha Rao");
   await p.click(".sheet .reach button", "Message");
   await p.see(".chat-title", "Asha Rao");
@@ -133,7 +133,7 @@ inBrowser("checking a friend's safety code, and messaging from the member list",
 
 inBrowser("plans: make, answer, delete, and others' answers live", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Plans and exams']");
+  await p.tool("Plans and exams");
   await p.see(".panel", "Nothing coming up");
   await p.click(".kinds button", "Snacks");
   assert.equal(await p.run(() => document.querySelector(".sheet [name=title]").value), "Evening snacks");
@@ -157,7 +157,7 @@ inBrowser("plans: make, answer, delete, and others' answers live", async (p) => 
 
 inBrowser("exams, with how soon they are", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Plans and exams']");
+  await p.tool("Plans and exams");
   await p.click(".panel .tonal", "Add exam");
   await p.type("Operating Systems", ".sheet input[type=text]");
   await p.run(() => { document.querySelector(".sheet input[type=date]").value = new Date(Date.now() + 86400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); });
@@ -183,15 +183,15 @@ inBrowser("settings: profile, photo and theme are kept", async (p) => {
   assert.deepEqual(me, ["Mina", "surviving on chai", "myself", 300, 300]);
   await p.click(".sheet .segments button", "Dark");
   const background = () => p.run(() => getComputedStyle(document.documentElement).backgroundColor);
-  assert.equal(await background(), "rgb(12, 13, 17)");
+  assert.equal(await background(), "rgb(0, 0, 0)");
   await p.run(() => T.server.table("profiles").forEach((x) => { x.avatar_url = null; })); // blob addresses end with the page
   await p.reload();
   await p.see(".chat-row");
-  assert.equal(await background(), "rgb(12, 13, 17)");
+  assert.equal(await background(), "rgb(0, 0, 0)");
   await p.click(".my-button");
   assert.equal(await p.run(() => document.querySelector(".sheet input[name=name]").value), "Mina");
   await p.click(".sheet .segments button", "Auto");
-  assert.equal(await background(), "rgb(243, 244, 247)");
+  assert.equal(await background(), "rgb(244, 242, 240)");
 });
 
 const notifications = (permission) => `() => { globalThis.shown = []; globalThis.Notification = class { static permission = "${permission}"; static requestPermission = async () => "${permission}"; constructor(title, o) { shown.push([title, o.body]); } close() {} }; }`;

@@ -11,6 +11,8 @@ import { FOOD_ICONS, GANG_ICONS, SPOT_ICONS } from "../js/picks.js";
 
 const web = fileURLToPath(new URL("..", import.meta.url));
 const read = (p) => readFileSync(join(web, p), "utf8");
+const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 const page = read("index.html");
 const scripts = readdirSync(join(web, "js")).filter((f) => f.endsWith(".js"));
 const source = scripts.filter((f) => f !== "icons.js").map((f) => read("js/" + f)).join("\n");
@@ -74,15 +76,20 @@ test("publishing fills in the project and leaves the tests out", () => {
 });
 
 test("every theme colour can be read, by day and at night", () => {
-  const css = read("css/app.css"), light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-  const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const css = read("css/app.css");
   const blocks = { blue: /:root \{([\s\S]*?)\n\}/.exec(css)[1], ...Object.fromEntries([...css.matchAll(/:root\[data-accent="(\w+)"\], [^{]*\{([^}]*)\}/g)].map((m) => [m[1], m[2]])) };
   assert.deepEqual(Object.keys(blocks), ["blue", "green", "purple", "orange", "pink"]);
   for (const [name, block] of Object.entries(blocks)) {
     const pair = (v) => new RegExp(`--${v}: light-dark\\((#\\w{6}), (#\\w{6})\\)`).exec(block).slice(1);
     for (const mode of [0, 1]) {
-      const [accent, on, mine, tint] = ["accent", "on-accent", "mine", "tint"].map((v) => pair(v)[mode]), page = ["#ffffff", "#14161c"][mode];
+      const [accent, on, mine, tint] = ["accent", "on-accent", "mine", "tint"].map((v) => pair(v)[mode]), page = ["#ffffff", "#121010"][mode];
       for (const [what, a, b] of [["button", accent, on], ["my bubble", mine, "#ffffff"], ["link", accent, page], ["tinted", accent, tint]]) assert.ok(contrast(a, b) >= 4.5, `${name} ${what} ${mode ? "dark" : "light"}: ${contrast(a, b).toFixed(2)}`);
     }
   }
+});
+
+test("every chat colour is readable, both ways round", () => {
+  const all = [...read("css/tide.css").matchAll(/\.tide(\d) \{ --g: (#\w{6}); --gi: (#\w{6}); \}/g)];
+  assert.equal(all.length, 8);
+  for (const [, n, a, b] of all) assert.ok(contrast(a, b) >= 4.5, `tide${n}: ${contrast(a, b).toFixed(2)}`);
 });

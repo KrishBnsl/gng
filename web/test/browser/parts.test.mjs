@@ -152,7 +152,7 @@ for (const width of [340, 400, 700, 1000]) {
     await p.see(".bubble.mine");
     await fits("chat");
     await p.click("[aria-label='Search this chat']"); await fits("search"); await p.key("Escape");
-    await p.click("[aria-label='Plans and exams']"); await p.see(".panel"); await fits("plans");
+    await p.tool("Plans and exams"); await p.see(".panel"); await fits("plans");
     await p.click(".kinds button", "Lunch"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
     await p.click(".panel .tonal", "What I ate"); await fits("lunch"); await p.click(".sheet [aria-label=Close]");
     for (const tab of ["Squad", "Notes", "Classes", "Map"]) { await p.click(".panel-tabs button", tab); await p.gone(".panel .note", "Loading"); await fits(tab); }

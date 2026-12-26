@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { inBrowser } from "./driver.mjs";
 
 const C = "Chai Club";
-const panel = async (p, tab) => { await p.click("[aria-label='Plans and exams']"); if (tab) await p.click(".panel-tabs button", tab); };
+const panel = async (p, tab) => { await p.tool("Plans and exams"); if (tab) await p.click(".panel-tabs button", tab); };
 
 inBrowser("I'm bored: says so, others see it, and it can be taken back", async (p) => {
   await p.start(C); await panel(p);

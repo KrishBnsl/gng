@@ -79,6 +79,7 @@ inBrowser("two quick taps with a finger are a heart", async (p) => {
     const at = await p.run(() => { const b = $t(".bubble", "welcome").getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; });
     await p.cdp("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] }); await p.cdp("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
+  await p.still();
   await tap(); await tap();
   await p.see(".reactions button", "❤️");
 });

@@ -8,11 +8,12 @@
   <!-- This page holds people's keys: nothing may run here except our own files. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' https: blob: data:; media-src blob:; connect-src 'self' https: wss: blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#f3f4f7" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0c0d11" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f2f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <script src="js/early.js"></script>
   <link rel="preload" href="vendor/plus_jakarta_sans.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/tide.css">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="manifest" href="manifest.webmanifest">
   <!-- Everything main.js imports, so it's fetched at once and not one file after another. -->
@@ -28,6 +29,8 @@
   <link rel="modulepreload" href="js/media.js">
   <link rel="modulepreload" href="js/ui.js">
   <link rel="modulepreload" href="js/icons.js">
+  <link rel="modulepreload" href="js/tide.js">
+  <link rel="modulepreload" href="js/hidden.js">
   <script defer src="vendor/supabase.js"></script>
   <script type="module" src="js/main.js"></script>
 </head>

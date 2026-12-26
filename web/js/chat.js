@@ -3,6 +3,7 @@ import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, ic
 import * as f from "./format.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
+import { gestures, hubTiles } from "./tide.js";
 import { viewPhoto } from "./viewer.js";
 import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
@@ -51,12 +52,14 @@ export class Chat {
     this.jumpButton.hidden = true;
     this.context = h("div");
     this.composer = h("div.composer");
-    this.el = h("section.chat", { ariaLabel: "Chat" },
-      h("header.chat-head", iconButton("arrow_back", "Back to chats", () => this.app.closeChat(), "back"), this.title,
+    this.hub = h("div.hub", h("div", h("div.tile-grid")));
+    this.moreButton = iconButton("add", "Plans, map and notes", () => this.toggleHub(), "more-tools");
+    this.moreButton.ariaExpanded = "false";
+    const top = h("div.chat-top", h("i.handle", { ariaHidden: "true" }), h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
         this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
-        iconButton("event", "Plans and exams", () => this.app.togglePanel("plans")), iconButton("map", "Map", () => this.app.togglePanel("map"), "roomy"),
-        iconButton("info", "Chat info", () => this.app.togglePanel("info"), "roomy")),
-      this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer);
+        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.hub);
+    this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
+    gestures(this, top, this.scroller);
     this.el.addEventListener("dragover", (e) => { e.preventDefault(); this.el.classList.add("dropping"); });
     this.el.addEventListener("dragleave", (e) => { if (!this.el.contains(e.relatedTarget)) this.el.classList.remove("dropping"); });
     this.el.addEventListener("drop", (e) => {
@@ -126,6 +129,12 @@ export class Chat {
     Object.assign(this.conv, { name: group.name, emoji: group.emoji, photo_url: group.photo_url });
     this.renderTitle(); this.renderChannels(); this.render();
     if (could !== this.canSend) { this.renderCall(); this.renderComposer(); }
+  }
+
+  toggleHub(open = !this.hub.classList.contains("shown")) {
+    if (open) this.hub.querySelector(".tile-grid").replaceChildren(...hubTiles(this));
+    this.hub.classList.toggle("shown", open);
+    this.moreButton.ariaExpanded = String(open);
   }
 
   renderTitle() {
@@ -514,10 +523,8 @@ export class Chat {
   // --- forwarding ---
 
   async forward(m) {
-    const { app } = this, me = this.be.me, chosen = new Set();
-    // Where only admins may write, I have to be one.
-    const allowed = await Promise.all(app.convs.map(async (v) => !(v.kind === "dm" && v.dm_status === "pending") && (v.message_permission !== "admins" || (await this.be.members(v.id)).some((x) => x.user_id === me && x.role === "admin"))));
-    const chats = app.convs.filter((_, i) => allowed[i]).sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1));
+    const { app } = this, chosen = new Set();
+    const chats = await app.writable();
     const label = (v) => (v.parent_id ? `${app.gangOf(v).name} · ${v.announcements ? v.name : "#" + v.name}` : app.convName(v));
     sheet("Send to", (close) => {
       const send = h("button.primary", { type: "submit", disabled: true }, "Send");

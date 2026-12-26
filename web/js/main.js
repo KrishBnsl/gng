@@ -9,6 +9,8 @@ import * as library from "./library.js";
 import { infoPanel } from "./gang.js";
 import { personCard, profileForm, squadPanel } from "./people.js";
 import { GANG_ICONS, iconPick } from "./picks.js";
+import { cameraFor, colours, faces, growFrom, narrow, todayDrawer } from "./tide.js";
+import { Hidden, hideSheet, unlockSheet } from "./hidden.js";
 import { attempt, avatar, busyButton, confirmSheet, field, friendly, gangAvatar, h, icon, iconButton, keepChildren, longPresses, mark, menu, sheet, toast } from "./ui.js";
 
 const DOWNLOAD = "https://github.com/KrishBnsl/gng/releases/latest";
@@ -180,6 +182,8 @@ class App {
     this.pinnedKey = `gng:pinned:${isDemo ? "demo" : be.me}`; // chats kept at the top, on this computer
     this.pinned = new Set(JSON.parse(localStorage.getItem(this.pinnedKey) ?? "[]"));
     this.filter = "all";
+    this.hidden = new Hidden(isDemo ? "demo" : be.me);
+    this.colours = new Map();
     this.last = new Map(); // conversation -> its newest message, decrypted
     this.chat = null;
     this.panel = null;
@@ -202,19 +206,24 @@ class App {
     this.meButton = h("button.my-button", { type: "button", title: "Settings", onclick: () => this.openSettings() });
     this.drawMe();
     root.className = "app";
-    root.replaceChildren(h("div.sidebar", h("header", h("div.brand", mark(), "gng"), h("span.grow"),
+    const held = () => { clearTimeout(this.holding); };
+    this.logo = h("button.logo", { type: "button", title: "gng", onpointerdown: () => { held(); this.holding = setTimeout(() => (this.hidden.inside ? this.lock() : unlockSheet(this)), 500); }, onpointerup: held, onpointerleave: held, onpointercancel: held, oncontextmenu: (e) => e.preventDefault() }, "gng");
+    this.dockLeft = h("div");
+    this.free = h("div");
+    root.replaceChildren(h("div.sidebar", h("header", this.logo, h("span.grow"),
       iconButton("add_comment", "New chat", (e) => menu(e.currentTarget, [
         ["person_search", "Message someone", () => this.findPeople()], ["group_add", "Start a gang", () => this.newGang()], ["key", "Join with a code", () => this.joinSheet()],
-      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.todayBox, this.filters, this.offline, this.chatList,
-    this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), this.meButton), this.main, this.side);
+      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.todayBox, this.free, this.filters, this.offline, this.chatList,
+    this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), h("div.dock", this.dockLeft, h("button.shoot", { type: "button", ariaLabel: "Send a photo", title: "Send a photo", onclick: () => attempt(() => cameraFor(this)) }, icon("photo_camera")), this.meButton)), this.main, this.side);
     this.emptyMain();
     this.closePanel();
+    this.onLock();
     this.calls.addEventListener("change", () => this.onCall(), { signal: this.stopped.signal });
     this.listen();
     longPresses(this.stopped.signal);
     this.be.start();
     await this.refreshChats();
-    addEventListener("hashchange", () => this.route(), { signal: this.stopped.signal });
+    addEventListener("hashchange", () => this.route(true), { signal: this.stopped.signal });
     this.route();
     this.calls.load().catch((e) => console.warn("calls:", e.message));
     // Still sharing live from before a reload.
@@ -252,6 +261,7 @@ class App {
     const [convs, people] = await Promise.all([this.be.conversations(), this.be.people()]);
     people.forEach((p) => this.people.set(p.id, p));
     this.convs = convs;
+    this.colours = colours(convs);
     this.channelOrder = new Map(convs.filter((v) => v.parent_id).map((v, i) => [v.id, i]));
     // In a message request only the public card is visible, through the member list.
     await Promise.all(convs.filter((v) => v.kind === "dm" && !this.people.has(v.other_user_id)).map(async (v) => {
@@ -282,13 +292,14 @@ class App {
     if (this.searching) return;
     // A gang's row stands for its channels too: whatever is newest in any of them, and everything unread.
     const newest = new Map(this.convs.filter((v) => !v.parent_id).map((v) => [v, [v, ...this.channelsOf(v.id).filter((c) => c.last_message_id)].reduce((a, b) => (Date.parse(b.last_message_at) > Date.parse(a.last_message_at) ? b : a))]));
-    const row = (v) => {
+    const row = (v, at) => {
+      const cls = `${v.kind === "gang" ? "card " : ""}${this.colour(v)}${at === 0 && v.kind === "gang" ? " top" : at > 4 ? " slim" : ""}`;
       const all = [v, ...this.channelsOf(v.id)], last = newest.get(v), count = (list) => list.reduce((n, c) => n + c.unread_count, 0);
       const loud = count(all.filter((c) => !this.isMuted(c))), unread = loud || count(all);
       const calling = all.map((c) => this.calls.active.get(c.id)).find((c) => c && c.id !== this.calls.current?.id), pinned = this.pinned.has(v.id);
       const open = all.some((c) => c.id === this.chat?.id), muted = this.isMuted(v), when = last.last_message_at ? f.shortWhen(new Date(last.last_message_at)) : "";
       const line = (last === v ? "" : this.convName(last) + " · ") + this.lastLine(last), tagged = all.some((c) => c.unread_mentions > 0), face = this.person(v.other_user_id)?.avatar_url ?? v.photo_url;
-      return { key: v.id, sig: JSON.stringify([open, this.convName(v), muted, when, line, tagged, loud, unread, face, v.emoji, calling?.id, pinned]), build: () => h("div.chat-item", { oncontextmenu: (e) => { e.preventDefault(); this.chatMenu(v, e.clientX || e.clientY ? { getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) } : e.currentTarget); } }, h("a.chat-row", { href: "#c=" + v.id, class: open ? "open" : "" }, this.convAvatar(v),
+      return { key: v.id, sig: JSON.stringify([cls, open, this.convName(v), muted, when, line, tagged, loud, unread, face, v.emoji, calling?.id, pinned]), build: () => h("div.chat-item", { class: cls, oncontextmenu: (e) => { e.preventDefault(); this.chatMenu(v, e.clientX || e.clientY ? { getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) } : e.currentTarget); } }, h("a.chat-row", { href: "#c=" + v.id, class: (open ? "open " : "") + (unread ? "unread" : "") }, this.convAvatar(v),
         h("span.chat-text", h("span", h("strong", this.convName(v)), muted && icon("notifications_off", "Muted"), pinned && icon("push_pin_fill", "Pinned"), h("time", when)),
           h("span", h("span.last-line", line), tagged && h("b.badge", "@"), unread > 0 && h("b.badge", { class: loud ? "" : "quiet" }, unread > 99 ? "99+" : String(unread))))),
       calling ? h("button.primary.join", { type: "button", ariaLabel: `Join the call in ${this.convName(v)}`, onclick: () => attempt(() => this.call(this.convs.find((c) => c.id === calling.group_id), calling.video)) }, icon(calling.video ? "videocam" : "call"), "Join")
@@ -296,18 +307,18 @@ class App {
     };
     const title = (text) => ({ key: text, sig: "", build: () => h("h2", text) });
     const asked = (v) => v.kind === "dm" && v.dm_status === "pending" && v.requested_by !== this.be.me;
-    const top = [...newest.keys()].sort((a, b) => Date.parse(newest.get(b).last_message_at) - Date.parse(newest.get(a).last_message_at));
+    const top = [...newest.keys()].filter((v) => this.shows(v)).sort((a, b) => Date.parse(newest.get(b).last_message_at) - Date.parse(newest.get(a).last_message_at));
     const kinds = { all: () => true, unread: (v) => [v, ...this.channelsOf(v.id)].some((c) => c.unread_count), gangs: (v) => v.kind === "gang", dms: (v) => v.kind === "dm" };
     const requests = top.filter(asked), mine = top.filter((v) => !asked(v)), waiting = mine.filter(kinds.unread).length;
     const chats = mine.filter(kinds[this.filter]).sort((a, b) => this.pinned.has(b.id) - this.pinned.has(a.id)); // stable: newest first within each part
     this.filters.hidden = !mine.length;
     keepChildren(this.filters, [["all", "All"], ["unread", waiting ? `Unread ${waiting}` : "Unread"], ["gangs", "Gangs"], ["dms", "DMs"]].map(([id, label]) => ({ key: id, sig: label + (id === this.filter),
       build: () => h("button", { type: "button", ariaPressed: String(id === this.filter), onclick: () => { this.filter = id; this.drawChats(); } }, label) })));
-    keepChildren(this.chatList, [...(requests.length ? [title("Message requests"), ...requests.map(row), title("Chats")] : []), ...chats.map(row),
+    keepChildren(this.chatList, [...(requests.length ? [title("Message requests"), ...requests.map((v) => row(v)), title("Chats")] : []), ...chats.map(row),
       ...(mine.length && !chats.length ? [{ key: "none" + this.filter, sig: "", build: () => h("p.note", { unread: "You're all caught up", gangs: "No gangs yet", dms: "No direct messages yet" }[this.filter]) }] : []),
       ...(this.convs.length ? [] : [{ key: "empty", sig: "", build: () => h("div.empty", h("p", "No chats yet. Start a gang, or join one with a code from a friend."),
         h("button.primary", { type: "button", onclick: () => this.newGang() }, "Start a gang"), h("button.tonal", { type: "button", onclick: () => this.joinSheet() }, "Join with a code")) }])]);
-    const unread = this.convs.filter((v) => !this.isMuted(v)).reduce((n, v) => n + v.unread_count, 0);
+    const unread = this.convs.filter((v) => !this.isMuted(v) && !this.concealed(v)).reduce((n, v) => n + v.unread_count, 0);
     document.title = (unread ? `(${unread}) ` : "") + "gng";
     this.chat?.renderChannels();
   }
@@ -328,6 +339,7 @@ class App {
         for (const c of all) if (c.unread_count) { await this.be.markSeen(c.id, c.last_message_id, settings.receipts ? c.last_message_id : null); this.clearUnread(c.id); }
       })],
       this.isMuted(v) ? ["notifications", "Unmute", () => this.setMute(v, null)] : ["notifications_off", "Mute", () => this.muteMenu(anchor, (until) => this.setMute(v, until))],
+      this.hidden.has(v) ? ["visibility", "Stop hiding", () => { this.hidden.show(v.id); this.drawChats(); }] : ["visibility_off", "Hide chat", () => hideSheet(this, v)],
     ]);
   }
   setMute(v, until) { return attempt(async () => { await this.be.mute(v.id, until); await this.refreshChats(); if (this.panel === "info") this.refreshPanel(); }); }
@@ -342,7 +354,7 @@ class App {
     clearTimeout(this.searchTimer);
     if (!q) return this.drawChats();
     const words = f.searchWords(q);
-    const chats = this.convs.filter((v) => f.matches(words, this.convName(v)));
+    const chats = this.convs.filter((v) => this.shows(v) && f.matches(words, this.convName(v)));
     const chatRows = chats.map((v) => h("a.chat-row", { href: "#c=" + v.id, onclick: () => this.endSearch() }, this.convAvatar(v), h("span.chat-text", h("strong", this.convName(v)), v.parent_id && h("span.last-line", this.gangOf(v).name))));
     const draw = (people) => this.chatList.replaceChildren(...(chatRows.length ? [h("h2", "Chats"), ...chatRows] : []), ...(people.length ? [h("h2", "People on gng"), ...people] : []),
       ...(chatRows.length || people.length ? [] : [h("p.note", "Nobody found")]));
@@ -361,21 +373,66 @@ class App {
 
   // --- opening chats ---------------------------------------------------------------------------------------------------
 
-  route() {
+  route(asked) {
     const id = /^#c=([\w-]+)$/.exec(location.hash)?.[1];
     if (!id) return this.closeChat(true);
     if (this.chat?.id === id) return;
     const v = this.convs.find((x) => x.id === id);
     if (!v) return this.closeChat();
+    if (this.concealed(v)) { this.closeChat(); if (asked) unlockSheet(this, () => this.open(id)); return; }
+    const card = !this.chat && narrow() && this.chatList.querySelector(`a[href="#c=${v.parent_id ?? id}"]`)?.getBoundingClientRect(), then = this.then;
+    this.then = null;
     this.chat?.close();
     const chat = this.chat = new Chat(this, v);
     this.main.replaceChildren(chat.el);
+    this.side.classList.remove(...[...this.side.classList].filter((c) => c.startsWith("tide")));
+    this.side.classList.add(this.colour(v));
     root.classList.add("chatting");
     this.drawChats();
     if (this.panel) this.togglePanel(this.panel, true);
-    attempt(() => chat.open());
+    growFrom(card, this.main);
+    attempt(async () => { await chat.open(); if (this.chat === chat) then?.(chat); });
   }
   open(id) { location.hash = "c=" + id; }
+  /** Opens a chat and then does something in it. */
+  openWith(id, then) { if (this.chat?.id === id) return then(this.chat); this.then = then; this.open(id); }
+  /** The gang and its channels, in the order of the tabs. */
+  siblings(v) { const gang = this.gangOf(v); return [gang, ...this.channelsOf(gang.id)]; }
+  /** Chats I can send to, newest first. Where only admins may write, I have to be one. */
+  async writable() {
+    const ok = await Promise.all(this.convs.map(async (v) => this.shows(v) && !(v.kind === "dm" && v.dm_status === "pending") && (v.message_permission !== "admins" || (await this.be.members(v.id)).some((x) => x.user_id === this.be.me && x.role === "admin"))));
+    return this.convs.filter((_, i) => ok[i]).sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1));
+  }
+  colour(v) { return this.colours.get(v.parent_id ?? v.id) ?? "tide0"; }
+  /** For what belongs to a gang: the open one, the only one, or whichever is picked. */
+  pickGang(anchor, then) {
+    const gangs = this.convs.filter((v) => v.kind === "gang" && this.shows(v)), open = gangs.find((v) => v.id === this.chat?.gangId);
+    if (open || gangs.length === 1) return then(open ?? gangs[0]);
+    if (!gangs.length) return toast("Start a gang first, or join one with a code.");
+    menu(anchor, gangs.map((v) => ["groups", v.name, () => then(v)]));
+  }
+
+  // --- hidden chats ---
+
+  /** Hidden, and the code hasn't been typed: nothing may mention it. */
+  concealed(v) { return this.hidden.has(v) && !this.hidden.inside; }
+  /** Whether it belongs in the list as it is now: the usual one, or the hidden one. */
+  shows(v) { return this.hidden.has(v) === this.hidden.inside; }
+  lock() {
+    if (!this.hidden.inside) return;
+    this.hidden.inside = false;
+    if (this.chat && this.hidden.has(this.chat.conv)) this.closeChat();
+    this.onLock();
+  }
+  onLock() {
+    const { inside } = this.hidden;
+    root.classList.toggle("locked-in", inside);
+    this.logo.textContent = inside ? "Hidden" : "gng";
+    const today = h("button.dock-today", { type: "button", ariaExpanded: "false", onclick: () => { if (document.querySelector(".drawer")) this.closeDrawer?.(); else this.closeDrawer = todayDrawer(this, today); } }, "Today", icon("expand_less"));
+    this.dockLeft.replaceChildren(inside ? h("button.dock-today", { type: "button", onclick: () => this.lock() }, icon("lock"), "Lock") : today);
+    this.todayBox.hidden = this.free.hidden = inside;
+    this.endSearch();
+  }
   closeChat(routed) {
     if (!routed) return history.replaceState(null, "", location.pathname + location.search), this.closeChat(true);
     this.chat?.close();
@@ -425,14 +482,15 @@ class App {
   call(v, video) { return this.calls.start(v.id, this.fullName(v), video); }
   onCallRow(row) {
     const v = this.convs.find((x) => x.id === row.group_id);
-    const rings = v && !this.isMuted(v) && !(v.kind === "dm" && v.dm_status === "pending");
+    const secret = v && this.concealed(v);
+    const rings = v && !this.isMuted(v) && !(secret && this.hidden.silent(v)) && !(v.kind === "dm" && v.dm_status === "pending");
     const before = this.calls.current;
-    this.calls.onRow(row, rings && { title: this.fullName(v), caller: this.person(row.started_by)?.display_name ?? "Someone", dm: v.kind === "dm", face: () => this.convAvatar(v) });
+    this.calls.onRow(row, rings && { title: secret ? "gng" : this.fullName(v), caller: secret ? "Someone" : this.person(row.started_by)?.display_name ?? "Someone", dm: v.kind === "dm", face: () => (secret ? h("span.avatar", { ariaHidden: "true" }, icon("person")) : this.convAvatar(v)) });
     if (this.calls.current && this.calls.current !== before) this.notifyCall(v, row);
   }
   notifyCall(v, row) {
     if (!this.mayNotify || !document.hidden) return;
-    const n = new Notification(this.fullName(v), { body: `${row.video ? "Video" : "Voice"} call`, tag: "call", icon: "icon.svg", requireInteraction: true });
+    const n = new Notification(this.concealed(v) ? "gng" : this.fullName(v), { body: `${row.video ? "Video" : "Voice"} call`, tag: "call", icon: "icon.svg", requireInteraction: true });
     n.onclick = () => { focus(); n.close(); };
     this.calls.addEventListener("change", () => this.calls.current?.phase === "ringing" || n.close(), { signal: this.stopped.signal });
   }
@@ -489,7 +547,7 @@ class App {
       if (now && !connected) this.catchUp();
       connected = now;
     });
-    this.onVisible = () => { if (!document.hidden) { this.catchUp(); this.chat?.markSeen(); } };
+    this.onVisible = () => { if (document.hidden) return this.lock(); this.catchUp(); this.chat?.markSeen(); };
     document.addEventListener("visibilitychange", this.onVisible, { signal: this.stopped.signal });
     addEventListener("online", this.onVisible, { signal: this.stopped.signal });
     addEventListener("keydown", (e) => {
@@ -536,14 +594,22 @@ class App {
   notify(v, m, row) {
     if (!this.mayNotify || !document.hidden || m.userId === this.be.me) return;
     if (this.isMuted(v) && !row.mentions?.includes(this.be.me)) return;
+    if (this.concealed(v)) {
+      if (this.hidden.silent(v)) return;
+      const quiet = new Notification("gng", { body: "New message", tag: "hidden", icon: "icon.svg" });
+      quiet.onclick = () => { focus(); quiet.close(); };
+      return;
+    }
     const n = new Notification(this.fullName(v), { body: settings.previews ? this.lastLine(v) : row.mentions?.includes(this.be.me) ? "You were mentioned" : "New message", tag: v.id, icon: "icon.svg" });
     n.onclick = () => { focus(); this.open(v.id); n.close(); };
   }
   /** My classes today, above the chats. */
   async loadToday() {
     try {
-      const [slots, marks] = await Promise.all([this.be.classes([this.be.me]), this.be.attendance().catch(() => null)]); // no attendance on an older server
-      this.today = { slots, marks };
+      const others = [...this.people.keys()].filter((id) => id !== this.be.me).slice(0, 40); // they go in the address, which can't be endless
+      const [all, marks] = await Promise.all([this.be.classes([this.be.me, ...others]), this.be.attendance().catch(() => null)]); // no attendance on an older server
+      const slots = all.filter((s) => s.user_id === this.be.me);
+      this.today = { slots, marks, others: all.filter((s) => s.user_id !== this.be.me) };
       await this.drawToday();
     } catch (e) { console.warn("today:", e.message); }
   }
@@ -551,6 +617,8 @@ class App {
     if (!this.today) return;
     const { todayCard } = await import("./everyday.js"), card = todayCard(this, this.today, async () => { await this.loadToday(); if (this.panel === "classes") this.refreshPanel(); });
     this.todayBox.replaceChildren(...(card ? [card] : []));
+    const free = f.freeNow(this.today.others, f.campusNow()).map((id) => this.person(id)).filter(Boolean);
+    this.free.replaceChildren(...(free.length ? [h("div.free-now", faces(free), `${free.slice(0, 2).map((p) => p.display_name.split(" ")[0]).join(", ")}${free.length > 2 ? ` and ${free.length - 2} more` : ""} free now`)] : []));
   }
   /** Plans you're in on and tomorrow's exams, while gng is open; the phone app reminds you when it's not. */
   async remind() {
@@ -558,7 +626,7 @@ class App {
     try {
       if (Date.now() - (this.plannedAt ?? 0) > 10 * 60_000) { this.plannedAt = Date.now(); this.ahead = await this.be.upcoming(this.convs.filter((v) => v.kind === "gang").map((v) => v.id)); }
       const key = `gng:reminded:${this.be.me}`, before = JSON.parse(localStorage.getItem(key) ?? "[]"); // shared, so two tabs don't both say it
-      const due = f.reminders(this.ahead, this.be.me).filter((r) => !before.includes(r.id));
+      const due = f.reminders(this.ahead, this.be.me).filter((r) => !before.includes(r.id) && !this.concealed({ id: r.group }));
       if (due.length) localStorage.setItem(key, JSON.stringify([...before, ...due.map((r) => r.id)].slice(-50)));
       for (const r of due) {
         const n = new Notification(r.title, { body: r.text, tag: r.id, icon: "icon.svg" });
@@ -714,13 +782,14 @@ class App {
         toggle("Message previews", "Show who said what in notifications", "previews"),
         toggle("Plan and exam reminders", "Before plans you're in on, and the evening before exams. Needs notifications on", "reminders"),
         toggle("Send read receipts", "When off, people see Delivered but not Read", "receipts"),
+        h("button.list-item", { type: "button", onclick: () => { close(); unlockSheet(this); } }, icon("visibility_off"), "Hidden chats"),
         h("h3", "About"),
         h("p.muted", "Messages, photos, votes and reactions are end-to-end encrypted: only the people in a chat can read them. Plans, notes, classes, lunches and profiles aren't, but only your gangs see them."),
         h("p.muted", "On your phone, gng also rings and notifies you when it's closed. ", h("a", { href: DOWNLOAD, target: "_blank", rel: "noopener" }, "Get gng for Android")),
         !this.isDemo && h("div.actions", h("button.danger", { type: "button", onclick: () => {
           close();
           confirmSheet("Log out of this browser?", "Its copy of your key is removed. If you've never used gng on a phone, that's the only copy, and you won't be able to read your old messages again unless someone in the chat shares the keys.",
-            "Log out", () => attempt(async () => { this.stop(); this.sharing?.stop(); await library.clear(this.libraryId).catch(() => {}); await this.be.signOut(); location.reload(); }));
+            "Log out", () => attempt(async () => { this.stop(); this.sharing?.stop(); this.hidden.forget(); await library.clear(this.libraryId).catch(() => {}); await this.be.signOut(); location.reload(); }));
         } }, "Log out")),
       ];
     });

@@ -110,7 +110,7 @@ inBrowser("today's lunch: what everyone had, one each, and when we're all free",
     T.server.write("lunch_logs", { user_id: T.find("Bilal").id, day: "2020-01-01", dish: "Old maggi", emoji: "🍛" });
     await T.people.person(T.server, "Stranger").then((s) => s.logLunch({ dish: "Not yours", place: null, icon: "coffee" }));
   });
-  await p.open(C); await p.click("[aria-label='Plans and exams']");
+  await p.open(C); await p.tool("Plans and exams");
   await p.see(".free-lunch", "1pm to 4pm");
   await p.see(".lunch", "Rajma chawalAsha Rao · Mic Mac");
   await p.gone(".lunch", "Old maggi"); await p.gone(".lunch", "Not yours");
@@ -132,7 +132,7 @@ inBrowser("the squad: where everyone is, classes, birthdays with confetti", asyn
     const a = await T.friend("Asha Rao");
     await a.shareLocation("live", { lat: 28.7516, lng: 77.1163, until: new Date(Date.now() + 1e6).toISOString() });
   }, C);
-  await p.open(C); await p.click("[aria-label='Plans and exams']"); await p.click(".panel-tabs button", "Squad");
+  await p.open(C); await p.tool("Plans and exams"); await p.click(".panel-tabs button", "Squad");
   await p.see(".birthday", "Asha Rao turns"); await p.see(".birthday", "Go wish them");
   assert.ok(await p.run(() => !!document.querySelector("canvas.confetti")));
   await p.see(".squad", "On the move · live · 110 m away"); await p.see(".squad", "Bilal KhanNot sharing“asleep”"); await p.see(".squad", "You");
@@ -148,7 +148,7 @@ inBrowser("notes for an exam: added to it, counted, and shown on their own", asy
     await a.addExam({ group_id: g, subject: "Networks", kind: "quiz", exam_date: campusDate(new Date(Date.now() + 5 * 86400_000)) });
     await a.addNote({ group: g, subject: "DBMS", title: "Normal forms", link: "https://example.com/nf" });
   }, C);
-  await p.open(C); await p.click("[aria-label='Plans and exams']"); await p.click(".panel-tabs button", "Notes");
+  await p.open(C); await p.tool("Plans and exams"); await p.click(".panel-tabs button", "Notes");
   await p.see(".exam.near", "In 5 daysNetworksQuiz"); await p.see(".exam", "0 notes");
   await p.click(".exam"); await p.see(".panel .note", "No notes for this exam yet"); await p.gone(".note-row");
   await p.click(".panel .primary", "Add a note");

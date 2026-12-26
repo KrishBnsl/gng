@@ -87,7 +87,7 @@ inBrowser("contacts: typed in, or from a file with several", async (p) => {
 
 inBrowser("shared notes: a link, a file, votes, deleting, and nothing but web links open", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Plans and exams']"); await p.click(".panel-tabs button", "Notes");
+  await p.tool("Plans and exams"); await p.click(".panel-tabs button", "Notes");
   await p.see(".panel .note", "Nothing here yet");
   const add = async (title) => { await p.click(".panel .primary", "Add a note"); await p.fill(".sheet input[placeholder='Data Structures']", "OS"); await p.fill(".sheet input[placeholder^='Unit 3']", title); };
   await add("Paging"); await p.click(".sheet .primary");
@@ -114,7 +114,7 @@ inBrowser("shared notes: a link, a file, votes, deleting, and nothing but web li
 inBrowser("classes: add, see when everyone's free, remove", async (p) => {
   await p.start(C);
   await p.run(async () => { const a = await T.friend("Asha Rao"); await a.addClass({ day: 1, starts: "10:00", ends: "11:00", subject: "DBMS", room: null }); });
-  await p.click("[aria-label='Plans and exams']"); await p.click(".panel-tabs button", "Classes");
+  await p.tool("Plans and exams"); await p.click(".panel-tabs button", "Classes");
   await p.see(".panel .person", "Asha Rao");
   await p.click(".days button", "Mon");
   await p.click(".panel .tonal", "Add a class");
@@ -141,7 +141,7 @@ inBrowser("the map: who's where, sharing only the spot, then live, then off", as
     const [z] = await a.zones();
     await a.shareLocation("zone", { zone: z.id });
   }, C);
-  await p.click("[aria-label=Map]");
+  await p.tool("Map");
   await p.see(".pin[aria-label^='Asha Rao, Library']");
   await p.see(".tiles img");
   assert.equal(await p.run(() => document.querySelector(".tiles img").referrerPolicy), "origin");

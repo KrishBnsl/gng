@@ -106,6 +106,14 @@ class Page {
     await this.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
     for (const type of ["mousePressed", "mouseReleased"]) await this.cdp("Input.dispatchMouseEvent", { type, ...at, button, clickCount: 1 });
   }
+  /** Once nothing slides any more: a click goes where things are, not where they're going. */
+  still() { return this.until(() => document.getAnimations().every((a) => a.playState !== "running" || a.effect.getTiming().iterations === Infinity)); }
+  /** Something behind the + at the top of the chat. */
+  async tool(name) {
+    if (!await this.run(() => !!$t(".hub.shown"))) await this.click(".more-tools");
+    await this.still();
+    await this.click(".hub .tile-button", name);
+  }
   async type(text, sel) {
     if (sel) await this.run((s) => { $t(s).focus(); }, sel);
     await this.cdp("Input.insertText", { text });
@@ -148,7 +156,7 @@ class Page {
     await this.see(".chat-row, .chat-list .empty");
     if (chat) await this.open(chat);
   }
-  async open(chat) { await this.click(".chat-row", chat); await this.see(".chat-title", chat); await this.until(() => !$t(".note", "Loading messages")); }
+  async open(chat) { await this.click(".chat-row", chat); await this.see(".chat-title", chat); await this.until(() => !$t(".note", "Loading messages")); await this.still(); }
   /** Someone else writes something. */
   says(who, text, chat = "Chai Club") { return this.run((w, t, c) => T.says(w, t, c), who, text, chat); }
   async write(text) { await this.see(".composer textarea"); await this.type(text, ".composer textarea"); await this.key("Enter"); }
