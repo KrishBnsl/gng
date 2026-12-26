@@ -208,3 +208,24 @@ for (const dark of [false, true]) {
     assert.deepEqual(await p.run(hardToRead), []);
   });
 }
+
+for (const [w, h, phone] of [[1280, 800, false], [820, 1000, false]]) {
+  inBrowser(`the landing page's cards pile up and leave as one, at ${w} wide`, async (p) => {
+    await p.size(w, h, phone);
+    await p.go();
+    await p.see(".does dt");
+    const { least, piled, heights } = await p.run(async () => {
+      const cards = [...document.querySelectorAll(".does dl > div")], y = (e) => e.getBoundingClientRect().top;
+      const end = document.querySelector(".more").getBoundingClientRect().bottom + scrollY;
+      let least = Infinity, piled = Infinity;
+      for (let at = 0; at < end; at += 40) {
+        scrollTo({ top: at, behavior: "instant" });
+        for (let i = 1; i < cards.length; i++) least = Math.min(least, y(cards[i]) - y(cards[i - 1]));
+        piled = Math.min(piled, y(cards.at(-1)) - y(cards[0]));
+      }
+      return { least, piled, heights: cards.map((c) => c.offsetHeight) };
+    });
+    assert.ok(least >= 46, `every card's title stays in sight: ${least}px (${heights})`);
+    assert.ok(piled < 420, `they do pile up: ${piled}px`);
+  });
+}
