@@ -45,6 +45,7 @@ import com.gng.app.data.IST
 import com.gng.app.data.parseInstant
 import com.gng.app.data.LunchLog
 import com.gng.app.data.NewPlan
+import com.gng.app.data.Payload
 import com.gng.app.data.Plan
 import com.gng.app.data.PlanKind
 import com.gng.app.data.Rsvp
@@ -164,6 +165,17 @@ class PlansViewModel(private val c: AppContainer, private val ctx: GroupContext)
             .onFailure { error = it.friendly() }
     }
 
+    /** Everyone's answers stay, so if it moves, the chat hears about it. */
+    fun change(old: Plan, to: NewPlan, onDone: () -> Unit) = viewModelScope.launch {
+        runCatching { c.plans.update(old.id, to) }
+            .onSuccess {
+                onDone()
+                planMoved(old, to)?.takeIf { ctx.canSendMessages }?.let { c.outbox.send(groupId, Payload("text", text = it)) }
+                refreshPlans()
+            }
+            .onFailure { error = it.friendly() }
+    }
+
     fun rsvp(plan: Plan, answer: String) = viewModelScope.launch {
         runCatching { c.plans.rsvp(plan, answer) }.onSuccess { refreshPlans() }.onFailure { error = it.friendly() }
     }
@@ -181,6 +193,8 @@ class PlansViewModel(private val c: AppContainer, private val ctx: GroupContext)
 fun PlansTab(ctx: GroupContext, onMessage: (String) -> Unit = {}) {
     val vm = gngViewModel(key = "plans-${ctx.group.id}") { PlansViewModel(it, ctx) }
     var newPlan by remember { mutableStateOf<PlanKind?>(null) }
+    var editing by remember { mutableStateOf<Plan?>(null) }
+    var gone by remember { mutableStateOf<Plan?>(null) }
     var logLunch by remember { mutableStateOf(false) }
     MessageEffect(vm.error, vm::dismissError)
     MessageEffect(vm.message, vm::dismissMessage)
@@ -190,11 +204,15 @@ fun PlansTab(ctx: GroupContext, onMessage: (String) -> Unit = {}) {
 
     PlansContent(
         ctx = ctx, plans = vm.plans, rsvps = vm.rsvps, lunch = vm.lunch, lunchWindows = vm.lunchWindows,
-        onNewPlan = { newPlan = it }, onRsvp = vm::rsvp, onDelete = vm::delete, onLogLunch = { logLunch = true },
+        onNewPlan = { newPlan = it }, onRsvp = vm::rsvp, onDelete = { gone = it }, onEdit = { editing = it }, onLogLunch = { logLunch = true },
         bored = vm.bored, onBored = vm::imBored, onNotBored = vm::notBored, onMessage = onMessage,
         expenses = money.expenses, onExpenses = { showMoney = true },
     )
 
+    editing?.let { p ->
+        NewPlanSheet(p.planKind, ctx.group.id, dm = ctx.isDm, old = p, onDismiss = { editing = null }) { to -> vm.change(p, to) { editing = null } }
+    }
+    gone?.let { p -> ConfirmDelete("Delete ${p.title}?", "It disappears for everyone.", { gone = null }) { vm.delete(p) } }
     newPlan?.let { kind ->
         NewPlanSheet(kind, ctx.group.id, dm = ctx.isDm, onDismiss = { newPlan = null }) { plan -> vm.create(plan) { newPlan = null } }
     }
@@ -223,6 +241,7 @@ fun PlansContent(
     onMessage: (String) -> Unit = {},
     expenses: List<Expense>? = null,
     onExpenses: () -> Unit = {},
+    onEdit: (Plan) -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
@@ -255,7 +274,7 @@ fun PlansContent(
         items(plans, key = { it.id }) { p ->
             PlanCard(
                 p, rsvps.filter { it.planId == p.id }, ctx,
-                onRsvp = { onRsvp(p, it) }, onDelete = { onDelete(p) },
+                onRsvp = { onRsvp(p, it) }, onDelete = { onDelete(p) }, onEdit = { onEdit(p) },
             )
         }
         item {
@@ -369,6 +388,15 @@ private fun LunchWindowsCard(windows: List<TimeWindow>) {
 }
 
 private val DAY_TIME = DateTimeFormatter.ofPattern("EEE h:mm a")
+private val OTHER_DAY = DateTimeFormatter.ofPattern("d MMM")
+private val MOVED = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a", java.util.Locale.ENGLISH)
+
+/** What to tell the chat when a plan is changed, or null if everyone still ends up in the right place at the right time. */
+internal fun planMoved(old: Plan, to: NewPlan): String? {
+    val at = parseInstant(to.startsAt)
+    if (at == old.startsInstant && to.place == old.place) return null
+    return "📅 Changed plan: ${to.title}, ${at.atZone(IST).format(MOVED)}${to.place?.let { " at $it" }.orEmpty()}"
+}
 
 private fun whenLabel(p: Plan): String {
     val start = p.startsInstant.atZone(IST)
@@ -382,7 +410,7 @@ private fun whenLabel(p: Plan): String {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PlanCard(p: Plan, rsvps: List<Rsvp>, ctx: GroupContext, onRsvp: (String) -> Unit, onDelete: () -> Unit) {
+private fun PlanCard(p: Plan, rsvps: List<Rsvp>, ctx: GroupContext, onRsvp: (String) -> Unit, onDelete: () -> Unit, onEdit: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val mine = rsvps.firstOrNull { it.userId == ctx.me.id }?.answer
     val going = rsvps.filter { it.answer == "in" }.map { ctx.person(it.userId) }
@@ -407,6 +435,9 @@ private fun PlanCard(p: Plan, rsvps: List<Rsvp>, ctx: GroupContext, onRsvp: (Str
                     )
                 }
                 if (p.createdBy == ctx.me.id) {
+                    IconButton(onClick = onEdit) {
+                        GngIcon(GngIcons.Edit, "Change plan", tint = scheme.onSurfaceVariant)
+                    }
                     IconButton(onClick = onDelete) {
                         GngIcon(GngIcons.Delete, "Delete plan", tint = scheme.onSurfaceVariant)
                     }
@@ -451,11 +482,11 @@ private fun PlanCard(p: Plan, rsvps: List<Rsvp>, ctx: GroupContext, onRsvp: (Str
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, dm: Boolean = false, onCreate: (NewPlan) -> Unit) {
+fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, dm: Boolean = false, old: Plan? = null, onCreate: (NewPlan) -> Unit) {
     val now = ZonedDateTime.now(IST)
     var title by remember {
         mutableStateOf(
-            when (kind) {
+            old?.title ?: when (kind) {
                 PlanKind.Lunch -> "Lunch together?"
                 PlanKind.Snacks -> "Evening snacks"
                 PlanKind.Study -> "Group study"
@@ -463,21 +494,23 @@ fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, dm: Boo
             },
         )
     }
-    var place by remember { mutableStateOf(if (kind == PlanKind.Lunch) PLACES.first() else "") }
-    var tomorrow by remember { mutableStateOf(false) }
+    var place by remember { mutableStateOf(if (old != null) old.place.orEmpty() else if (kind == PlanKind.Lunch) PLACES.first() else "") }
+    val today = now.toLocalDate()
+    val was = old?.startsInstant?.atZone(IST)
+    var day by remember { mutableStateOf(was?.toLocalDate() ?: today) }
     var time by remember {
         mutableStateOf(
-            when (kind) {
+            was?.toLocalTime() ?: when (kind) {
                 PlanKind.Lunch -> LocalTime.of(13, 0)
                 PlanKind.Snacks -> LocalTime.of(17, 30)
                 else -> now.toLocalTime().plusHours(1).withMinute(0).withSecond(0).withNano(0)
             },
         )
     }
-    var note by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf(old?.note.orEmpty()) }
     var pickTime by remember { mutableStateOf(false) }
 
-    GngSheet(title = "New ${kind.label.lowercase()} plan", onDismiss = onDismiss) {
+    GngSheet(title = if (old != null) "Change plan" else "New ${kind.label.lowercase()} plan", onDismiss = onDismiss) {
         OutlinedTextField(
             title, { title = it.take(80) }, label = { Text("What's the plan?") },
             singleLine = true, modifier = Modifier.fillMaxWidth(),
@@ -499,8 +532,10 @@ fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, dm: Boo
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             SegmentedChoice(
-                choices = listOf(Choice(false, "Today"), Choice(true, "Tomorrow")),
-                selected = tomorrow, onSelect = { tomorrow = it },
+                // A plan made on the website can be on any other day: that stays a choice too.
+                choices = listOf(Choice(today, "Today"), Choice(today.plusDays(1), "Tomorrow")) +
+                    listOfNotNull(was?.toLocalDate()?.takeIf { it != today && it != today.plusDays(1) }?.let { Choice(it, it.format(OTHER_DAY)) }),
+                selected = day, onSelect = { day = it },
                 checkIcon = GngIcons.Check, modifier = Modifier.weight(1f),
             )
             OutlinedButton(onClick = { pickTime = true }) {
@@ -518,12 +553,11 @@ fun NewPlanSheet(kind: PlanKind, groupId: String, onDismiss: () -> Unit, dm: Boo
         Button(
             enabled = title.isNotBlank(),
             onClick = {
-                val day = LocalDate.now(IST).plusDays(if (tomorrow) 1 else 0)
                 val startsAt = ZonedDateTime.of(day, time, IST).toInstant()
                 onCreate(NewPlan(groupId, kind.db, title.trim(), place.trim().ifBlank { null }, startsAt.toString(), note.trim().ifBlank { null }))
             },
             modifier = Modifier.fillMaxWidth().height(52.dp),
-        ) { Text(if (dm) "Send it" else "Send it to the gang") }
+        ) { Text(if (old != null) "Save" else if (dm) "Send it" else "Send it to the gang") }
     }
     if (pickTime) GngTimePickerDialog(time, onDismiss = { pickTime = false }) { time = it; pickTime = false }
 }

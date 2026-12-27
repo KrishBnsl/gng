@@ -488,6 +488,8 @@ export class Backend extends EventTarget {
     return { plans: plans.map((p) => ({ ...p, rsvps: rsvps.filter((r) => r.plan_id === p.id) })), exams };
   }
   addPlan(plan) { return must(this.db.from("plans").insert(plan)); }
+  /** Everyone's answers stay. */
+  updatePlan(id, { title, place, note, starts_at }) { return must(this.db.from("plans").update({ title, place, note, starts_at }).eq("id", id)); }
   deletePlan(id) { return must(this.db.from("plans").delete().eq("id", id)); }
   rsvp(plan, answer) { return must(this.db.from("plan_rsvps").upsert({ plan_id: plan.id, group_id: plan.group_id, answer }, { onConflict: "plan_id,user_id" })); }
   /** What everyone I share a gang with had today; one each. */
@@ -498,6 +500,7 @@ export class Backend extends EventTarget {
     return must(this.db.from("exams").select("*").eq("group_id", group).gte("exam_date", yesterday).order("exam_date", { ascending: true }));
   }
   addExam(exam) { return must(this.db.from("exams").insert(exam)); }
+  deleteExam(id) { return must(this.db.from("exams").delete().eq("id", id)); }
 
   // --- attendance (mine alone), shared expenses and "I'm bored" (migration 0018) ---
 

@@ -79,6 +79,8 @@ import com.gng.core.LatLng
 import com.gng.core.Timetable
 import com.gng.core.UpcomingBirthday
 import com.gng.core.hhmm
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -122,17 +124,27 @@ class SquadViewModel(private val c: AppContainer, private val ctx: GroupContext)
     fun dismissError() { error = null }
 
     fun checkInNow() = viewModelScope.launch {
-        message = when (val r = runCatching { c.checkIn.run() }.getOrElse { error = it.friendly(); return@launch }) {
+        val r = runCatching { c.checkIn.run() }.getOrElse { error = it.friendly(); return@launch }
+        message = trouble(r) ?: when (r) {
             is CheckIn.Result.Shared -> r.zoneName?.let { "Checked in at $it" } ?: "Checked in, but not at a pinned spot"
-            CheckIn.Result.SharingOff -> "Sharing is off, nobody can see you"
-            CheckIn.Result.NoPermission -> "Location permission needed"
-            CheckIn.Result.NoFix -> "Couldn't get a GPS fix, try again outside"
+            else -> "Sharing is off, nobody can see you"
         }
         changeTick++
     }
 
+    private fun trouble(r: CheckIn.Result): String? = when (r) {
+        CheckIn.Result.NoPermission -> "Location permission needed"
+        CheckIn.Result.NoFix -> "Couldn't get a GPS fix, try again outside"
+        else -> null
+    }
+
+    /** False while the server hasn't heard that I stopped sharing: until then the others may still see me. */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val told = c.settings.sharingTold.transformLatest { if (!it) delay(1_500); emit(it) } // usually it's a blink
+        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
     fun setMode(mode: SharingMode, liveFor: Duration? = null) = viewModelScope.launch {
-        runCatching { c.checkIn.setMode(mode, liveFor) }.onFailure { error = it.friendly() }
+        runCatching { c.checkIn.setMode(mode, liveFor) }.onSuccess { r -> trouble(r)?.let { message = it } }.onFailure { error = it.friendly() }
         changeTick++
     }
 
@@ -150,6 +162,7 @@ class SquadViewModel(private val c: AppContainer, private val ctx: GroupContext)
 fun SquadTab(ctx: GroupContext, onTimetable: () -> Unit, onMessage: (String) -> Unit) {
     val vm = gngViewModel(key = "squad-${ctx.group.id}") { SquadViewModel(it, ctx) }
     val sharing by vm.sharing.collectAsStateWithLifecycle()
+    val told by vm.told.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var pinSheet by remember { mutableStateOf(false) }
     var pendingMode by remember { mutableStateOf<Pair<SharingMode, Duration?>?>(null) }
@@ -176,7 +189,7 @@ fun SquadTab(ctx: GroupContext, onTimetable: () -> Unit, onMessage: (String) -> 
     }
 
     SquadContent(
-        ctx = ctx, presence = pv.presence, classes = vm.classes, sharing = sharing, myLatLng = pv.myLatLng,
+        ctx = ctx, presence = pv.presence, classes = vm.classes, sharing = sharing, told = told, myLatLng = pv.myLatLng,
         birthdays = vm.birthdays,
         onMode = ::choose, onCheckIn = vm::checkInNow, onPin = { pinSheet = true },
         onLocationSettings = {
@@ -212,6 +225,7 @@ fun SquadContent(
     onFind: (Presence, String) -> Unit,
     onMessage: (String) -> Unit = {},
     now: Instant = Instant.now(),
+    told: Boolean = true,
 ) {
     val scheme = MaterialTheme.colorScheme
     val nowIst = LocalDateTime.ofInstant(now, IST)
@@ -268,7 +282,8 @@ fun SquadContent(
                             selected = effective, onSelect = onMode, checkIcon = GngIcons.Check,
                         )
                         Text(
-                            when (effective) {
+                            if (!told) "Waiting for a connection to change this. Until then the others can still see where you were last."
+                            else when (effective) {
                                 SharingMode.Off -> "Invisible. Nobody can see where you are."
                                 SharingMode.Zone -> "The gang sees which spot you're at, like the Library or Mic Mac. Never your exact location."
                                 SharingMode.Live -> "Exact location shared until ${sharing.liveUntil?.atZone(IST)?.toLocalTime()?.hhmm()}, then back to spot only."

@@ -161,7 +161,6 @@ data class ChatUiState(
     val reactions: Map<Long, Map<String, String>> = emptyMap(),
     val loaded: Boolean = true,
     val reachedStart: Boolean = false,
-    val uploads: Int = 0,
     val replyTo: ChatMessage? = null,
     /** Someone you don't share a gang with wants to message you. */
     val incomingRequest: Boolean = false,
@@ -271,7 +270,7 @@ fun ChatScreen(
     }
 
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-        if (uris.isNotEmpty()) vm.sendImages(context, uris)
+        if (uris.isNotEmpty()) vm.sendImages(uris)
     }
     // The camera's photo (or one picked to be seen once) is looked at before it's sent.
     var review by rememberSaveable { mutableStateOf<String?>(null) }
@@ -287,17 +286,13 @@ fun ChatScreen(
         )
     }
     val pickOnce = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { reviewOnce = true; review = uri.toString() } }
-    var reviewCaption by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(vm.unsentPhoto) {
-        val back = vm.unsentPhoto ?: return@LaunchedEffect
-        reviewOnce = back.once; reviewCaption = back.caption; review = back.uri.toString()
-        vm.unsentPhoto = null
-    }
     review?.let { photo ->
         val uri = android.net.Uri.parse(photo)
-        PhotoReview(uri, startOnce = reviewOnce, startCaption = reviewCaption, onDismiss = { review = null; reviewCaption = ""; vm.discardShot(uri) }) { caption, once -> review = null; reviewCaption = ""; vm.sendPhoto(uri, caption, once) }
+        PhotoReview(uri, startOnce = reviewOnce, onDismiss = { review = null; vm.discardShot(uri) }) { caption, once -> review = null; vm.sendPhoto(uri, caption, once) }
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::sendFile) }
+
+    val saveMedia = rememberGallerySaver(say = { vm.error = it }) { vm.saveMedia(it) }
 
     // "Tap to join" on a call: needs the mic, then opens the call screen.
     var callToJoin by remember { mutableStateOf<String?>(null) }
@@ -322,7 +317,7 @@ fun ChatScreen(
     ChatContent(
         ctx = ctx,
         state = ChatUiState(
-            vm.messages, vm.reactions, vm.loaded, vm.reachedStart, vm.uploads, vm.replyTo,
+            vm.messages, vm.reactions, vm.loaded, vm.reachedStart, vm.replyTo,
             incomingRequest = vm.incomingRequest, outgoingRequest = vm.outgoingRequest,
             editing = vm.editing,
             typing = vm.typing,
@@ -356,7 +351,7 @@ fun ChatScreen(
             onSticker = vm::sendSticker,
             onGif = { vm.sendGif(it) },
             onOpenFile = { stepOut(); vm.openFile(context, it) },
-            onSaveMedia = { vm.saveMedia(it) },
+            onSaveMedia = saveMedia,
             onSaveSticker = { vm.saveSticker(it) },
             onForward = vm::forward,
             onRemoveLink = vm::removeLink,
@@ -638,12 +633,6 @@ fun ChatContent(
             }
         }
 
-        if (state.uploads > 0) {
-            Text(
-                "Encrypting and uploading ${state.uploads}…", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-            )
-        }
         if (state.typing.isNotEmpty()) TypingLine(state.typing.map { ctx.nameOf(it).substringBefore(' ') }, ctx.isDm)
         state.link?.takeIf { ctx.canSendMessages && state.editing == null }?.let { LinkDraft(it, actions.onRemoveLink) }
         state.replyTo?.let { target -> ReplyBanner(target, ctx, onClose = { actions.onReply(null) }) }

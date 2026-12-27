@@ -1,5 +1,9 @@
 package com.gng.app.ui.root
 
+import kotlinx.coroutines.delay
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import com.gng.app.ui.tide.rememberStage
 import com.gng.app.ui.invite.JoinGangDialog
 import androidx.compose.runtime.getValue
@@ -93,6 +97,18 @@ fun MainNav(
                 if (Build.VERSION.SDK_INT >= 33) activity?.setRecentsScreenshotEnabled(true)
                 else activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
                 runCatching { nav.popBackStack("groups", inclusive = false) }
+            }
+        }
+    }
+    // Checks in when gng is opened, and while you're live and it stays open, keeps up with where you are.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val checkIn = context.container.checkIn
+            runCatching { checkIn.onOpen() }
+            while (true) {
+                delay(30_000)
+                runCatching { checkIn.follow() }
             }
         }
     }

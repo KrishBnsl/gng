@@ -14,6 +14,7 @@ serialization = "1.9.0"
 supabase = "3.2.6"
 ktor = "3.3.1"
 junit = "5.11.4"
+robolectric = "4.15.1"
 tink = "1.23.0"
 coil = "3.3.0"
 emojiPicker = "1.5.0"
@@ -56,6 +57,8 @@ supabase-postgrest = { module = "io.github.jan-tennert.supabase:postgrest-kt" }
 supabase-realtime = { module = "io.github.jan-tennert.supabase:realtime-kt" }
 supabase-functions = { module = "io.github.jan-tennert.supabase:functions-kt" }
 supabase-storage = { module = "io.github.jan-tennert.supabase:storage-kt" }
+ktor-client-mock = { module = "io.ktor:ktor-client-mock", version.ref = "ktor" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 tink-android = { module = "com.google.crypto.tink:tink-android", version.ref = "tink" }
 androidx-emoji-picker = { module = "androidx.emoji2:emoji2-emojipicker", version.ref = "emojiPicker" }

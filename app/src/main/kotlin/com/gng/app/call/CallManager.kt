@@ -24,11 +24,14 @@ import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.realtime.decodeJoinsAs
 import io.github.jan.supabase.realtime.decodeLeavesAs
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,7 +104,15 @@ data class CallUi(
     val routes: List<AudioRoute> = listOf(AudioRoute.Earpiece, AudioRoute.Speaker),
     val connectedAt: Long? = null,
     val endedReason: String? = null,
+    /** Just the two of you: it's over as soon as one of you leaves. */
+    val isDm: Boolean = false,
 )
+
+/**
+ * Who's in a call, as far as this phone knows. [peers]: people it has a connection with. [present]: people who said they're
+ * in it and haven't left. A phone that lost its own connection has no peers either, but the others are still talking.
+ */
+internal fun endsWithoutMe(isDm: Boolean, peers: Collection<String>, present: Collection<String>): Boolean = isDm || (peers.isEmpty() && present.isEmpty())
 
 @Serializable
 private data class Signal(
@@ -181,6 +192,12 @@ class CallManager(
     private val peerLock = Mutex()
     private var channel: RealtimeChannel? = null
     private var jobs = mutableListOf<Job>()
+    /** Goes up with every call that's started, joined or left, so that whatever was waiting for the last one can tell. */
+    private var attempt = 0
+    private var setup: Job? = null
+    /** Leaving a call, while that's going on: the next one waits for it before it takes the microphone and camera. */
+    private var closing: Job? = null
+    private val present = mutableSetOf<String>()
     private var audioTrack: AudioTrack? = null
     private var videoTrack: VideoTrack? = null
     private var videoSource: VideoSource? = null
@@ -205,10 +222,11 @@ class CallManager(
     // --- starting, ringing, answering --------------------------------------------------
 
     /** Starts a call in [groupId] (or joins the one already going there). */
-    suspend fun start(groupId: String, title: String, video: Boolean) {
-        if (_state.value != null) return
+    suspend fun start(groupId: String, title: String, video: Boolean, isDm: Boolean) {
+        if (busy) return
+        val mine = ++attempt
         // Show "Calling…" straight away; the call row comes back from the server a moment later.
-        _state.value = CallUi("", groupId, title, video, CallPhase.Calling, camOn = video, speakerOn = video)
+        _state.value = CallUi("", groupId, title, video, CallPhase.Calling, camOn = video, speakerOn = video, isDm = isDm)
         val call = try {
             client.postgrest.rpc("start_call", buildJsonObject {
                 put("gid", groupId)
@@ -217,25 +235,38 @@ class CallManager(
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.w(TAG, "start_call failed", e)
-            dismiss("Couldn't start the call")
+            if (attempt == mine) dismiss("Couldn't start the call")
             return
         }
-        join(call, title, outgoing = call.startedBy == myId())
+        if (attempt != mine) {
+            // Hung up while the server was still answering. If this is the call that made, nobody should be rung for it.
+            if (isNew(call)) runCatching { endCallOnServer(call.id) }
+            return
+        }
+        join(call, title, outgoing = call.startedBy == myId(), isDm = isDm)
     }
 
+    /** In a call, or about to be. The moment in which "Call ended" still shows doesn't count. */
+    private val busy get() = _state.value.let { it != null && it.phase != CallPhase.Ended }
+
+    /** Whether I just started this, rather than walked in on one that was going on. */
+    private fun isNew(call: CallRow) = call.startedBy == myId() && call.answeredAt == null
+
     /** Joins an existing call, e.g. from the "started a call" message in a gang chat. */
-    suspend fun joinExisting(call: CallRow, title: String) {
-        if (_state.value != null || call.endedAt != null) return
-        join(call, title, outgoing = false)
+    suspend fun joinExisting(call: CallRow, title: String, isDm: Boolean) {
+        if (busy || call.endedAt != null) return
+        attempt++
+        join(call, title, outgoing = false, isDm = isDm)
     }
 
     /** Shows an incoming call. Returns false if we're already busy with it (or another call). */
     fun ring(call: CallRow, title: String, caller: String, isDm: Boolean): Boolean {
         // Push and realtime both report new calls; also never re-ring one you've declined.
-        if (_state.value != null || !seenCalls.add(call.id)) return false
+        if (busy || !seenCalls.add(call.id)) return false
+        attempt++
         ringing = call
         ringingIsDm = isDm
-        _state.value = CallUi(call.id, call.groupId, title, call.video, CallPhase.Ringing, incomingFrom = caller, camOn = call.video)
+        _state.value = CallUi(call.id, call.groupId, title, call.video, CallPhase.Ringing, incomingFrom = caller, camOn = call.video, isDm = isDm)
         prewarm()
         scope.launch {
             delay(Notifier.RING_TIMEOUT_MS)
@@ -251,7 +282,7 @@ class CallManager(
         notifier.cancelCall(call.id)
         ringing = null
         // Replaces the ringing state without passing through null.
-        join(if (withVideo) call else call.copy(video = false), title, outgoing = false)
+        join(if (withVideo) call else call.copy(video = false), title, outgoing = false, isDm = ringingIsDm)
     }
 
     suspend fun decline(callId: String) {
@@ -364,31 +395,39 @@ class CallManager(
         else -> null
     }
 
-    suspend fun hangUp() = leave(endForEveryone = null, reason = null)
+    suspend fun hangUp() = withContext(Dispatchers.Main.immediate) { leave(endForEveryone = null, reason = null) }
 
     // --- the actual call ------------------------------------------------------------------
 
-    private suspend fun join(call: CallRow, title: String, outgoing: Boolean) {
+    private suspend fun join(call: CallRow, title: String, outgoing: Boolean, isDm: Boolean) {
+        val mine = attempt
         seenCalls += call.id
         onCallChanged(call)
-        try {
-            connect(call, title, outgoing)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            leave(endForEveryone = false, reason = "Couldn't connect")
-        }
-    }
-
-    private suspend fun connect(call: CallRow, title: String, outgoing: Boolean) {
-        val me = myId() ?: return
         _state.value = CallUi(
             call.id, call.groupId, title, call.video,
             phase = if (outgoing) CallPhase.Calling else CallPhase.Connecting,
-            camOn = call.video, speakerOn = call.video,
+            camOn = call.video, speakerOn = call.video, isDm = isDm,
         )
+        // A job of its own: it carries on if the screen that started it goes away, and leaving stops it wherever it is.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                closing?.join()
+                connect(call, outgoing)
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                Log.w(TAG, "couldn't connect", e)
+                scope.launch { if (attempt == mine) leave(endForEveryone = false, reason = "Couldn't connect") }
+            }
+        }
+        setup = job
+        job.join()
+    }
+
+    private suspend fun connect(call: CallRow, outgoing: Boolean) {
+        val me = myId() ?: return
         startAudio(speaker = call.video)
         refreshRoutes()
-        withContext(Dispatchers.Default) { createLocalTracks(call.video) }
+        withContext(Dispatchers.Default) { createLocalTracks(call.video) } // and stops here if I've left
         _state.update { it?.copy(localVideo = videoTrack, camOn = videoTrack != null) }
         CallService.start(context)
 
@@ -409,6 +448,7 @@ class CallManager(
         jobs += scope.launch {
             presence.collect { action ->
                 val joined = action.decodeJoinsAs<PresenceState>().filter { it.userId != me }
+                present += joined.map { it.userId }
                 joined.forEach { p ->
                     upsertParticipant(p.userId) { it.copy(micOn = p.mic, camOn = p.cam) }
                     meet(p.userId)
@@ -418,7 +458,7 @@ class CallManager(
                 val stillHere = joined.map { it.userId }.toSet()
                 action.decodeLeavesAs<PresenceState>()
                     .filter { it.userId != me && it.userId !in stillHere }
-                    .forEach { closePeer(it.userId) }
+                    .forEach { present -= it.userId; closePeer(it.userId) }
             }
         }
         jobs += scope.launch {
@@ -426,12 +466,13 @@ class CallManager(
                 when {
                     // Someone just joined and is announcing themselves to everyone.
                     s.type == "hello" && s.from != me -> {
+                        present += s.from
                         upsertParticipant(s.from) { it }
                         meet(s.from)
                         // If it's their job to make the offer, tell them we're here so they don't wait for presence.
                         if (me > s.from) runCatching { send(Signal(me, s.from, "here")) }
                     }
-                    s.to == me -> runCatching { onSignal(s) }.onFailure { Log.w(TAG, "signal ${s.type} from ${s.from} failed", it) }
+                    s.to == me -> runCatching { if (s.type != "bye") present += s.from; onSignal(s) }.onFailure { Log.w(TAG, "signal ${s.type} from ${s.from} failed", it) }
                 }
             }
         }
@@ -455,7 +496,7 @@ class CallManager(
             // Nobody picked up.
             jobs += scope.launch {
                 delay(Notifier.RING_TIMEOUT_MS)
-                if (_state.value?.participants?.none { it.connected } != false) leave(endForEveryone = true, reason = "No answer")
+                if (_state.value?.participants?.none { it.connected } != false) leave(endForEveryone = null, reason = "No answer")
             }
         }
     }
@@ -616,7 +657,7 @@ class CallManager(
                 upsertParticipant(s.from) { it }
                 meet(s.from)
             }
-            "bye" -> closePeer(s.from)
+            "bye" -> { present -= s.from; closePeer(s.from) }
         }
     }
 
@@ -723,12 +764,13 @@ class CallManager(
         pc?.dispose()
         _state.update { s -> s?.copy(participants = s.participants.filterNot { it.userId == userId }) }
         val s = _state.value ?: return
+        // Nobody left, as far as this phone can tell. Maybe it's this phone that lost everyone, so [leave] looks before
+        // ending it for the others.
         when {
-            // Two-person call and the other side left: we're done too.
-            s.phase == CallPhase.Active && s.participants.isEmpty() -> leave(endForEveryone = true, reason = "Call ended")
+            s.phase == CallPhase.Active && s.participants.isEmpty() -> leave(endForEveryone = null, reason = if (failed) "Connection lost" else "Call ended")
             // Never managed to connect at all.
             failed && s.phase != CallPhase.Active && s.participants.isEmpty() ->
-                leave(endForEveryone = true, reason = if (hasTurn) "Couldn't connect" else "Couldn't connect. This network may block calls")
+                leave(endForEveryone = null, reason = if (hasTurn) "Couldn't connect" else "Couldn't connect. This network may block calls")
         }
     }
 
@@ -744,44 +786,63 @@ class CallManager(
 
     /**
      * Leaves the call. [endForEveryone]: true ends it on the server, false never does,
-     * null ends it only if nobody else is still in it.
+     * null ends it only if nobody else is still in it, or it's a DM ([endsWithoutMe]).
      */
     private suspend fun leave(endForEveryone: Boolean?, reason: String?) {
         val s = _state.value ?: return
         if (s.phase == CallPhase.Ended) return
-        _state.value = s.copy(phase = CallPhase.Ended, endedReason = reason)
+        val ended = s.copy(phase = CallPhase.Ended, endedReason = reason)
+        _state.value = ended
+        attempt++
         val me = myId()
+        val done = Job()
+        closing = done
+        val connecting = setup
         withContext(NonCancellable) {
-            val others = peerLock.withLock { peers.keys.toList() }
-            if (me != null) others.forEach { runCatching { send(Signal(me, it, "bye")) } }
-            val shouldEnd = endForEveryone ?: others.isEmpty()
-            if (shouldEnd) runCatching { endCallOnServer(s.callId) }
-            jobs.forEach { it.cancel() }
-            jobs.clear()
-            channel?.let { runCatching { client.realtime.removeChannel(it) } }
-            channel = null
-            peerLock.withLock {
-                peers.values.forEach { it.dispose() }
-                peers.clear()
-                pendingIce.clear()
-                meeting.clear()
-                iceRestarts.clear()
+            try {
+                connecting?.cancelAndJoin()
+                val others = peerLock.withLock { peers.keys.toList() }
+                // Also to those I lost: the server may still reach them.
+                if (me != null) (others + present).distinct().forEach { runCatching { send(Signal(me, it, "bye")) } }
+                val shouldEnd = endForEveryone ?: endsWithoutMe(s.isDm, others, present)
+                // No id yet: [start] is still waiting for it, and ends the call itself.
+                if (shouldEnd && s.callId.isNotEmpty()) scope.launch { runCatching { endCallOnServer(s.callId) } }
+                jobs.forEach { it.cancel() }
+                jobs.clear()
+                channel?.let { runCatching { client.realtime.removeChannel(it) } }
+                channel = null
+                peerLock.withLock {
+                    peers.values.forEach { it.dispose() }
+                    peers.clear()
+                    pendingIce.clear()
+                    meeting.clear()
+                    iceRestarts.clear()
+                }
+                present.clear()
+                releaseLocalTracks()
+                stopAudio()
+                CallService.stop(context)
+            } finally {
+                done.complete()
             }
-            releaseLocalTracks()
-            stopAudio()
-            CallService.stop(context)
         }
-        delay(1200) // let "Call ended" show for a moment
-        if (_state.value?.callId == s.callId) _state.value = null
+        clearSoon(ended)
     }
 
     private fun dismiss(reason: String) {
         val s = _state.value ?: return
         notifier.cancelCall(s.callId)
-        _state.value = s.copy(phase = CallPhase.Ended, endedReason = reason)
+        val ended = s.copy(phase = CallPhase.Ended, endedReason = reason)
+        _state.value = ended
+        attempt++
+        clearSoon(ended)
+    }
+
+    /** Lets "Call ended" show for a moment, unless there's a new call by then. */
+    private fun clearSoon(ended: CallUi) {
         scope.launch {
             delay(1200)
-            if (_state.value?.callId == s.callId) _state.value = null
+            _state.update { if (it?.phase == CallPhase.Ended && it.callId == ended.callId) null else it }
         }
     }
 

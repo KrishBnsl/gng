@@ -266,7 +266,7 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
     /** In [channel], or in the gang's main chat. */
     fun call(video: Boolean, channel: Conversation? = null) = viewModelScope.launch {
         val title = (ctx?.title ?: return@launch) + (channel?.let { " · ${it.channelTitle}" } ?: "")
-        runCatching { c.calls.start(channel?.id ?: groupId, title, video) }.onFailure { error = it.friendly() }
+        runCatching { c.calls.start(channel?.id ?: groupId, title, video, isDm = ctx?.isDm == true) }.onFailure { error = it.friendly() }
     }
 
     /** The code both people should see in a DM, if nobody's key was swapped. */

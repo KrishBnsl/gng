@@ -553,7 +553,7 @@ class App {
     this.callScreen = import("./call-view.js").then(({ callView }) => { this.closeCallScreen = this.stopped.signal.aborted ? null : callView(this, this.calls); });
     await attempt(() => this.callScreen);
   }
-  call(v, video) { return this.calls.start(v.id, this.fullName(v), video); }
+  call(v, video) { return this.calls.start(v.id, this.fullName(v), video, v.kind === "dm"); }
   onCallRow(row) {
     const v = this.convs.find((x) => x.id === row.group_id);
     const secret = v && this.concealed(v);

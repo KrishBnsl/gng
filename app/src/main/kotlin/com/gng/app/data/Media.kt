@@ -53,16 +53,31 @@ class MediaRepository(
 
     // --- picking & preparing ---------------------------------------------------------
 
-    suspend fun read(uri: Uri): PickedFile = withContext(Dispatchers.IO) {
-        val resolver = context.contentResolver
+    /** A file's name and size, or -1 if the other app doesn't say. */
+    suspend fun describe(uri: Uri): Pair<String, Long> = withContext(Dispatchers.IO) {
         var name = "file"
         var size = -1L
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
             if (it.moveToFirst()) {
                 name = it.getString(0) ?: name
                 if (!it.isNull(1)) size = it.getLong(1)
             }
         }
+        name to size
+    }
+
+    /** How big a picture is when it's the right way up. */
+    fun sizeOf(file: File): Pair<Int?, Int?> {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, o)
+        if (o.outWidth <= 0) return null to null
+        val turned = runCatching { ExifInterface(file).rotationDegrees % 180 != 0 }.getOrDefault(false)
+        return if (turned) o.outHeight to o.outWidth else o.outWidth to o.outHeight
+    }
+
+    suspend fun read(uri: Uri): PickedFile = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val (name, size) = describe(uri)
         require(size <= MAX_ATTACHMENT_BYTES) { "That's over 25 MB, share a Drive link instead" }
         val bytes = resolver.openInputStream(uri)?.use { input ->
             // Size can be unknown, so stop reading as soon as we pass the limit.
@@ -158,7 +173,7 @@ class MediaRepository(
     /** The decrypted file, downloading it first if needed. */
     suspend fun file(ref: MediaRef): File {
         val target = File(dir, ref.sha256 + extension(ref.mime))
-        if (target.exists()) return target
+        if (target.exists()) return target.also { it.setLastModified(System.currentTimeMillis()) } // see [trim]
         return inFlight.getOrPut(ref.sha256) { Mutex() }.withLock {
             if (target.exists()) return@withLock target
             withContext(Dispatchers.IO) {
@@ -175,11 +190,20 @@ class MediaRepository(
 
     fun cachedFile(ref: MediaRef): File? = File(dir, ref.sha256 + extension(ref.mime)).takeIf { it.exists() }
 
+    /** Keeps the opened copies from piling up: the ones looked at longest ago go first. They can be downloaded again. */
+    suspend fun trim(limit: Long = MAX_CACHE_BYTES) = withContext(Dispatchers.IO) { trimOldest(dir, limit) }
+
+    /** Everything readable that chats left on this phone, for logging out. */
+    suspend fun wipe() = withContext(Dispatchers.IO) {
+        context.cacheDir.listFiles { f -> f.name in setOf("media", "shared", "voice") || f.name.startsWith("video-") }?.forEach { it.deleteRecursively() }
+    }
+
     // --- sharing out ---------------------------------------------------------------
 
     suspend fun saveToGallery(ref: MediaRef) = withContext(Dispatchers.IO) {
+        if (needsStoragePermission(context)) error(ALLOW_STORAGE)
         val file = file(ref)
-        val name = ref.name ?: "gng_${System.currentTimeMillis()}${extension(ref.mime)}"
+        val name = ref.name?.let(::plainName) ?: "gng_${System.currentTimeMillis()}${extension(ref.mime)}"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, ref.mime)
@@ -191,14 +215,20 @@ class MediaRepository(
             else -> MediaStore.Files.getContentUri("external")
         }
         val uri = context.contentResolver.insert(collection, values) ?: error("Couldn't save")
-        context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+        try {
+            (context.contentResolver.openOutputStream(uri) ?: error("Couldn't save")).use { out -> file.inputStream().use { it.copyTo(out) } }
+        } catch (e: Throwable) {
+            // Not an empty picture in the gallery.
+            runCatching { context.contentResolver.delete(uri, null, null) }
+            throw e
+        }
     }
 
     /** Intent that opens the attachment in another app (PDF viewer, etc.). */
     suspend fun openIntent(ref: MediaRef): Intent {
         val file = file(ref)
         // Give it its real name so the other app shows something sensible.
-        val shared = File(File(context.cacheDir, "shared").apply { mkdirs() }, ref.name ?: file.name)
+        val shared = File(File(context.cacheDir, "shared").apply { mkdirs() }, ref.name?.let(::plainName) ?: file.name)
         withContext(Dispatchers.IO) { file.copyTo(shared, overwrite = true) }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", shared)
         return Intent(Intent.ACTION_VIEW).setDataAndType(uri, ref.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -238,6 +268,24 @@ class MediaRepository(
 
         fun extension(mime: String): String =
             MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { ".$it" } ?: ""
+
+        private const val MAX_CACHE_BYTES = 500L * 1024 * 1024
+        const val ALLOW_STORAGE = "Allow storage for gng to save photos"
+
+        /** Up to Android 9, saving to the gallery has to be allowed first. */
+        fun needsStoragePermission(context: Context) = Build.VERSION.SDK_INT < 29 &&
+            context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        /** A name someone else chose, without anything that would put the file in another folder. */
+        internal fun plainName(name: String): String =
+            name.substringAfterLast('/').substringAfterLast('\\').filter { it >= ' ' }.trim().trimStart('.').take(120).ifEmpty { "file" }
+
+        /** Deletes the files in [dir] that were used longest ago, until the rest fits in [limit]. */
+        internal fun trimOldest(dir: File, limit: Long) {
+            val files = dir.listFiles { f -> f.isFile }?.sortedByDescending { it.lastModified() } ?: return
+            var total = 0L
+            files.forEach { total += it.length(); if (total > limit) it.delete() }
+        }
 
         fun mimeFromName(name: String): String =
             MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase())

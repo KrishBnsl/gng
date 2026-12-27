@@ -1,6 +1,7 @@
 package com.gng.app.crypto
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Base64
 import com.google.crypto.tink.HybridDecrypt
 import com.google.crypto.tink.HybridEncrypt
@@ -28,17 +29,19 @@ private val random = SecureRandom()
 fun randomBytes(n: Int) = ByteArray(n).also(random::nextBytes)
 
 /**
- * This device's X25519 identity key (HPKE). Tink keeps the private half in shared preferences,
+ * The X25519 identity key (HPKE) of one [account] on this device. Tink keeps the private half in shared preferences,
  * encrypted under a master key in the Android Keystore. It only leaves the device when the user links
  * a browser, encrypted for that browser, or backs it up, locked with their recovery code ([KeyBackup]).
+ * It stays when they log out: with it they read their old messages again when they're back.
  */
-class IdentityKeys(context: Context) {
+class IdentityKeys(context: Context, account: String) {
     private val handle: KeysetHandle
 
     init {
         HybridConfig.register()
+        adopt(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE), account)
         handle = AndroidKeysetManager.Builder()
-            .withSharedPref(context, KEYSET, PREFS)
+            .withSharedPref(context, nameFor(account), PREFS)
             .withKeyTemplate(KeyTemplates.get("DHKEM_X25519_HKDF_SHA256_HKDF_SHA256_AES_256_GCM_RAW"))
             .withMasterKeyUri(MASTER_KEY)
             .build()
@@ -60,19 +63,31 @@ class IdentityKeys(context: Context) {
     fun unwrap(wrapped: String, context: String): ByteArray = decrypter.decrypt(wrapped.unb64(), context.toByteArray())
 
     companion object {
-        private const val KEYSET = "identity_keyset"
+        internal const val KEYSET = "identity_keyset"
+        internal fun nameFor(account: String) = "${KEYSET}_$account"
+
+        /**
+         * Up to 0.9.0 a phone had one key, whoever was logged in. It goes to the account that's logged in when gng is
+         * updated; anyone else gets their own. The stored form doesn't depend on its name, so it's moved as it is.
+         */
+        internal fun adopt(prefs: SharedPreferences, account: String) {
+            val old = prefs.getString(KEYSET, null) ?: return
+            if (prefs.contains(nameFor(account))) return
+            // In one step: at no moment is it in neither place, where a new key would be made instead.
+            check(prefs.edit().putString(nameFor(account), old).remove(KEYSET).commit()) { "Couldn't move the encryption key" }
+        }
         private const val PREFS = "gng_crypto"
         private const val MASTER_KEY = "android-keystore://gng_identity_master"
 
         /** Puts a key from a backup in the place of this phone's own, stored the same way. [keyId]: what it has to turn out to be. */
         @Suppress("DEPRECATION") // Tink has no newer way to store a keyset where AndroidKeysetManager looks for it.
-        fun replace(context: Context, exported: String, keyId: String): IdentityKeys {
+        fun replace(context: Context, account: String, exported: String, keyId: String): IdentityKeys {
             HybridConfig.register()
             val key = TinkProtoKeysetFormat.parseKeyset(exported.unb64(), InsecureSecretKeyAccess.get())
             check(keyIdOf(TinkProtoKeysetFormat.serializeKeysetWithoutSecret(key.publicKeysetHandle).b64()) == keyId) { "This backup is damaged" }
-            IdentityKeys(context) // makes sure the master key exists
-            key.write(SharedPrefKeysetWriter(context, KEYSET, PREFS), AndroidKeystoreKmsClient().getAead(MASTER_KEY))
-            return IdentityKeys(context).also { check(it.keyId == keyId) { "Couldn't store the key" } }
+            IdentityKeys(context, account) // makes sure the master key exists
+            key.write(SharedPrefKeysetWriter(context, nameFor(account), PREFS), AndroidKeystoreKmsClient().getAead(MASTER_KEY))
+            return IdentityKeys(context, account).also { check(it.keyId == keyId) { "Couldn't store the key" } }
         }
 
         fun keyIdOf(publicKey: String): String = publicKey.unb64().sha256().hex().take(16)

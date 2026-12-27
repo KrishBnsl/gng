@@ -31,6 +31,10 @@ class GngApp : Application() {
                 .components { if (Build.VERSION.SDK_INT >= 28) add(AnimatedImageDecoder.Factory()) else add(GifDecoder.Factory()) }
                 .build()
         }
+        scope.launch {
+            runCatching { container.outbox.tidy() }
+            runCatching { container.media.trim() }
+        }
         // Track whether anything is on screen, so we don't notify about the chat you're reading.
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var started = 0

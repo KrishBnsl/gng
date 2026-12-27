@@ -256,6 +256,7 @@ data class Exam(
     val subject: String,
     val kind: String,
     @SerialName("exam_date") val examDate: String,
+    @SerialName("created_by") val createdBy: String? = null,
 ) {
     val date: LocalDate get() = LocalDate.parse(examDate)
 }

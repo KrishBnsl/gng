@@ -4,6 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -113,6 +117,9 @@ class StudyViewModel(private val c: AppContainer, private val ctx: GroupContext)
         c.study.uploadFile(groupId, examId, subject, title, name, bytes)
     }
 
+    fun deleteExam(e: Exam) = launchBusy { c.study.deleteExam(e.id) }
+    fun deleteMaterial(m: Material) = launchBusy { c.study.deleteMaterial(m) }
+
     fun toggleVote(m: Material) = viewModelScope.launch {
         val voted = votes.any { it.materialId == m.id && it.userId == ctx.me.id }
         runCatching { c.study.toggleVote(m, ctx.me.id, voted) }.onFailure { error = it.friendly() }
@@ -150,13 +157,23 @@ fun StudyTab(ctx: GroupContext) {
     var addExam by remember { mutableStateOf(false) }
     var addMaterial by remember { mutableStateOf(false) }
     var filterExam by remember { mutableStateOf<String?>(null) }
+    var examGone by remember { mutableStateOf<Exam?>(null) }
+    var noteGone by remember { mutableStateOf<Material?>(null) }
     MessageEffect(vm.error, vm::dismissError)
 
     StudyContent(
         ctx = ctx, exams = vm.exams, materials = vm.materials, votes = vm.votes, filterExam = filterExam,
         onFilter = { filterExam = it }, onVote = vm::toggleVote, onOpen = { vm.open(context, it) },
         onAddExam = { addExam = true }, onAddMaterial = { addMaterial = true },
+        onDeleteExam = { examGone = it }, onDeleteMaterial = { noteGone = it },
     )
+    examGone?.let { e ->
+        ConfirmDelete("Delete ${e.subject}?", "It disappears for everyone, and nobody is reminded of it. Its notes stay in the stack.", { examGone = null }) {
+            if (filterExam == e.id) filterExam = null
+            vm.deleteExam(e)
+        }
+    }
+    noteGone?.let { m -> ConfirmDelete("Delete ${m.title}?", "It disappears for everyone${if (m.storagePath != null) ", and so does the file" else ""}.", { noteGone = null }) { vm.deleteMaterial(m) } }
 
     if (addExam) AddExamSheet(onDismiss = { addExam = false }) { subject, kind, date ->
         vm.addExam(subject, kind, date)
@@ -185,6 +202,8 @@ fun StudyContent(
     onAddExam: () -> Unit,
     onAddMaterial: () -> Unit,
     today: LocalDate = LocalDate.now(IST),
+    onDeleteExam: (Exam) -> Unit = {},
+    onDeleteMaterial: (Material) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val shown = materials
@@ -213,6 +232,7 @@ fun StudyContent(
                             e, today, selected = filterExam == e.id,
                             notes = materials.count { it.examId == e.id },
                             onClick = { onFilter(if (filterExam == e.id) null else e.id) },
+                            onDelete = { onDeleteExam(e) }.takeIf { e.createdBy == ctx.me.id },
                         )
                     }
                 }
@@ -235,7 +255,7 @@ fun StudyContent(
         items(shown, key = { it.id }) { m ->
             val count = votes.count { it.materialId == m.id }
             val mine = votes.any { it.materialId == m.id && it.userId == ctx.me.id }
-            MaterialRow(m, ctx, count, mine, onOpen = { onOpen(m) }, onVote = { onVote(m) })
+            MaterialRow(m, ctx, count, mine, onOpen = { onOpen(m) }, onVote = { onVote(m) }, onDelete = { onDeleteMaterial(m) }.takeIf { m.uploadedBy == ctx.me.id })
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
@@ -256,7 +276,7 @@ private fun urgencyStyle(u: Urgency): UrgencyStyle {
 }
 
 @Composable
-private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, onClick: () -> Unit) {
+private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, onClick: () -> Unit, onDelete: (() -> Unit)?) {
     val left = Exams.daysLeft(e.date, today)
     val style = urgencyStyle(Exams.urgency(left))
     Card(
@@ -267,14 +287,17 @@ private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, o
         modifier = Modifier.width(176.dp),
     ) {
         Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically) {
                 GngIcon(style.icon, null, tint = style.accent, size = 20.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     Exams.countdownLabel(left).replaceFirstChar { it.uppercase() },
                     style = MaterialTheme.typography.labelLarge,
                     color = style.accent,
+                    modifier = Modifier.weight(1f),
                 )
+                // Yours to take back. The button may be small to look at, but not to hit.
+                if (onDelete != null) IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) { GngIcon(GngIcons.Delete, "Delete ${e.subject}", size = 18.dp) }
             }
             Spacer(Modifier.height(10.dp))
             Text(e.subject, style = MaterialTheme.typography.titleMedium, maxLines = 2, minLines = 2)
@@ -294,7 +317,7 @@ private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, o
 }
 
 @Composable
-private fun MaterialRow(m: Material, ctx: GroupContext, votes: Int, mine: Boolean, onOpen: () -> Unit, onVote: () -> Unit) {
+private fun MaterialRow(m: Material, ctx: GroupContext, votes: Int, mine: Boolean, onOpen: () -> Unit, onVote: () -> Unit, onDelete: (() -> Unit)?) {
     val scheme = MaterialTheme.colorScheme
     val icon = when {
         m.linkUrl != null -> GngIcons.Link
@@ -323,6 +346,7 @@ private fun MaterialRow(m: Material, ctx: GroupContext, votes: Int, mine: Boolea
                 label = { Text("$votes") },
                 leadingIcon = { GngIcon(if (mine) GngIcons.ThumbUpFill else GngIcons.ThumbUp, null, size = 18.dp) },
             )
+            if (onDelete != null) IconButton(onClick = onDelete) { GngIcon(GngIcons.Delete, "Delete ${m.title}", tint = scheme.onSurfaceVariant) }
         }
     }
 }
@@ -357,6 +381,16 @@ fun AddExamSheet(onDismiss: () -> Unit, onAdd: (String, ExamKind, LocalDate) -> 
         ) { Text("Add exam") }
     }
     if (pickDate) GngDatePickerDialog(date, onDismiss = { pickDate = false }) { date = it; pickDate = false }
+}
+
+/** Asks first: what's deleted here is gone for the whole gang. */
+@Composable
+fun ConfirmDelete(title: String, text: String, onDismiss: () -> Unit, onDelete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss, title = { Text(title) }, text = { Text(text) },
+        confirmButton = { TextButton(onClick = { onDismiss(); onDelete() }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 private enum class Source { Link, File }

@@ -305,7 +305,7 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     fun joinCall(row: ConversationRow, onCallScreen: () -> Unit) = viewModelScope.launch {
         val call = row.parts.firstNotNullOfOrNull { c.calls.activeCalls.value[it.id] } ?: return@launch
         onCallScreen()
-        runCatching { c.calls.joinExisting(call, row.title) }.onFailure { error = it.friendly() }
+        runCatching { c.calls.joinExisting(call, row.title, isDm = row.parts.any { it.id == call.groupId && it.isDm }) }.onFailure { error = it.friendly() }
     }
 
     private suspend fun preview(conv: Conversation, members: Map<String, Profile>): String {

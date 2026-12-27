@@ -82,7 +82,7 @@ fun PersonSheet(profile: Profile, isMe: Boolean, onDismiss: () -> Unit, onMessag
             runCatching {
                 val dm = c.chat.openDm(profile.id)
                 context.startActivity(CallActivity.intent(context, "", CallActivity.ACTION_SHOW))
-                c.calls.start(dm.id, profile.displayName, video)
+                c.calls.start(dm.id, profile.displayName, video, isDm = true)
             }.onFailure { error = it.friendly() }
             onDismiss()
         }

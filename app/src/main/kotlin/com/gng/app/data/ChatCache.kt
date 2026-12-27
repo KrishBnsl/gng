@@ -89,8 +89,26 @@ class ChatCache(context: Context) : SQLiteOpenHelper(context, "gng_cache.db", nu
 
     suspend fun remove(id: Long) = io { writableDatabase.delete("messages", "id = ?", arrayOf(id.toString())) }
 
-    suspend fun clearGroup(groupId: String) = io {
-        writableDatabase.delete("messages", "group_id = ?", arrayOf(groupId))
+    /** Messages that were still going out when gng was closed, before [started]: nothing is sending them any more. */
+    suspend fun failInterrupted(started: Instant) = io {
+        writableDatabase.update(
+            "messages", ContentValues().apply { put("state", SendState.Failed.ordinal) },
+            "id < 0 and state = ${SendState.Sending.ordinal} and created_at < ?", arrayOf(started.toEpochMilli().toString()),
+        )
+    }
+
+    /** The files of messages that still have to go out. */
+    suspend fun outgoingFiles(): Set<String> = io { query("select * from messages where id < 0").mapNotNull { it.payload.outgoing?.path }.toSet() }
+
+    suspend fun oldestId(groupId: String): Long? = io {
+        readableDatabase.rawQuery("select min(id) from messages where group_id = ? and id > 0", arrayOf(groupId)).use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        }
+    }
+
+    /** [keepUnsent]: messages of mine that haven't gone out yet exist nowhere else. */
+    suspend fun clearGroup(groupId: String, keepUnsent: Boolean = false) = io {
+        writableDatabase.delete("messages", "group_id = ?" + if (keepUnsent) " and id > 0" else "", arrayOf(groupId))
         writableDatabase.delete("reactions", "group_id = ?", arrayOf(groupId))
         writableDatabase.delete("kv", "k = ?", arrayOf("votes:$groupId"))
     }

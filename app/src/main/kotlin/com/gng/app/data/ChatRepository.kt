@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import io.github.jan.supabase.realtime.broadcastFlow
 import io.github.jan.supabase.realtime.broadcast
 import com.gng.app.crypto.Aead
+import com.gng.app.crypto.ChatKeys
 import com.gng.app.crypto.E2ee
 import com.gng.app.crypto.b64
 import com.gng.app.crypto.unb64
@@ -15,7 +16,10 @@ import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.github.jan.supabase.realtime.HasRecord
+import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.decodeRecord
@@ -27,6 +31,12 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -52,6 +62,31 @@ sealed interface LiveEvent {
     data class ReactionChanged(val row: ReactionRow) : LiveEvent
     data class Receipt(val state: ReadState) : LiveEvent
     data object KeysChanged : LiveEvent
+    /** Connected, for the first time or again: anything may have happened before this. */
+    data object Connected : LiveEvent
+}
+
+/** Something this phone did to a message of mine, for the chat if it's open. */
+sealed interface OwnMessage {
+    val groupId: String
+    data class Put(val m: ChatMessage) : OwnMessage { override val groupId get() = m.groupId }
+    /** [why]: for the person, or null if they shouldn't be bothered with it. */
+    data class Failed(val m: ChatMessage, val why: String?) : OwnMessage { override val groupId get() = m.groupId }
+}
+
+/**
+ * Where to look for edits and deletions from. Only the server's times count: a phone's clock can be minutes off, and
+ * then changes were skipped for good.
+ */
+object ChangeMark {
+    /** A change can become visible a moment after its time, and seeing one twice is harmless. */
+    private const val OVERLAP_S = 120L
+
+    fun since(mark: String): String = parseInstant(mark).minusSeconds(OVERLAP_S).toString()
+
+    /** The newest change seen, or null if there never was one. */
+    fun next(mark: String?, rows: List<MessageRow>): String? =
+        (rows.flatMap { listOfNotNull(it.editedAt, it.deletedAt) } + listOfNotNull(mark)).maxByOrNull(::parseInstant)
 }
 
 /** Changes from the newer tables, on their own channel (see [ChatRepository.liveExtras]). */
@@ -67,13 +102,25 @@ sealed interface ExtraEvent {
 class ChatRepository(
     private val client: SupabaseClient,
     private val cache: ChatCache,
-    private val e2ee: E2ee,
+    private val e2ee: ChatKeys,
 ) {
     private val json = Json { ignoreUnknownKeys = true; explicitNulls = false }
 
     // --- loading -----------------------------------------------------------------
 
-    suspend fun cached(groupId: String): List<ChatMessage> = cache.latest(groupId)
+    private val started = Instant.now()
+    private val swept = Mutex()
+    private var sweptOnce = false
+
+    suspend fun cached(groupId: String): List<ChatMessage> {
+        // What gng was sending when it was closed can be sent again.
+        swept.withLock { if (!sweptOnce) { cache.failInterrupted(started); sweptOnce = true } }
+        return cache.latest(groupId)
+    }
+
+    private val _own = MutableSharedFlow<OwnMessage>(extraBufferCapacity = 256)
+    /** My own messages as they go out. */
+    val own: SharedFlow<OwnMessage> = _own.asSharedFlow()
 
     /**
      * Pulls everything we haven't synced yet. Returns the new messages, oldest first.
@@ -81,8 +128,9 @@ class ChatRepository(
      * "Synced up to" is kept separately from the newest message in the cache: messages also land in
      * the cache live, or when you send one, and taking the newest of those as the sync point used to
      * skip whatever arrived in between, so those messages vanished from the chat.
+     * [onRestart]: there was too much to catch up on, so the saved history starts again from the newest messages.
      */
-    suspend fun syncNewer(groupId: String, myId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
+    suspend fun syncNewer(groupId: String, myId: String, onRestart: () -> Unit = {}): List<ChatMessage> = withContext(Dispatchers.IO) {
         val markKey = "synced:$groupId"
         val mark = cache.getRaw(markKey)?.toLongOrNull()
         val rows = if (mark == null) {
@@ -92,7 +140,8 @@ class ChatRepository(
             val newer = fetch(groupId, afterId = mark, limit = MAX_CATCH_UP)
             // Way behind: start the cache over rather than leave a hole in the history.
             if (newer.size >= MAX_CATCH_UP) {
-                cache.clearGroup(groupId)
+                cache.clearGroup(groupId, keepUnsent = true)
+                onRestart()
                 fetch(groupId, desc = true, limit = PAGE).reversed()
             } else {
                 newer
@@ -106,23 +155,22 @@ class ChatRepository(
 
     /** Messages edited or deleted since we last looked (realtime catches the rest while a chat is open). */
     suspend fun syncChanges(groupId: String, myId: String): List<ChatMessage> = withContext(Dispatchers.IO) {
-        val key = "changes:$groupId"
-        val since = cache.getRaw(key)
-        val now = Instant.now().minusSeconds(120).toString() // a little overlap; seeing a change twice is harmless
-        if (since == null) {
-            cache.putRaw(key, now)
-            return@withContext emptyList()
-        }
+        val key = "changed:$groupId" // up to 0.9.0 it was "changes:", with the phone's time in it
+        val mark = cache.getRaw(key)
+        val oldest = cache.oldestId(groupId) ?: return@withContext emptyList()
         val rows = client.from("messages").select {
             filter {
                 eq("group_id", groupId)
+                gte("id", oldest)
                 or {
+                    // The first time: everything that was ever changed in what's saved here.
+                    val since = mark?.let(ChangeMark::since) ?: Instant.EPOCH.toString()
                     gt("edited_at", since)
                     gt("deleted_at", since)
                 }
             }
         }.decodeList<MessageRow>()
-        cache.putRaw(key, now)
+        ChangeMark.next(mark, rows)?.let { cache.putRaw(key, it) }
         rows.map { decrypt(it, myId) }.also { cache.put(it) }
     }
 
@@ -210,25 +258,47 @@ class ChatRepository(
             createdAt = Instant.now(), payload = payload, state = SendState.Sending,
         )
         cache.put(listOf(m))
+        _own.emit(OwnMessage.Put(m))
         return m
+    }
+
+    /** Shows it as going out. */
+    suspend fun sending(m: ChatMessage): ChatMessage = m.copy(state = SendState.Sending).also { cache.put(listOf(it)); _own.emit(OwnMessage.Put(it)) }
+
+    /** It didn't go out, and can be tried again. Also when the reason is that whoever was sending it was stopped. */
+    suspend fun failed(m: ChatMessage, why: String?) = withContext(NonCancellable) {
+        val now = m.copy(state = SendState.Failed)
+        cache.setState(m.id, SendState.Failed)
+        _own.emit(OwnMessage.Failed(now, why))
     }
 
     suspend fun send(draft: ChatMessage, myId: String): ChatMessage = withContext(Dispatchers.IO) {
         try {
-            val key = e2ee.sendingKey(draft.groupId, myId)
+            check(draft.payload.outgoing == null) { "The file isn't uploaded yet" }
             val clientId = draft.clientId!!
+            val key = e2ee.sendingKey(draft.groupId, myId)
             val plaintext = json.encodeToString(Payload.serializer(), draft.payload).toByteArray()
             val ciphertext = Aead.seal(key.key, plaintext, messageAad(draft.groupId, key.epoch, myId, clientId)).b64()
-            val row = client.from("messages")
-                .insert(NewEncryptedMessage(draft.groupId, key.epoch, ciphertext, clientId, draft.payload.mentions?.takeIf { it.isNotEmpty() })) { select() }
-                .decodeSingle<MessageRow>()
-            draft.copy(id = row.id, createdAt = parseInstant(row.createdAt), state = SendState.Sent)
-                .also { cache.put(listOf(it)) }
+            val row = try {
+                client.from("messages")
+                    .insert(NewEncryptedMessage(draft.groupId, key.epoch, ciphertext, clientId, draft.payload.mentions?.takeIf { it.isNotEmpty() })) { select() }
+                    .decodeSingle<MessageRow>()
+            } catch (e: PostgrestRestException) {
+                // Sent before, but the answer never got here: it's there already.
+                if (e.code != ALREADY_THERE) throw e
+                client.from("messages").select { filter { eq("client_id", clientId) } }.decodeSingle<MessageRow>()
+            }
+            withContext(NonCancellable) {
+                draft.copy(id = row.id, createdAt = parseInstant(row.createdAt), state = SendState.Sent)
+                    .also { cache.put(listOf(it)); _own.emit(OwnMessage.Put(it)) }
+            }
         } catch (e: Throwable) {
-            cache.setState(draft.id, SendState.Failed)
+            failed(draft, null)
             throw e
         }
     }
+
+    suspend fun outgoingFiles() = cache.outgoingFiles()
 
     suspend fun discard(draft: ChatMessage) = cache.remove(draft.id)
 
@@ -391,6 +461,9 @@ class ChatRepository(
                     reactions.mapNotNull { (it as? HasRecord)?.decodeRecord<ReactionRow>()?.let(LiveEvent::ReactionChanged) },
                     receipts.mapNotNull { (it as? HasRecord)?.decodeRecord<ReadState>()?.let(LiveEvent::Receipt) },
                     keys.map { LiveEvent.KeysChanged },
+                    // The library reconnects by itself, without a word to the flows above.
+                    combine(client.realtime.status, channel.status) { socket, room -> socket == Realtime.Status.CONNECTED && room == RealtimeChannel.Status.SUBSCRIBED }
+                        .distinctUntilChanged().filter { it }.map { LiveEvent.Connected },
                 ),
             )
         } finally {
@@ -747,6 +820,8 @@ class ChatRepository(
 
     private companion object {
         const val PAGE = 60L
+        /** Postgres: unique violation. Every message has its own client_id. */
+        const val ALREADY_THERE = "23505"
         const val SEARCH_PAGE = 200L
         const val REPAIR_WINDOW = 200L
         const val MAX_CATCH_UP = 500L

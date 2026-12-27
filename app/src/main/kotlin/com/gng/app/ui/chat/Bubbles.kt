@@ -80,6 +80,8 @@ import com.gng.app.data.IST
 import com.gng.app.data.MediaRef
 import com.gng.app.data.OnceState
 import com.gng.core.LinkPreviews
+import com.gng.app.data.Outgoing
+import com.gng.app.data.Payload
 import com.gng.app.data.SendState
 import com.gng.app.data.decodeThumb
 import com.gng.app.ui.components.Avatar
@@ -302,6 +304,11 @@ private fun BubbleBody(
         return
     }
 
+    if (p.t == "sticker" && p.outgoing != null) {
+        AsyncImage(model = File(p.outgoing.path), contentDescription = "Sticker", contentScale = ContentScale.Fit, modifier = modifier.alpha(pendingAlpha).size(140.dp))
+        return
+    }
+
     if (p.t == "sticker" && p.media != null) {
         Column(modifier.alpha(pendingAlpha), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
             // A sticker has no bubble, so its quote gets the received-bubble look either way.
@@ -369,6 +376,7 @@ private fun BubbleBody(
                     QuoteBlock(p.replyUser, p.replyText, ctx, onBubble = mine) { onQuoteTap(id) }
                 }
             }
+            p.outgoing?.let { OutgoingBody(it, p, sending = m.state == SendState.Sending) }
             when (p.t) {
                 "image" -> p.media?.let { ref ->
                     // A preview, not the photo: tall shots are cropped to at most 4:5, wide ones to 16:9.
@@ -508,6 +516,32 @@ private fun TapbackBadge(reactions: Map<String, String>, myId: String, modifier:
                 Text(emoji, fontSize = 14.sp)
             }
             if (reactions.size > 1) Text(" ${reactions.size}", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+}
+
+/** A file of mine that isn't uploaded yet, from this phone. */
+@Composable
+private fun OutgoingBody(o: Outgoing, p: Payload, sending: Boolean) {
+    if (p.t == "image" && !o.once) {
+        val ratio = ((o.w ?: 4).toFloat() / (o.h ?: 3).coerceAtLeast(1)).coerceIn(0.8f, 1.78f)
+        Box(Modifier.width(232.dp).aspectRatio(ratio).padding(3.dp).clip(RoundedCornerShape(17.dp)), contentAlignment = Alignment.Center) {
+            AsyncImage(model = o.uri, contentDescription = "Photo", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            if (sending) CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp, color = Color.White)
+        }
+        return
+    }
+    val (icon, name) = when {
+        o.once -> GngIcons.Image to "View-once photo"
+        p.voice != null -> GngIcons.Mic to p.preview().substringAfter(' ')
+        o.isVideo -> GngIcons.PlayArrow to "Video"
+        else -> GngIcons.Description to o.name
+    }
+    Row(Modifier.padding(start = 10.dp, end = 14.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        TonalIcon(icon, size = 40.dp)
+        Column(Modifier.padding(start = 12.dp)) {
+            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (sending) "Uploading…" else "Not sent", style = MaterialTheme.typography.labelSmall, modifier = Modifier.alpha(0.75f))
         }
     }
 }

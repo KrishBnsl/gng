@@ -3,6 +3,7 @@ package com.gng.app.data
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.status.SessionStatus
+import io.github.jan.supabase.auth.user.UserSession
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -98,6 +99,12 @@ class AuthRepository(private val client: SupabaseClient) {
     suspend fun confirm(password: String) = signIn(client.auth.currentUserOrNull()?.email ?: error("Not logged in"), password)
 
     suspend fun signOut() = client.auth.signOut()
+
+    /** The login as it's kept on this phone, also when it can't be renewed right now. */
+    suspend fun session(): UserSession? = client.auth.currentSessionOrNull() ?: runCatching { client.auth.sessionManager.loadSession() }.getOrNull()
+
+    /** Logs out on this phone only, without the server. */
+    suspend fun forget() = client.auth.clearSession()
 }
 
 class ProfileRepository(private val client: SupabaseClient) {
@@ -249,6 +256,17 @@ class PlansRepository(private val client: SupabaseClient) {
         client.from("plans").delete { filter { eq("id", planId) } }
     }
 
+    /** Everyone's answers stay. The database only lets whoever made it do this. */
+    suspend fun update(planId: String, to: NewPlan) {
+        // Built by hand so an emptied place or note is sent too.
+        client.from("plans").update(buildJsonObject {
+            put("title", to.title)
+            put("place", to.place)
+            put("starts_at", to.startsAt)
+            put("note", to.note)
+        }) { filter { eq("id", planId) } }
+    }
+
     suspend fun rsvp(plan: Plan, answer: String) {
         client.from("plan_rsvps").upsert(Rsvp(plan.id, null, plan.groupId, answer)) {
             onConflict = "plan_id,user_id"
@@ -333,6 +351,15 @@ class StudyRepository(private val client: SupabaseClient) {
 
     suspend fun addExam(exam: NewExam) {
         client.from("exams").insert(exam)
+    }
+
+    suspend fun deleteExam(id: String) {
+        client.from("exams").delete { filter { eq("id", id) } }
+    }
+
+    suspend fun deleteMaterial(m: Material) {
+        client.from("materials").delete { filter { eq("id", m.id) } }
+        m.storagePath?.let { client.storage.from("materials").delete(it) }
     }
 
     suspend fun materials(groupId: String): List<Material> =

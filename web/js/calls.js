@@ -46,9 +46,9 @@ export class Calls extends EventTarget {
   }
 
   /** Starts a call, or joins the one already going on there. */
-  async start(group, title, video) {
+  async start(group, title, video, dm) {
     if (this.current) return;
-    const call = this.current = new Call(this, { group, title, video, phase: "calling" });
+    const call = this.current = new Call(this, { group, title, video, dm, phase: "calling" });
     this.changed();
     let row;
     try { row = await this.be.startCall(group, video); } catch (e) { console.warn("call:", e.message); return call.finish("Couldn't start the call", false); }
@@ -85,7 +85,7 @@ export class Calls extends EventTarget {
 
 class Call {
   constructor(calls, props) {
-    Object.assign(this, { calls, be: calls.be, me: calls.be.me, timers: new Set(), people: new Map(), stream: new MediaStream(), mic: true, camera: false, over: false, since: null, reason: null }, props);
+    Object.assign(this, { calls, be: calls.be, me: calls.be.me, timers: new Set(), people: new Map(), here: new Set(), stream: new MediaStream(), mic: true, camera: false, over: false, since: null, reason: null }, props);
   }
   get id() { return this.row?.id; }
   changed() { this.calls.changed(); }
@@ -116,7 +116,7 @@ class Call {
     // Broadcasts can get lost, so keep saying hello until someone's there.
     const hello = (left) => { if (!left || this.connected()) return; this.send("*", "hello"); this.after(HELLO_MS, () => hello(left - 1)); };
     hello(15);
-    if (outgoing) this.after(RING_MS, () => this.connected() || this.finish("No answer", true));
+    if (outgoing) this.after(RING_MS, () => this.connected() || this.finish("No answer", null));
     this.changed();
   }
   keep(stream) { for (const t of stream.getTracks()) this.stream.addTrack(t); }
@@ -177,6 +177,7 @@ class Call {
   onPresence(all) {
     if (this.over) return;
     const here = new Map(all.filter((s) => s && s.user_id !== this.me).map((s) => [s.user_id, s]));
+    this.here = new Set(here.keys());
     for (const [id, s] of here) {
       Object.assign(this.person(id), { mic: s.mic !== false, cam: !!s.cam, present: true });
       this.meet(id);
@@ -200,7 +201,7 @@ class Call {
       return this.changed();
     }
     if (s.to !== this.me) return;
-    if (s.type === "bye") return this.drop(s.from);
+    if (s.type === "bye") { this.here.delete(s.from); return this.drop(s.from); }
     if (s.type === "here") { this.meet(s.from); return this.changed(); }
     this.inTurn(s.from, () => this[{ offer: "onOffer", answer: "onAnswer", ice: "onIce" }[s.type]]?.(this.person(s.from), s));
   }
@@ -309,15 +310,18 @@ class Call {
     if (!p || this.over) return;
     this.people.delete(id);
     p.pc?.close();
-    if (!this.people.size && this.phase === "active") return this.finish("Call ended", true);
-    if (!this.people.size && failed) return this.finish(config.TURN_URLS ? "Couldn't connect" : "Couldn't connect. This network may block calls", true);
+    if (!this.people.size && this.phase === "active") return this.finish(failed ? "Connection lost" : "Call ended", null);
+    if (!this.people.size && failed) return this.finish(config.TURN_URLS ? "Couldn't connect" : "Couldn't connect. This network may block calls", null);
     this.changed();
   }
 
   // --- the end ------------------------------------------------------------------------------------------------------------
 
   hangUp() { return this.finish(null, null); }
-  /** [end]: true ends it for everyone, false doesn't, null only if nobody else is left in it. */
+  /**
+   * [end]: true ends it for everyone, false doesn't, null only if nobody else is left in it, or there were only two of us.
+   * A browser that lost its own connection has nobody left either, but the others may still be talking: [here] says so.
+   */
   async finish(reason, end) {
     if (this.over) return;
     this.over = true;
@@ -325,13 +329,14 @@ class Call {
     this.reason = reason;
     this.phase = "ended";
     const others = [...this.people.values()].filter((p) => p.pc);
-    for (const p of others) this.send(p.id, "bye");
+    // Also to those I lost: the server may still reach them.
+    for (const id of new Set([...others.map((p) => p.id), ...this.here])) this.send(id, "bye");
     for (const p of this.people.values()) p.pc?.close();
     this.release();
     this.changed();
     // "Call ended" stays up for a moment.
     setTimeout(() => { if (this.calls.current === this) { this.calls.current = null; this.changed(); } }, reason ? 1600 : 0);
-    if (this.id && (end ?? !others.length)) await this.be.endCall(this.id).catch(() => {});
+    if (this.id && (end ?? (this.dm || (!others.length && !this.here.size)))) await this.be.endCall(this.id).catch(() => {});
     const channel = this.channel;
     this.channel = null;
     if (channel) setTimeout(() => channel.close(), 300); // let the goodbyes out first

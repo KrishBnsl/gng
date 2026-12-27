@@ -168,17 +168,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
                 }.onFailure { Toast.makeText(context, it.friendly(), Toast.LENGTH_LONG).show() }
             }
         },
-        onLogout = {
-            scope.launch {
-                // Stop sharing before logging out so nobody sees a stale spot,
-                // stop pushes to this phone, and forget the decrypted message cache.
-                runCatching { c.settings.clearDmSpots(); c.checkIn.setMode(SharingMode.Off) }
-                runCatching { c.push.unregister() }
-                c.cache.wipe()
-                c.today.forget()
-                c.auth.signOut()
-            }
-        },
+        onLogout = c.logout::start,
     )
 }
 
