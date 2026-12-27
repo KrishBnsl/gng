@@ -1,5 +1,6 @@
 // The campus map: a small tile map (OpenStreetMap, like the phone app), who's where, and sharing where you are.
 import { CAMPUS, distance, fanOut, pins, spotAt } from "./geo.js";
+import { SPOT_ICONS, iconPick } from "./picks.js";
 import { attempt, avatar, busyButton, field, h, icon, iconButton, sheet, toast } from "./ui.js";
 import { time } from "./format.js";
 
@@ -160,7 +161,7 @@ export function mapPanel(app, chat) {
       [["off", "Off"], ["zone", "Just the spot"], ["live", "Live, 1 hour"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(now === id), onclick: () => share(id) }, label))),
     h("p.muted", now === "live" ? `Your gangs see exactly where you are until ${time(new Date(mine.live_until))}. It keeps up while gng is open here.`
       : now === "zone" ? "Your gangs see the name of the spot you're at, never exactly where you are." : "Nobody can see where you are. If gng on your phone is sharing too, turn it off there as well."),
-    h("div.actions.start", now !== "off" && busyButton("button.tonal", "Check in again", () => share(now)), h("button.tonal", { type: "button", onclick: startPin }, "Pin a spot")));
+    h("div.actions.start", now !== "off" && busyButton("button.tonal", "Check in again", () => share(now)), h("button.tonal", { type: "button", onclick: startPin }, "Pin a spot"), busyButton("button.tonal", "Pin where I am", pinHere)));
     const missing = chat.members.length - people.length;
     list.replaceChildren(h("h4", people.length ? "On the map" : "Nobody's on the map yet"), ...people.sort((a, b) => a.stale - b.stale).map((p) => h("button.person", { type: "button", onclick: () => { chosen = p.userId; map.show([p], 18); refreshSoon(); } },
       picture(p.userId), h("span", h("strong", chat.name(p.userId)), h("small", { class: p.live ? "free" : "" }, `${p.spot ?? (p.live ? "On the move" : "Somewhere")} · ${p.live ? "live" : p.ago}`)))),
@@ -177,22 +178,24 @@ export function mapPanel(app, chat) {
   });
 
   function startPin() { pinning = true; hint.hidden = false; map.el.classList.add("pinning"); map.el.scrollIntoView({ block: "nearest" }); }
+  function pinHere() { return attempt(async () => pinSheet(await whereAmI())); }
   map.onTap = (at) => {
     if (!pinning) return;
     pinning = false; hint.hidden = true; map.el.classList.remove("pinning");
+    pinSheet(at);
+  };
+  function pinSheet(at) {
     if (distance(at, CAMPUS) > 100_000) toast("That's a long way from campus");
     sheet("Pin a spot", (close) => {
       const name = h("input", { type: "text", maxLength: 30, required: true, placeholder: "Central Library" });
-      const size = h("select", [[30, "A room or a stall"], [60, "A building"], [150, "A whole block"]].map(([v, l]) => h("option", { value: String(v), selected: v === 60 }, l)));
-      const names = ["location_on", "local_library", "restaurant", "coffee", "home", "school", "science", "sports_cricket", "park", "music_note", "computer", "nightlife"];
-      let emoji = names[0];
-      const icons = h("div.icon-pick", { role: "radiogroup", ariaLabel: "Icon" }, names.map((n) => h("button", { type: "button", role: "radio", ariaLabel: n.replaceAll("_", " "), ariaChecked: String(n === emoji), onclick: (e) => { emoji = n; for (const b of icons.children) b.ariaChecked = String(b === e.currentTarget); } }, icon(n))));
+      const says = h("b"), size = h("input", { type: "range", min: 20, max: 300, step: 10, value: 60, oninput: () => { says.textContent = `${size.value} m around`; } }), icons = iconPick(SPOT_ICONS);
+      size.oninput();
       return h("form.stacked", { onsubmit: (e) => {
         e.preventDefault();
-        attempt(async () => { await app.be.addZone({ group_id: chat.gangId, name: name.value.trim(), emoji, lat: at.lat, lng: at.lng, radius_m: Number(size.value) }); close(); await refresh(); });
-      } }, field("Name", name), field("Size", size), icons, h("div.actions", h("button.primary", { type: "submit" }, "Pin it")));
+        attempt(async () => { await app.be.addZone({ group_id: chat.gangId, name: name.value.trim(), emoji: icons.value, lat: at.lat, lng: at.lng, radius_m: Number(size.value) }); close(); await refresh(); });
+      } }, field("Name", name), field("Size", [size, says]), icons, h("div.actions", h("button.primary", { type: "submit" }, "Pin it")));
     });
-  };
+  }
   const timer = setInterval(() => document.hidden || refreshSoon(), 30_000);
   attempt(refresh);
   return { el: h("div.map-panel", map.el, h("div.map-more", mode, list)), refresh: refreshSoon, close: () => { clearInterval(timer); map.close(); } };

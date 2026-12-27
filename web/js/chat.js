@@ -3,20 +3,27 @@ import { attempt, avatar, busyButton, confirmSheet, field, friendly, h, icon, ic
 import * as f from "./format.js";
 import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
+import { aboutChat } from "./gang.js";
+import { arrange, gestures, hubTiles, narrow } from "./tide.js";
+import { viewPhoto } from "./viewer.js";
 import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
 const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "💀"];
 const EVENT_ICONS = { plan: "event", exam: "school", material: "description", call: "call", system: "groups" };
 const EDIT_MS = 15 * 60_000 - 15_000;
 const DELETE_MS = 48 * 3600_000 - 60_000;
+let born = 0;
 const drafts = new Map(); // what you'd typed per chat, until the tab closes
 
 export class Chat {
-  constructor(app, conversation) {
+  /** [before] is the chat that was open, if it's of the same gang: what the two share is there from the start. */
+  constructor(app, conversation, before) {
     this.app = app;
     this.be = app.be;
     this.conv = conversation;
     this.id = conversation.id;
+    this.born = ++born;
+    this.bornAt = performance.now();
     this.messages = [];
     this.reactions = new Map();
     this.votes = new Map();
@@ -28,7 +35,14 @@ export class Chat {
     this.reachedStart = false;
     this.hiddenKey = `gng:hidden:${this.be.me}:${this.id}`;
     this.hidden = new Set(JSON.parse(localStorage.getItem(this.hiddenKey) ?? "[]"));
-    this.build();
+    const recent = app.recent.get(this.id);
+    if (recent) Object.assign(this, recent);
+    else if (before) { this.members = before.members; this.canMake = before.canMake; this.canSend = conversation.message_permission !== "admins" || this.isAdmin; }
+    this.build(before);
+    if (recent || before) this.renderComposer();
+    if (recent) { this.render(); this.renderBar(); } else this.el.classList.add("fresh");
+    if (before?.about.classList.contains("shown")) { this.fillAbout(); this.about.classList.add("shown"); this.about.style.height = "auto"; this.title.ariaExpanded = "true"; }
+    if (before?.hub.classList.contains("shown")) this.toggleHub(true);
   }
 
   get isRequest() { return this.conv.kind === "dm" && this.conv.dm_status === "pending" && this.conv.requested_by !== this.be.me; }
@@ -40,8 +54,8 @@ export class Chat {
 
   // --- building the screen ------------------------------------------------------------------------
 
-  build() {
-    this.title = h("button.chat-title", { type: "button", onclick: () => this.app.togglePanel() });
+  build(before) {
+    this.title = h("button.chat-title", { type: "button", ariaExpanded: "false", onclick: () => this.toggleAbout() });
     this.bar = h("div");
     this.list = h("div.messages", { role: "log", ariaLabel: "Messages" });
     this.scroller = h("div.scroller", { onscroll: () => this.onScroll() }, this.list);
@@ -50,12 +64,16 @@ export class Chat {
     this.jumpButton.hidden = true;
     this.context = h("div");
     this.composer = h("div.composer");
-    this.el = h("section.chat", { ariaLabel: "Chat" },
-      h("header.chat-head", iconButton("arrow_back", "Back to chats", () => this.app.closeChat(), "back"), this.title,
+    this.hub = h("div.hub", h("div", h("div.tile-grid")));
+    this.moreButton = iconButton("add", "Plans, map and notes", () => this.toggleHub(), "more-tools");
+    this.moreButton.ariaExpanded = "false";
+    this.about = h("section.about", { ariaLabel: "Profile" }, h("div"));
+    const top = h("div.chat-top", h("i.handle", { ariaHidden: "true" }), h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
         this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
-        iconButton("event", "Plans and exams", () => this.app.togglePanel("plans")), iconButton("map", "Map", () => this.app.togglePanel("map"), "roomy"),
-        iconButton("info", "Chat info", () => this.app.togglePanel("info"), "roomy")),
-      this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true }), this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer);
+        this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true, class: `${this.app.colour(this.conv)}${before ? "" : " unfold"}`, onanimationend: (e) => { if (e.target === this.strip) this.strip.classList.remove("unfold"); } }), this.hub, this.about);
+    this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
+    gestures(this, top, this.scroller);
+    arrange(this.strip, (ids) => this.app.orderTabs(this.app.gangOf(this.conv).id, ids), () => this.renderChannels());
     this.el.addEventListener("dragover", (e) => { e.preventDefault(); this.el.classList.add("dropping"); });
     this.el.addEventListener("dragleave", (e) => { if (!this.el.contains(e.relatedTarget)) this.el.classList.remove("dropping"); });
     this.el.addEventListener("drop", (e) => {
@@ -65,13 +83,13 @@ export class Chat {
     });
     this.input = h("textarea", {
       rows: 1, placeholder: "Message", ariaLabel: "Message", maxLength: 8000, value: drafts.get(this.id) ?? "",
-      oninput: () => this.onInput(), onkeydown: (e) => this.onKey(e), onblur: () => setTimeout(() => this.closeMentions(), 150),
+      oninput: () => this.onInput(), onfocus: () => { if (narrow() && this.about.classList.contains("shown")) this.toggleAbout(false); }, onkeydown: (e) => this.onKey(e), onblur: () => setTimeout(() => this.closeMentions(), 150),
       onpaste: (e) => { const files = [...e.clipboardData.files]; if (files.length) { e.preventDefault(); this.sendFiles(files); } },
     });
     this.renderTitle();
     this.renderCall();
     this.renderChannels();
-    this.list.append(h("p.note", "Loading messages…"), h("div.ghosts", { ariaHidden: "true" }, h("i"), h("i"), h("i.mine"), h("i")));
+    this.list.append(h("p.note.loading", "Loading messages…"), h("div.ghosts.loading", { ariaHidden: "true" }, h("i"), h("i"), h("i.mine"), h("i")));
     // Stay at the newest message when the space changes: the pinned bar, a taller composer, a picture loading.
     this.stick = true;
     this.resizer = new ResizeObserver(() => { if (this.stick) this.toBottom(); });
@@ -84,14 +102,12 @@ export class Chat {
     const [members, group] = await Promise.all([this.be.members(this.id), this.be.group(this.id)]);
     // Deleted while it was opening: the refreshed list takes us back to the gang.
     if (!group) return this.app.refreshSoon();
-    this.members = members;
-    this.group = group;
-    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.isAdmin);
-    if (this.conv.kind !== "dm") this.canMake = this.isAdmin || (this.conv.parent_id ? await this.be.group(this.conv.parent_id) : group).edit_permission !== "admins";
+    const could = this.canSend;
+    await this.setAccess(members, group);
     this.renderChannels();
     this.renderCall();
     this.renderTitle();
-    this.renderComposer();
+    if (could !== this.canSend || !this.composer.hasChildNodes()) this.renderComposer();
     await this.refresh();
     this.toBottom();
     this.settled = true; // from here on, new messages slide in
@@ -102,15 +118,64 @@ export class Chat {
 
   close() {
     this.closed = true;
+    if (this.settled) this.app.remember(this);
     this.resizer.disconnect();
     drafts.set(this.id, this.edit ? "" : this.input.value);
     this.recording?.cancel();
     this.typing?.close();
     this.closePicker?.();
+    this.closeCamera?.();
     stopPlayback();
   }
 
+  /** Who's here, and what I may do. */
+  async setAccess(members, group) {
+    const gang = this.conv.parent_id ? await this.be.group(this.conv.parent_id) : group;
+    this.members = members;
+    this.group = group;
+    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.isAdmin);
+    if (this.conv.kind !== "dm") this.canMake = this.isAdmin || gang?.edit_permission !== "admins";
+  }
+  /** After an admin changed something. The message box is only redrawn if I may write now, or no longer. */
+  async refreshAccess() {
+    if (!this.settled) return;
+    const [members, group] = await Promise.all([this.be.members(this.id), this.be.group(this.id)]), could = this.canSend;
+    if (!group || this.closed) return;
+    await this.setAccess(members, group);
+    Object.assign(this.conv, { name: group.name, emoji: group.emoji, photo_url: group.photo_url });
+    this.renderTitle(); this.renderChannels(); this.render();
+    if (could !== this.canSend) { this.renderCall(); this.renderComposer(); }
+  }
+
+  fillAbout() {
+    const now = h("div", aboutChat(this));
+    if (now.isEqualNode(this.about.firstChild)) return; // nothing new: leave it under the finger
+    const all = () => [...this.about.querySelectorAll("button")], at = all().indexOf(document.activeElement), top = this.about.firstChild.scrollTop;
+    this.about.firstChild.replaceChildren(...now.childNodes);
+    this.about.firstChild.scrollTop = top;
+    if (at >= 0) all()[at]?.focus(); // redrawn while the keyboard was on it
+  }
+  toggleAbout(open = !this.about.classList.contains("shown")) {
+    const el = this.about, now = el.offsetHeight;
+    if (open) { this.toggleHub(false); this.fillAbout(); }
+    el.style.height = now + "px";
+    const full = el.firstChild.offsetHeight, to = open ? full : 0; // measured both ways: that's what makes the change start from where it is now
+    el.classList.toggle("shown", open);
+    el.style.height = to + "px";
+    this.title.ariaExpanded = String(open);
+    clearTimeout(this.aboutTimer);
+    if (open) attempt(() => this.refreshAccess()); // roles and rules may have changed since
+    if (open) this.aboutTimer = setTimeout(() => { el.style.height = "auto"; }, 450); // then as tall as what's in it
+  }
+  toggleHub(open = !this.hub.classList.contains("shown")) {
+    if (open && this.about.classList.contains("shown")) this.toggleAbout(false);
+    if (open) this.hub.querySelector(".tile-grid").replaceChildren(...hubTiles(this));
+    this.hub.classList.toggle("shown", open);
+    this.moreButton.ariaExpanded = String(open);
+  }
+
   renderTitle() {
+    if (this.about.classList.contains("shown")) this.fillAbout();
     const other = this.conv.kind === "dm" && this.app.person(this.conv.other_user_id);
     const names = this.members.filter((m) => m.user_id !== this.be.me).map((m) => m.profiles.display_name.split(" ")[0]);
     this.title.replaceChildren(this.app.convAvatar(this.conv), h("span", h("strong", this.app.convName(this.conv)),
@@ -132,16 +197,26 @@ export class Chat {
       h("button.primary", { type: "button", disabled: !!current, onclick: () => this.call() }, "Join"))] : []));
   }
 
-  /** The gang's chat and its channels, side by side. Redrawn with the chat list, for what's unread. */
+  /**
+   * The gang's chat and its channels: cards under the gang's own in the chat list (which puts them there), or tabs on a
+   * phone, where the list is away while a chat is open. Redrawn with the list, for what's new.
+   */
   renderChannels() {
-    if (this.conv.kind === "dm") return;
-    const gang = this.app.gangOf(this.conv), channels = this.app.channelsOf(gang.id);
-    this.strip.hidden = !channels.length;
-    keepChildren(this.strip, [...[gang, ...channels].map((v) => {
+    if (this.conv.kind === "dm" || this.strip.moving) return; // it's drawn again when the tab is let go
+    const gang = this.app.gangOf(this.conv), tabs = this.app.siblings(this.conv);
+    const news = new Map();
+    this.strip.hidden = tabs.length < 2;
+    const inTop = this.strip.parentElement === this.hub.parentElement;
+    if (narrow() && !inTop) this.hub.before(this.strip); else if (!narrow() && inTop) this.strip.remove();
+    keepChildren(this.strip, [...tabs.map((v) => {
       const name = v === gang ? "General" : this.app.convName(v), unread = v.id === this.id || !v.unread_count ? "" : v.unread_mentions ? "@" : v.unread_count > 99 ? "99+" : String(v.unread_count), quiet = this.app.isMuted(v);
-      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
-        h("span", name), unread && h("b.badge", { class: quiet ? "quiet" : "" }, unread)) };
+      const line = v.last_message_id ? this.app.lastLine(v) : "Nothing here yet", when = v.last_message_id ? f.shortWhen(new Date(v.last_message_at)) : "", age = performance.now() - this.bornAt, pop = v.id === this.id && age < 400;
+      news.set(v.id, [when, line]);
+      return { key: v.id, sig: JSON.stringify([name, unread, quiet]), build: () => h("a.channel", { href: "#c=" + v.id, draggable: false, ariaKeyShortcuts: "Shift+ArrowUp Shift+ArrowDown Shift+ArrowLeft Shift+ArrowRight", class: pop ? "pop" : "", onanimationend: (e) => e.currentTarget.classList.remove("pop"), style: { "animation-delay": `${-Math.round(age)}ms` }, ariaCurrent: v.id === this.id ? "page" : null }, v.announcements && icon("campaign"),
+        h("span", name), h("time"), h("small"), unread && h("b.badge", { class: quiet ? "quiet" : "" }, unread)) };
     }), ...(this.canMake ? [{ key: "new", sig: "", build: () => iconButton("add", "New channel", () => this.app.channelSheet(this)) }] : [])]);
+    // Only the text changes, not the card: news in the middle of a click doesn't lose the click.
+    for (const [id, says] of news) ["time", "small"].forEach((part, i) => { const e = this.strip.kept.get(id).el.querySelector(part); if (e.textContent !== says[i]) e.textContent = says[i]; });
     if (!this.stripShown && this.strip.isConnected) { this.stripShown = true; this.strip.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" }); }
   }
 
@@ -241,7 +316,7 @@ export class Chat {
     this.renderTyping();
     if (stick || m.userId === this.be.me) this.toBottom();
     this.markSeen();
-    if (m.kind === "system") this.be.members(this.id).then((x) => { this.members = x; this.renderTitle(); this.app.refreshPanel(); }).catch(() => {});
+    if (m.kind === "system") this.be.members(this.id).then((x) => { this.members = x; this.renderTitle(); }).catch(() => {});
   }
   onChanged(m) {
     if (this.messages.some((x) => x.id === m.id)) { this.merge([m]); this.render(); }
@@ -346,11 +421,17 @@ export class Chat {
       e.preventDefault();
       more({ getBoundingClientRect: () => new DOMRect(e.clientX, e.clientY, 0, 0) });
     };
+    // Two quick taps are a heart, as in the app. A mouse selects a word that way, so only for fingers.
+    let tapped = -Infinity;
+    body.addEventListener("pointerup", (e) => {
+      if (e.pointerType !== "touch" || !usable || e.target.closest("a, button")) return;
+      if (e.timeStamp - tapped < 300) { tapped = -Infinity; this.react(m, REACTIONS[0]); } else tapped = e.timeStamp;
+    });
     const counts = new Map();
     for (const [, emoji] of reactions) counts.set(emoji, (counts.get(emoji) ?? 0) + 1);
     const own = this.reactions.get(m.id)?.get(this.be.me);
     return h("div.row", { class: [mine ? "mine" : "", first ? "first" : "", last ? "last" : ""].join(" ") },
-      !mine && (last ? avatar(this.name(m.userId), this.member(m.userId)?.profiles.avatar_url, m.userId, "small") : h("span.gap")),
+      !mine && (last ? h("button.face", { type: "button", ariaLabel: `About ${this.name(m.userId)}`, onclick: () => this.app.openPerson(m.userId, this.member(m.userId)?.profiles) }, avatar(this.name(m.userId), this.member(m.userId)?.profiles.avatar_url, m.userId, "small")) : h("span.gap")),
       h("div.stack",
         first && !mine && this.conv.kind !== "dm" && h("span.sender", this.name(m.userId)),
         h("div.line", body, usable && h("div.tools",
@@ -387,9 +468,7 @@ export class Chat {
     return img;
   }
   photo(p) {
-    return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => sheet("Photo", () => [
-      this.lazyImage(p.media, "Photo"), h("div.actions", busyButton("button.tonal", "Download", () => this.download(p.media))),
-    ], { cls: "wide" }) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
+    return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => viewPhoto("Photo", this.lazyImage(p.media, "Photo"), () => this.download(p.media)) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
   }
   /** A frame, the length, and the video itself once it's opened. */
   videoTile(p) {
@@ -492,10 +571,8 @@ export class Chat {
   // --- forwarding ---
 
   async forward(m) {
-    const { app } = this, me = this.be.me, chosen = new Set();
-    // Where only admins may write, I have to be one.
-    const allowed = await Promise.all(app.convs.map(async (v) => !(v.kind === "dm" && v.dm_status === "pending") && (v.message_permission !== "admins" || (await this.be.members(v.id)).some((x) => x.user_id === me && x.role === "admin"))));
-    const chats = app.convs.filter((_, i) => allowed[i]).sort((a, b) => (a.last_message_at < b.last_message_at ? 1 : -1));
+    const { app } = this, chosen = new Set();
+    const chats = await app.writable();
     const label = (v) => (v.parent_id ? `${app.gangOf(v).name} · ${v.announcements ? v.name : "#" + v.name}` : app.convName(v));
     sheet("Send to", (close) => {
       const send = h("button.primary", { type: "submit", disabled: true }, "Send");
@@ -524,7 +601,18 @@ export class Chat {
 
   reactionRow(m, done) {
     const own = this.reactions.get(m.id)?.get(this.be.me);
-    return h("div.emoji-row", REACTIONS.map((emoji) => h("button", { type: "button", class: own === emoji ? "own" : "", ariaLabel: "React " + emoji, onclick: () => { done(); this.react(m, emoji); } }, emoji)));
+    return h("div.emoji-row", REACTIONS.map((emoji) => h("button", { type: "button", class: own === emoji ? "own" : "", ariaLabel: "React " + emoji, onclick: () => { done(); this.react(m, emoji); } }, emoji)),
+      h("button", { type: "button", ariaLabel: "Any emoji", title: "Any emoji", onclick: () => { done(); this.anyReaction(m); } }, icon("add")));
+  }
+  anyReaction(m) {
+    attempt(async () => {
+      const { emojiPicker } = await import("./picker.js");
+      sheet("React", (close) => h("div.react-any", emojiPicker((emoji) => { close(); this.react(m, emoji); })));
+    });
+  }
+  showReactions(m) {
+    sheet("Reactions", (close) => [...(this.reactions.get(m.id) ?? [])].map(([id, emoji]) => h("button.person", { type: "button", disabled: id !== this.be.me, onclick: () => { close(); this.react(m, emoji); } },
+      avatar(this.name(id), this.member(id)?.profiles.avatar_url, id), h("span", h("strong", this.name(id)), id === this.be.me && h("small", "Tap to remove")), h("b.reacted", emoji))));
   }
   reactionMenu(m, anchor) { const close = menu(anchor, [], this.reactionRow(m, () => close())); }
 
@@ -539,6 +627,7 @@ export class Chat {
       p.media && p.t !== "sticker" && ["download", "Download", () => attempt(() => this.download(p.media))],
       this.canSend && ["push_pin", pinned ? "Unpin" : "Pin", () => attempt(async () => { await this.be.setPinned(m.id, !pinned); await this.refreshPins(); })],
       mine && p.t === "text" && !p.poll && !p.gif && !p.once && age < EDIT_MS && ["edit", "Edit", () => this.setEdit(m)],
+      this.reactions.get(m.id)?.size > 0 && ["add_reaction", "Reactions", () => this.showReactions(m)],
       mine && ["info", "Who's read it", () => this.showReceipts(m)],
       ["visibility_off", "Delete for me", () => this.hide(m), true],
       mine && age < DELETE_MS && ["delete", "Delete for everyone", () => confirmSheet("Delete for everyone?", "It disappears from everyone's chat.", "Delete",
@@ -654,7 +743,8 @@ export class Chat {
     this.files = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.sendFiles([...this.files.files]); this.files.value = ""; } });
     this.composer.replaceChildren(this.files, iconButton("add", "Attach", (e) => menu(e.currentTarget, [
       ["photo_library", "Photos and files", () => this.files.click()], ["photo_camera", "Camera", () => attempt(() => this.takePhoto())], ["timer", "View-once photo", () => this.oncePhoto()], ["person", "Contact", () => this.newContact()], ["bar_chart", "Poll", () => this.newPoll()],
-    ])), this.input, this.moodButton = iconButton("mood", "Emojis, stickers and GIFs", () => this.togglePicker()), this.sendButton);
+    ])), this.input, this.moodButton = iconButton("mood", "Emojis, stickers and GIFs", () => this.togglePicker()),
+      iconButton("photo_camera", "Take a photo", () => attempt(() => this.takePhoto()), "camera-button"), this.sendButton);
     this.resize();
   }
   async togglePicker() {
@@ -690,6 +780,7 @@ export class Chat {
     this.input.style.height = Math.min(this.input.scrollHeight, 180) + "px";
     if (!this.sendButton) return;
     const writing = this.edit || this.input.value.trim();
+    this.composer.classList.toggle("writing", !!writing);
     this.sendButton.replaceChildren(icon(this.edit ? "check" : writing ? "send" : "mic"));
     this.sendButton.ariaLabel = this.sendButton.title = this.edit ? "Save" : writing ? "Send" : "Record a voice message";
   }
@@ -836,6 +927,7 @@ export class Chat {
     }
   }
 
+
   async startRecording() {
     if (this.recording || this.startingRecording) return;
     this.startingRecording = true;
@@ -872,12 +964,19 @@ export class Chat {
   async takePhoto() {
     const video = h("video.viewfinder", { playsInline: true, muted: true, autoplay: true });
     let cam;
-    const close = sheet("Camera", (done) => [video, h("div.shutter-bar", h("span"), h("button.shutter", { type: "button", ariaLabel: "Take photo", title: "Take photo", onclick: () => attempt(async () => { const photo = await cam.shoot(); cam.close(); done(); this.reviewPhoto(photo); }) }),
-      this.flip = iconButton("cameraswitch", "Other camera", () => attempt(() => cam.flip())))], { cls: "camera", onclose: () => { this.cameraClosed = true; cam?.close(); } });
+    let done;
+    const shutter = h("button.shutter", { type: "button", disabled: true, ariaLabel: "Take photo", title: "Take photo", onclick: () => attempt(async () => { const photo = await cam.shoot(); cam.close(); done(); this.reviewPhoto(photo); }) });
+    this.flip = iconButton("cameraswitch", "Other camera", () => attempt(async () => {
+      shutter.disabled = this.flip.disabled = true; // there's no picture to take until the other one is on
+      try { await cam.flip(); } finally { shutter.disabled = this.flip.disabled = false; }
+    }));
+    const close = done = sheet("Camera", () => [video, h("div.shutter-bar", h("span"), shutter, this.flip)], { cls: "camera", onclose: () => { this.cameraClosed = true; cam?.close(); } });
+    this.closeCamera = close; // for leaving the chat meanwhile
     this.flip.hidden = true;
     this.cameraClosed = false;
     try { cam = await camera(video); } catch (e) { close(); throw e; }
     if (this.cameraClosed) return cam.close();
+    shutter.disabled = false;
     this.flip.hidden = !cam.several;
   }
   oncePhoto() {

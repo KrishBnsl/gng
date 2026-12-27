@@ -7,9 +7,12 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { ICONS } from "../js/icons.js";
+import { FOOD_ICONS, GANG_ICONS, SPOT_ICONS } from "../js/picks.js";
 
 const web = fileURLToPath(new URL("..", import.meta.url));
 const read = (p) => readFileSync(join(web, p), "utf8");
+const light = (hex) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
 const page = read("index.html");
 const scripts = readdirSync(join(web, "js")).filter((f) => f.endsWith(".js"));
 const source = scripts.filter((f) => f !== "icons.js").map((f) => read("js/" + f)).join("\n");
@@ -48,8 +51,13 @@ test("every icon used was exported", () => {
   const listed = [...source.matchAll(/\["([a-z]+(?:_[a-z]+)*)", (?:"|pinned \?)[^\]]*?, (?:\(|async)/g)].map((m) => m[1]);
   assert.ok(used.length > 30 && listed.length > 8);
   for (const name of [...used, ...listed]) assert.ok(ICONS[name], name);
-  const kotlin = read("js/main.js").match(/const names = \[([^\]]+)\]/)[1].match(/\w+/g);
-  for (const name of kotlin) assert.ok(ICONS[name], name);
+  // The choices for gangs, spots and food are the app's.
+  const kotlin = readFileSync(join(web, "../app/src/main/kotlin/com/gng/app/ui/icons/IconChoices.kt"), "utf8");
+  for (const [set, list] of [["GroupIcons", GANG_ICONS], ["ZoneIcons", SPOT_ICONS], ["FoodIcons", FOOD_ICONS]]) {
+    const keys = [...new RegExp(`val ${set} = [\\s\\S]*?fallbackKey`).exec(kotlin)[0].matchAll(/IconChoice\("(\w+)"/g)].map((m) => m[1]);
+    assert.deepEqual(list.map(([key]) => key), keys, set);
+    for (const key of keys) assert.ok(ICONS[key], key);
+  }
 });
 
 test("publishing fills in the project and leaves the tests out", () => {
@@ -65,4 +73,23 @@ test("publishing fills in the project and leaves the tests out", () => {
   } finally {
     rmSync(dir, { recursive: true });
   }
+});
+
+test("every theme colour can be read, by day and at night", () => {
+  const css = read("css/app.css");
+  const blocks = { blue: /:root \{([\s\S]*?)\n\}/.exec(css)[1], ...Object.fromEntries([...css.matchAll(/:root\[data-accent="(\w+)"\], [^{]*\{([^}]*)\}/g)].map((m) => [m[1], m[2]])) };
+  assert.deepEqual(Object.keys(blocks), ["blue", "green", "purple", "orange", "pink"]);
+  for (const [name, block] of Object.entries(blocks)) {
+    const pair = (v) => new RegExp(`--${v}: light-dark\\((#\\w{6}), (#\\w{6})\\)`).exec(block).slice(1);
+    for (const mode of [0, 1]) {
+      const [accent, on, mine, tint] = ["accent", "on-accent", "mine", "tint"].map((v) => pair(v)[mode]), page = ["#ffffff", "#121010"][mode];
+      for (const [what, a, b] of [["button", accent, on], ["my bubble", mine, "#ffffff"], ["link", accent, page], ["tinted", accent, tint]]) assert.ok(contrast(a, b) >= 4.5, `${name} ${what} ${mode ? "dark" : "light"}: ${contrast(a, b).toFixed(2)}`);
+    }
+  }
+});
+
+test("every chat colour is readable, both ways round", () => {
+  const all = [...read("css/tide.css").matchAll(/\.tide(\d) \{ --g: (#\w{6}); --gi: (#\w{6}); \}/g)];
+  assert.equal(all.length, 8);
+  for (const [, n, a, b] of all) assert.ok(contrast(a, b) >= 4.5, `tide${n}: ${contrast(a, b).toFixed(2)}`);
 });

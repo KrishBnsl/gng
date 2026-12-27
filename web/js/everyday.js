@@ -128,3 +128,13 @@ export async function attendanceSheet(app, slots) {
   await draw();
   sheet("Attendance", () => body);
 }
+
+/** On top of the chat list on days with classes: what's next, and one tap to say you went. Null when there's nothing to say. */
+export function todayCard(app, { slots, marks }, done) {
+  const now = f.campusNow(), { now: here, next } = f.classStatus(slots, now), current = here ?? next, unmarked = marks && f.toMark(slots, marks, now);
+  if (!current && !unmarked) return null;
+  const mark = (status) => attempt(async () => { await app.be.markClass(unmarked, now.date, status); await done(); });
+  return h("section.today", { ariaLabel: "Today" },
+    current && h("div", icon("school"), h("span", h("strong", [current.subject, current.room].filter(Boolean).join(" · ")), h("small", f.whenLabel(current, now.time)))),
+    unmarked && h("div", h("span", `Went to ${unmarked.subject} at ${f.hhmm(unmarked.starts)}?`), h("button.primary", { type: "button", onclick: () => mark("went") }, "Yes"), h("button.tonal", { type: "button", onclick: () => mark("missed") }, "No")));
+}

@@ -56,7 +56,8 @@ Spots ("zones") are pinned by the gang itself: stand at the Library, tap **📌 
   So people who leave can't read what comes next. Older keys are re-wrapped by other members' phones for people who
   join later or get a new phone: new gang members can read the last 100 messages from before they joined (migration `0008`).
 * **Browsers** use the phone's identity key. The browser shows a QR code with a throwaway public key; the phone wraps its
-  own key for it (HPKE) and passes it through `web_links`. A browser never publishes a key for an account that already has
+  own key for it (HPKE) and passes it through `web_links`. A browser that isn't logged in shows a `gng://login` code instead: the
+  phone adds a one-time login token for its account (the `web-login` function) and passes both, sealed, through `web_logins`. A browser never publishes a key for an account that already has
   one, because that would lock the phone out. It stores the key as a non-extractable `CryptoKey`; decrypted messages stay
   in memory only. Someone who has never used the app gets a key made in the browser. Linked browsers can't be removed one
   by one from the phone: logging out there removes the key, and a new key (reinstalling the app) cuts them all off.
@@ -176,7 +177,7 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - [x] iMessage-style status under your latest message: Sending… → Sent → Delivered → Read 10:42 / Read by Aman, Riya; per-person Info sheet
 - [x] Tapback reactions (one per person, like iMessage); double-tap for ❤️
 - [x] Telegram-style replies: swipe right on a message, tap the quote to jump to the original
-- [x] Photos (compressed, blurred preview while loading, zoomable viewer, save to gallery) and files up to 25 MB
+- [x] Photos, from the gallery or taken with the camera button in the message box (compressed, blurred preview while loading, zoomable viewer, save to gallery) and files up to 25 MB
 - [x] Stickers: import from WhatsApp's stickers folder, `.wastickers` packs, images, or "share to gng"; save stickers others send
 - [x] Local message cache, optimistic sending, infinite scroll, catch-up after reconnecting
 - [x] Push notifications with inline reply and mark-as-read; global switch, per-chat mute, preview toggle, read-receipt toggle
@@ -185,8 +186,13 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - [x] Polls with one or several answers; votes are encrypted
 - [x] Pinned messages (up to 3 per chat) and search inside a chat (on the phone, since the server can't read messages)
 - [x] Channels: a channel is a conversation with a `parent_id`, whose members and roles are always the gang's (0017)
-- [x] gng in the browser (`web/`): chats, DMs, voice notes, polls, pins, search, plans and exams, calls, the map,
-  classes, shared notes, stickers (synced with the phone), GIFs from GIPHY and contacts. Ringing and check-ins while gng is closed are only in the app
+- [x] gng in the browser (`web/`): chats, DMs, camera, voice notes, polls, pins, search, plans and exams, calls, the map,
+  classes, shared notes by exam, stickers (synced with the phone), GIFs from GIPHY and contacts, gang settings and admins,
+  people's cards, today's lunch, the squad with birthdays, chat filters and pins, theme colours and reminders, attendance,
+  shared expenses, "I'm bored", videos, view once, forwarding, and opening your chats with a recovery code
+- Only in the app: ringing, notifications and check-ins while gng is closed, updates, the home screen widget, scanning a browser's
+  link code, making a recovery code, looking up link previews, sharing into gng from other apps, swiping to reply,
+  cutting the background out of a sticker photo, following WhatsApp's sticker folder, and Material You colours
 - [x] Reminders 30 minutes before plans and the evening before exams (`pg_cron`)
 
 ## 6. Roadmap

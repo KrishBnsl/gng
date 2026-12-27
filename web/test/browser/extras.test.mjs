@@ -50,6 +50,7 @@ inBrowser("stickers: made from a picture, sent, saved from a friend, removed", a
     const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], "me.png", { type: "image/png" }));
     const i = document.querySelector(".picker input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change"));
   });
+  await p.click(".sheet .tonal", "Save"); await p.gone(".sheet");
   await p.click(".pictures button");
   await p.see(".bubble.sticker img:not(.loading)");
   const sent = await lastSeen(p);
@@ -76,7 +77,7 @@ inBrowser("contacts: typed in, or from a file with several", async (p) => {
   assert.equal(await p.run(() => document.querySelector(".contact a").getAttribute("href")), "tel:+919876543210");
   const sent = await lastSeen(p);
   assert.deepEqual([sent.t, sent.media.mime, sent.media.name], ["file", "text/vcard", "Mess Bhaiya.vcf"], "the phone app shows a file it can open");
-  await p.see(".chat-row .last-line", "👤 Mess Bhaiya");
+  await p.see(".channel small", "👤 Mess Bhaiya");
   await open();
   await p.run(() => { const d = new DataTransfer(); d.items.add(new File(["BEGIN:VCARD\nFN:One\nTEL:1\nEND:VCARD\nBEGIN:VCARD\nFN:Two\nTEL:2\nEND:VCARD"], "all.vcf")); const i = document.querySelector(".sheet input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")); });
   await p.click(".sheet .person", "Two");
@@ -86,7 +87,7 @@ inBrowser("contacts: typed in, or from a file with several", async (p) => {
 
 inBrowser("shared notes: a link, a file, votes, deleting, and nothing but web links open", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Plans and exams']"); await p.click(".panel-tabs button", "Notes");
+  await p.tool("Plans and exams"); await p.click(".panel-tabs button", "Notes");
   await p.see(".panel .note", "Nothing here yet");
   const add = async (title) => { await p.click(".panel .primary", "Add a note"); await p.fill(".sheet input[placeholder='Data Structures']", "OS"); await p.fill(".sheet input[placeholder^='Unit 3']", title); };
   await add("Paging"); await p.click(".sheet .primary");
@@ -113,7 +114,7 @@ inBrowser("shared notes: a link, a file, votes, deleting, and nothing but web li
 inBrowser("classes: add, see when everyone's free, remove", async (p) => {
   await p.start(C);
   await p.run(async () => { const a = await T.friend("Asha Rao"); await a.addClass({ day: 1, starts: "10:00", ends: "11:00", subject: "DBMS", room: null }); });
-  await p.click("[aria-label='Plans and exams']"); await p.click(".panel-tabs button", "Classes");
+  await p.tool("Plans and exams"); await p.click(".panel-tabs button", "Classes");
   await p.see(".panel .person", "Asha Rao");
   await p.click(".days button", "Mon");
   await p.click(".panel .tonal", "Add a class");
@@ -140,7 +141,7 @@ inBrowser("the map: who's where, sharing only the spot, then live, then off", as
     const [z] = await a.zones();
     await a.shareLocation("zone", { zone: z.id });
   }, C);
-  await p.click("[aria-label=Map]");
+  await p.tool("Map");
   await p.see(".pin[aria-label^='Asha Rao, Library']");
   await p.see(".tiles img");
   assert.equal(await p.run(() => document.querySelector(".tiles img").referrerPolicy), "origin");
@@ -161,8 +162,13 @@ inBrowser("the map: who's where, sharing only the spot, then live, then off", as
   await p.click(".map-more .tonal", "Pin a spot");
   await p.see(".map-hint");
   await p.run(() => { const m = document.querySelector(".map"), b = m.getBoundingClientRect(), at = { bubbles: true, pointerId: 1, clientX: b.x + 60, clientY: b.y + 150 }; m.setPointerCapture = () => {}; m.dispatchEvent(new PointerEvent("pointerdown", at)); m.dispatchEvent(new PointerEvent("pointerup", at)); });
-  await p.fill(".sheet input", "Nescafe"); await p.click(".sheet .primary", "Pin it");
+  await p.fill(".sheet input[type=text]", "Nescafe"); await p.run(() => { const r = document.querySelector(".sheet input[type=range]"); r.value = 140; r.dispatchEvent(new Event("input")); }); await p.see(".sheet", "140 m around"); await p.click(".sheet .primary", "Pin it");
   await p.see(".spot", "Nescafe");
+  await p.click(".map-more .tonal", "Pin where I am");
+  await p.fill(".sheet input[type=text]", "My seat"); await p.click(".sheet .icon-pick [aria-label=Labs]"); await p.click(".sheet .primary", "Pin it");
+  await p.see(".spot", "My seat");
+  assert.deepEqual(await p.run(() => T.server.table("zones").map((z) => [z.name, z.emoji, z.radius_m]).slice(1)), [["Nescafe", "location_on", 140], ["My seat", "science", 60]]);
+  assert.deepEqual(await p.run(() => { const z = T.server.table("zones").at(-1); return [z.lat, z.lng]; }), [28.7506, 77.1163]);
 });
 
 inBrowser("stickers follow the account: to another device and back, and removing them too", async (p) => {
@@ -178,6 +184,7 @@ inBrowser("stickers follow the account: to another device and back, and removing
   await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers");
   await p.see(".pictures button");
   await p.run(async () => { const c = Object.assign(document.createElement("canvas"), { width: 60, height: 60 }); c.getContext("2d").fillRect(0, 0, 30, 60); const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], "b.png", { type: "image/png" })); const i = document.querySelector(".picker input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")); });
+  await p.click(".sheet .tonal", "Save");
   await p.until(() => document.querySelectorAll(".pictures button").length === 2);
   await p.until(async () => { await phone.sync(); return (await phone.all()).length === 2; });
   await p.click(".picker-foot .text", "Remove some");
@@ -196,7 +203,7 @@ inBrowser("without the sticker tables on the server, stickers still work here", 
   await p.run(() => { const from = T.client.from.bind(T.client); T.client.from = (t) => { if (t.startsWith("sticker")) throw new Error("no such table"); return from(t); }; });
   await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers");
   await p.run(async () => { const c = Object.assign(document.createElement("canvas"), { width: 60, height: 60 }); const d = new DataTransfer(); d.items.add(new File([await new Promise((r) => c.toBlob(r))], "b.png", { type: "image/png" })); const i = document.querySelector(".picker input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")); });
-  await p.click(".pictures button");
+  await p.click(".sheet .primary", "Save and send");
   await p.see(".bubble.sticker img:not(.loading)");
 });
 
@@ -234,7 +241,7 @@ inBrowser("GIPHY: what's popular, searching, more on scrolling, sending, and err
   await p.see(".bubble.mine.image .giphy");
   await p.see(".when", "Sent");
   assert.deepEqual(await lastSeen(p), { t: "text", text: "https://giphy.com/gifs/0", gif: { url: "https://media1.giphy.com/0/d.gif?cid=1", w: 480, h: 360 } }, "the phone app gets a link it can show");
-  await p.see(".chat-row .last-line", "🎞️ GIF");
+  await p.see(".channel small", "🎞️ GIF");
   await p.click(".composer " + picker); await p.click(".picker .segments button", "Stickers");
   await p.click(".pictures button", "Cat 1");
   await p.see(".bubble.mine.sticker .giphy");

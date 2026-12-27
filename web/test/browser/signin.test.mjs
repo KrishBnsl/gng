@@ -62,7 +62,7 @@ const scan = (p) => p.run(async () => {
   const { link } = globalThis;
   await T.people.phoneLinks(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code);
 });
-const watchLinks = (p) => p.run(() => { const start = T.Backend.prototype.startLink; T.Backend.prototype.startLink = async function () { return (globalThis.link = await start.call(this)); }; });
+const watchLinks = (p) => p.run(() => { const start = T.Backend.prototype.startLink; T.Backend.prototype.startLink = async function (...a) { return (globalThis.link = await start.apply(this, a)); }; });
 
 inBrowser("an account from the phone has to be linked, and its key is left alone", async (p) => {
   await p.go();
@@ -79,11 +79,75 @@ inBrowser("an account from the phone has to be linked, and its key is left alone
     return hit?.rawValue === link.code;
   });
   assert.notEqual(read, false, "the QR code on screen reads back");
+  await p.run(() => { globalThis.first = link.code; }); await p.click("button", "New code"); await p.until(() => link.code !== first);
   await scan(p);
   await p.open("Chai Club");
   await p.see(".bubble", "welcome everyone");
   assert.equal(await p.run(() => JSON.stringify(T.server.table("user_keys"))), before);
   assert.equal(await p.run(() => T.server.table("web_links").length), 0);
+});
+
+inBrowser("logging in with a QR code instead of a password", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  const before = await p.run(() => JSON.stringify(T.server.table("user_keys")));
+  await p.click(".by-code", "Log in with a QR code");
+  await p.see(".door canvas.qr"); await p.gone("#email"); await p.gone(".swap");
+  assert.match(await p.run(() => link.code), /^gng:\/\/login\//);
+  await p.run(async () => { T.tokens.set("once", "me-id"); await T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code, "once"); });
+  await p.open("Chai Club");
+  await p.see(".bubble", "welcome everyone");
+  assert.deepEqual(await p.run(() => [T.server.table("web_logins").length, T.tokens.size]), [0, 0], "picked up and used once");
+  assert.equal(await p.run(() => JSON.stringify(T.server.table("user_keys"))), before, "the phone's key is left alone");
+  await p.reload();
+  await p.see(".chat-row", "Chai Club");
+});
+
+inBrowser("a new QR code whenever you ask, and the old one stops working", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  const picture = () => p.run(() => document.querySelector("canvas.qr").toDataURL());
+  const scanned = (code, token) => p.run(async (code, token) => { T.tokens.set(token, "me-id"); await T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), code, token); }, code, token);
+  await p.click(".by-code"); await p.see(".door canvas.qr");
+  const old = await p.run(() => link.code), before = await picture();
+  await p.click(".door button", "New code");
+  await p.until((old) => link.code !== old, old); await p.until((b) => document.querySelector("canvas.qr").toDataURL() !== b, before);
+  await p.until(() => !$t(".door button", "New code").disabled);
+  await scanned(old, "late");
+  await new Promise((r) => setTimeout(r, 2600)); // longer than it takes to ask again
+  assert.equal(await p.run(() => T.client.userId), null);
+  await scanned(await p.run(() => link.code), "once");
+  await p.see(".chat-row", "Chai Club");
+});
+
+inBrowser("back from the QR code to the password: a late scan does nothing", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  await p.fill("#email", "me@x.co");
+  await p.click(".by-code"); await p.see(".door canvas.qr");
+  await p.click(".by-code", "Use my email instead");
+  await p.gone("canvas.qr"); await p.see(".door .primary", "Log in");
+  assert.equal(await p.run(() => document.querySelector("#email").value), "me@x.co", "what was typed is still there");
+  await p.run(async () => { T.tokens.set("once", "me-id"); await T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code, "once"); });
+  await new Promise((r) => setTimeout(r, 2600)); // longer than it takes to ask again
+  await p.see(".door .primary", "Log in"); assert.equal(await p.run(() => T.client.userId), null);
+  await p.click(".swap"); await p.gone(".by-code"); // only for accounts that exist
+});
+
+inBrowser("QR login says so when the token is no good, or the server doesn't have it yet", async (p) => {
+  p.expect(/invalid or has expired|take_web_login/);
+  await p.go();
+  await p.run(() => T.seed({ signedIn: false, phone: true }));
+  await watchLinks(p);
+  await p.click(".by-code"); await p.see(".door canvas.qr");
+  await p.run(() => T.people.phoneLogsIn(T.server, "me-id", JSON.parse(sessionStorage.getItem("phone")), link.code, "wrong"));
+  await p.see("#toast", "expired"); assert.equal(await p.run(() => T.client.userId), null);
+  await p.click(".by-code", "Use my email instead");
+  await p.run(() => { T.client.rpc = async (name) => ({ data: null, error: { message: `Could not find the function public.${name}(p_id) in the schema cache` } }); });
+  await p.click(".by-code"); await p.see(".error", "isn't switched on yet"); await p.see("#email");
 });
 
 inBrowser("logging out instead of linking", async (p) => {
@@ -162,4 +226,33 @@ inBrowser("when starting fails there's a way to try again", async (p) => {
   await p.see("h1", "couldn't start");
   await p.see("p", "server on fire");
   await p.see("button", "Try again");
+});
+
+inBrowser("a recovery code opens your chats here without the phone", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ phone: true, signedIn: false }));
+  // A backup as the phone makes it (KeyBackup.kt).
+  await p.run(async () => {
+    const c = await import("./js/crypto.js"), secret = sessionStorage.getItem("phone"), aad = "gng-key-backup-v1|me-id";
+    const key = await c.sha256(c.utf8(`${aad}|0123456789ABCDEFGHJKMNPQR`));
+    T.server.write("key_backups", { key_id: await c.keyIdOf(JSON.parse(secret).publicKey), sealed: c.b64(await c.seal(key, c.utf8(secret), aad)), user_id: "me-id" }, "me-id");
+  });
+  await p.reload();
+  await login(p);
+  await p.see("h1", "Link this browser with your phone");
+  await p.click("button", "Use my recovery code");
+  await p.fill(".sheet [name=recovery]", "99999-99999-99999-99999-99999"); await p.click(".sheet .primary", "Open my chats");
+  await p.see("#toast", "not the right code");
+  await p.fill(".sheet [name=recovery]", "ol234 56789 abcde fghjk mnpqr"); await p.click(".sheet .primary", "Open my chats");
+  await p.see(".chat-row", "Chai Club"); await p.gone(".sheet");
+  await p.reload(); await p.see(".chat-row", "Chai Club");
+});
+
+inBrowser("no recovery code is asked for when there's no backup, or only of an older phone's key", async (p) => {
+  await p.go();
+  await p.run(() => T.seed({ phone: true, signedIn: false }));
+  await p.run(() => T.server.write("key_backups", { key_id: "0".repeat(16), sealed: "x", user_id: "me-id" }, "me-id"));
+  await p.reload();
+  await login(p);
+  await p.see("h1", "Link this browser with your phone"); await p.gone("button", "Use my recovery code");
 });

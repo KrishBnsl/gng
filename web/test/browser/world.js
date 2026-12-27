@@ -28,11 +28,19 @@ client.auth = {
     client.userId = id;
     return { data: { session: session() }, error: null };
   },
+  async verifyOtp({ token_hash, type }) {
+    const id = type === "email" && T.tokens.get(token_hash);
+    if (!id) return { data: null, error: { message: "Email link is invalid or has expired" } };
+    T.tokens.delete(token_hash);
+    client.userId = id;
+    return { data: { session: session() }, error: null };
+  },
   async signOut() { client.userId = null; return { error: null }; },
 };
 
 const friends = new Map();
 globalThis.T = {
+  tokens: new Map(), // what the web-login function gave out: token -> account
   server, client, accounts, people, Backend, browserKeystore,
   /** Me (me@x.co / secret1), Asha and Bilal; a gang and a direct chat. */
   async seed({ signedIn = true, phone = false, messages = 0, chats = true } = {}) {

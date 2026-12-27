@@ -39,6 +39,13 @@ export async function phoneLinks(server, userId, key, code, context = "gng-link-
   const secret = c.utf8(JSON.stringify({ publicKey: key.publicKey, privateKeyset: key.privateKeyset }));
   server.write("web_links", { id, sealed: await c.wrap(scanned, secret, `${context}|${userId}|${id}`) }, userId);
 }
+/** What the phone does after scanning the code of a browser that isn't logged in (E2ee.logInBrowser). [token]: from the web-login function. */
+export async function phoneLogsIn(server, userId, key, code, token) {
+  const scanned = c.b64(c.unb64(code.replace("gng://login/", "").replaceAll("-", "+").replaceAll("_", "/")));
+  const id = await c.keyIdOf(scanned);
+  const secret = c.utf8(JSON.stringify({ user: userId, token, publicKey: key.publicKey, privateKeyset: key.privateKeyset }));
+  server.write("web_logins", { id, sealed: await c.wrap(scanned, secret, `gng-login-v1|${id}`) }, userId);
+}
 /** A private Tink keyset, laid out the way the app serializes it. */
 export function privateKeyset(priv, pub, type = "HpkePrivateKey") {
   const len = (n) => (n < 128 ? [n] : [128 | (n & 127), n >> 7]);

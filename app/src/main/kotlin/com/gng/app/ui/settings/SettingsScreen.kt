@@ -97,31 +97,37 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
         restrictions = DeliveryRestrictions.of(context)
         onPauseOrDispose {}
     }
-    // The key of a browser that was just scanned, waiting for a yes.
-    var linkCode by remember { mutableStateOf<String?>(null) }
-    linkCode?.let { code ->
+    // A browser that was just scanned, waiting for a yes.
+    var scanned by remember { mutableStateOf<LinkCodes.Browser?>(null) }
+    scanned?.let { browser ->
+        val account = "${me.displayName}${me.handle?.let { " ($it)" }.orEmpty()}"
         AlertDialog(
-            onDismissRequest = { linkCode = null },
+            onDismissRequest = { scanned = null },
             icon = { GngIcon(GngIcons.Computer, null) },
-            title = { Text("Link this browser?") },
+            title = { Text(if (browser.login) "Log in to this browser?" else "Link this browser?") },
             text = {
                 Text(
-                    "It has to be logged in as ${me.displayName}${me.handle?.let { " ($it)" }.orEmpty()} too: this phone can only link its own account.\n\n" +
+                    (if (browser.login) "It will be logged in as $account, without a password.\n\n"
+                    else "It has to be logged in as $account too: this phone can only link its own account.\n\n") +
                         "It will be able to read and send your messages until you log out there. " +
                         "Only continue if you opened gng in that browser yourself. If someone sent you this code, cancel.",
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    linkCode = null
+                    scanned = null
                     scope.launch {
-                        val message = runCatching { c.e2ee.linkBrowser(code, me.id) }
-                            .fold({ "Done. If the browser is logged in as ${me.displayName}, your chats are opening there." }, { it.friendly() })
+                        val message = runCatching {
+                            if (browser.login) c.e2ee.logInBrowser(browser.key, me.id) else c.e2ee.linkBrowser(browser.key, me.id)
+                        }.fold({
+                            if (browser.login) "Done. Your chats are opening there."
+                            else "Done. If the browser is logged in as ${me.displayName}, your chats are opening there."
+                        }, { it.friendly() })
                         Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                     }
-                }) { Text("Link") }
+                }) { Text(if (browser.login) "Log in" else "Link") }
             },
-            dismissButton = { TextButton(onClick = { linkCode = null }) { Text("Cancel") } },
+            dismissButton = { TextButton(onClick = { scanned = null }) { Text("Cancel") } },
         )
     }
     var backup by remember { mutableStateOf<BackupState?>(null) }
@@ -158,7 +164,7 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
             scope.launch {
                 runCatching {
                     val text = scanQr(context, "Couldn't open the scanner") ?: return@launch
-                    linkCode = LinkCodes.publicKey(text) ?: error("That isn't the code from gng in a browser")
+                    scanned = LinkCodes.read(text) ?: error("That isn't the code from gng in a browser")
                 }.onFailure { Toast.makeText(context, it.friendly(), Toast.LENGTH_LONG).show() }
             }
         },
@@ -355,7 +361,7 @@ fun SettingsContent(
                 colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                 leadingContent = { GngIcon(GngIcons.Computer, null) },
                 headlineContent = { Text("Link a browser") },
-                supportingContent = { Text("Use gng on a computer: open krishbnsl.github.io/gng, log in, and scan the code") },
+                supportingContent = { Text("Use gng on a computer: open krishbnsl.github.io/gng and scan the code there") },
                 trailingContent = { GngIcon(GngIcons.QrCodeScanner, null, tint = scheme.onSurfaceVariant) },
             )
             ListItem(

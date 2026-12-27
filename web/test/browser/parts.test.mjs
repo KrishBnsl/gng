@@ -152,8 +152,12 @@ for (const width of [340, 400, 700, 1000]) {
     await p.see(".bubble.mine");
     await fits("chat");
     await p.click("[aria-label='Search this chat']"); await fits("search"); await p.key("Escape");
-    await p.click("[aria-label='Plans and exams']"); await p.see(".panel"); await fits("plans");
-    await p.click(".panel .primary"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
+    await p.tool("Plans and exams"); await p.see(".panel"); await fits("plans");
+    await p.click(".kinds button", "Lunch"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
+    await p.click(".panel .tonal", "What I ate"); await fits("lunch"); await p.click(".sheet [aria-label=Close]");
+    for (const tab of ["Squad", "Notes", "Classes", "Map"]) { await p.click(".panel-tabs button", tab); await p.gone(".panel .note", "Loading"); await fits(tab); }
+    await p.click(".panel-tabs button", "Squad"); await p.click(".panel .person", "Asha Rao"); await fits("card"); await p.click(".sheet [aria-label=Close]");
+    await p.click(".panel-tabs button", "Plans");
     await p.run(async (c) => { const a = await T.friend("Asha Rao"); await a.addExpense(T.chat(c).id, { title: "Dinner ".repeat(11).trim(), amount: 9999999, paidBy: a.me, shares: { [a.me]: 1, [(await T.friend("Bilal Khan")).me]: 9999998 } }); }, "Chai Club");
     await p.click(".money"); await p.see(".sheet .owes"); await fits("expenses");
     await p.click(".sheet .primary", "Add an expense"); await fits("new expense"); await p.key("Escape"); await p.key("Escape"); await p.gone(".sheet");
@@ -178,26 +182,50 @@ inBrowser("on a phone: big enough to tap, a long press opens the menu, Enter is 
   await p.gone(".bubble.mine");
 });
 
+/** Whatever text on the page has too little contrast with what's behind it. */
+const hardToRead = () => {
+  const rgb = (s) => { const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = s; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const behind = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c[3] > 0.99) return c.slice(0, 3); } return [255, 255, 255]; };
+  const out = [];
+  for (const e of document.querySelectorAll("#app *")) {
+    const said = [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
+    if (!said || !e.checkVisibility({ opacityProperty: true })) continue;
+    const [a, b] = [light(rgb(getComputedStyle(e).color).slice(0, 3)), light(behind(e))].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
+    if (ratio < 4.5) out.push(`${e.tagName}.${e.className} "${e.textContent.slice(0, 20)}" ${ratio.toFixed(2)}`);
+  }
+  return out;
+};
+
 for (const dark of [false, true]) {
   inBrowser(`text is easy to read in ${dark ? "dark" : "light"} mode`, async (p) => {
     await p.dark(dark);
+    await p.go(); await p.see(".door"); assert.deepEqual(await p.run(hardToRead), [], "the landing page");
     await p.start("Chai Club");
     await p.write("mine https://example.com/x");
     await p.see(".when", "Sent");
-    await p.click(".chat-title"); await p.see(".panel .person");
-    const poor = await p.run(() => {
-      const rgb = (s) => { const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true }); c.fillStyle = s; c.fillRect(0, 0, 1, 1); const d = c.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
-      const light = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const behind = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c[3] > 0.99) return c.slice(0, 3); } return [255, 255, 255]; };
-      const out = [];
-      for (const e of document.querySelectorAll("#app *")) {
-        const said = [...e.childNodes].some((n) => n.nodeType === 3 && n.data.trim());
-        if (!said || !e.checkVisibility({ opacityProperty: true })) continue;
-        const [a, b] = [light(rgb(getComputedStyle(e).color).slice(0, 3)), light(behind(e))].sort((x, y) => y - x), ratio = (a + 0.05) / (b + 0.05);
-        if (ratio < 4.5) out.push(`${e.tagName}.${e.className} "${e.textContent.slice(0, 20)}" ${ratio.toFixed(2)}`);
+    await p.click(".chat-title"); await p.see(".about-person"); await p.still();
+    assert.deepEqual(await p.run(hardToRead), []);
+  });
+}
+
+for (const [w, h, phone] of [[1280, 800, false], [820, 1000, false], [600, 900, true], [390, 844, true], [360, 760, true], [320, 760, true]]) {
+  inBrowser(`the landing page's cards pile up and leave as one, at ${w} wide`, async (p) => {
+    await p.size(w, h, phone);
+    await p.go();
+    await p.see(".does dt");
+    const { least, piled, heights } = await p.run(async () => {
+      const cards = [...document.querySelectorAll(".does dl > div")], y = (e) => e.getBoundingClientRect().top;
+      const end = document.querySelector(".more").getBoundingClientRect().bottom + scrollY;
+      let least = Infinity, piled = Infinity;
+      for (let at = 0; at < end; at += 40) {
+        scrollTo({ top: at, behavior: "instant" });
+        for (let i = 1; i < cards.length; i++) least = Math.min(least, y(cards[i]) - y(cards[i - 1]));
+        piled = Math.min(piled, y(cards.at(-1)) - y(cards[0]));
       }
-      return out;
+      return { least, piled, heights: cards.map((c) => c.offsetHeight) };
     });
-    assert.deepEqual(poor, []);
+    assert.ok(least >= 46, `every card's title stays in sight: ${least}px (${heights})`);
+    assert.ok(piled < 420, `they do pile up: ${piled}px`);
   });
 }

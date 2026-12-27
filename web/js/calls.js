@@ -2,6 +2,7 @@
 // WebRTC connection, encrypted between the two of them. Supabase only passes the handshake along, on a
 // private channel for the conversation's members.
 import * as config from "./config.js";
+import { otherCamera } from "./media.js";
 
 export const RING_MS = 45_000;
 const HELLO_MS = 3000, OFFER_AGAIN_MS = 4000, MAX_RESTARTS = 3;
@@ -11,9 +12,10 @@ function iceServers() {
   return [{ urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
     ...(turn.length ? [{ urls: turn, username: config.TURN_USERNAME, credential: config.TURN_CREDENTIAL }] : [])];
 }
+const cameraCount = async () => (await globalThis.navigator?.mediaDevices?.enumerateDevices().catch(() => []) ?? []).filter((d) => d.kind === "videoinput").length;
 const device = {
   mic: () => navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }),
-  camera: () => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, facingMode: "user" } }),
+  camera: (which = { facingMode: "user" }) => navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }, ...which } }),
 };
 
 /** At most one call at a time: [current], or null. Emits "change" whenever something to draw changed. */
@@ -100,6 +102,7 @@ class Call {
       this.keep(mic);
       // No camera, or not allowed: a video call still works with your voice.
       if (this.video) await this.calls.media.camera().then((s) => { this.keep(s); this.camera = true; }, () => {});
+      this.cameras = await cameraCount();
       if (this.over) return this.release();
       this.channel = this.be.callChannel(row.id, {
         signal: (s) => this.onSignal(s), presence: (all) => this.onPresence(all), ended: () => this.finish("Call ended", false),
@@ -135,11 +138,35 @@ class Call {
       if (this.over) return s.getTracks().forEach((t) => t.stop());
       this.keep(s);
       this.camera = this.video = true;
+      this.cameras = await cameraCount();
     }
     for (const p of this.people.values()) if (p.pc) await this.attach(p.pc);
     this.track();
     this.changed();
   }
+  /** Front to back on a phone, the next one elsewhere. The old one goes first: many phones can't open two at once. */
+  async flipCamera() {
+    const [old] = this.stream.getVideoTracks();
+    if (!old || this.flipping) return;
+    this.flipping = true;
+    try {
+      const { facingMode, deviceId } = old.getSettings(), next = await otherCamera(old);
+      old.stop();
+      this.stream.removeTrack(old);
+      // If the other one won't open, back to the one that did.
+      const s = await this.calls.media.camera(next).catch(() => this.calls.media.camera(deviceId ? { deviceId: { exact: deviceId } } : { facingMode })).catch(() => null);
+      if (this.over) return s?.getTracks().forEach((t) => t.stop());
+      if (s) this.keep(s); else this.camera = false;
+      for (const p of this.people.values()) if (p.pc) await this.attach(p.pc);
+      this.track();
+      if (!s) throw new Error("Couldn't switch cameras");
+    } finally {
+      this.flipping = false;
+      this.changed();
+    }
+  }
+  /** Mine is shown like a mirror, unless it's the one on the back. */
+  get mirrored() { return this.stream.getVideoTracks()[0]?.getSettings().facingMode !== "environment"; }
 
   // --- who's here ------------------------------------------------------------------------------------------------
 

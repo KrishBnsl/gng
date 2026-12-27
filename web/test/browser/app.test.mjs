@@ -60,8 +60,8 @@ inBrowser("starting a gang and inviting people", async (p) => {
   await p.start();
   await p.click("[aria-label='New chat']"); await p.click(".menu button", "Start a gang");
   await p.type("Night Canteen", ".sheet input");
-  await p.click(".icon-pick [aria-label=coffee]");
-  assert.deepEqual(await p.run(() => [...document.querySelectorAll(".icon-pick [aria-checked=true]")].map((b) => b.ariaLabel)), ["coffee"]);
+  await p.click(".icon-pick [aria-label=Coffee]");
+  assert.deepEqual(await p.run(() => [...document.querySelectorAll(".icon-pick [aria-checked=true]")].map((b) => b.ariaLabel)), ["Coffee"]);
   await p.click(".sheet .primary", "Start gang");
   await p.see(".sheet", "Invite people");
   const g = await p.run(() => ({ ...T.chat("Night Canteen") }));
@@ -99,11 +99,12 @@ inBrowser("joining with a code", async (p) => {
 
 inBrowser("chat info: members, muting, leaving", async (p) => {
   await p.start(C);
-  await p.click(".chat-title");
-  await p.see(".panel h4", "3 members");
-  await p.see(".panel .person", "Asha RaoAdmin");
-  await p.click(".panel .list-item", "Mute"); await p.click(".menu button", "For 8 hours");
-  await p.see(".panel .list-item", "Unmute");
+  await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
+  await p.see(".chat-title", "3 members"); await p.gone(".about", "Chai Club"); // the bar says it already
+  await p.gone(".panel h2");
+  await p.see(".about-person", "AshaAdmin");
+  await p.click(".about-button[aria-label^='Mute']"); await p.click(".menu button", "For 8 hours");
+  await p.see(".about-button[aria-label^='Unmute']");
   const until = await p.run((c) => T.server.table("group_members").find((m) => m.group_id === T.chat(c).id && m.user_id === "me-id").muted_until, C);
   assert.ok(Math.abs(new Date(until) - Date.now() - 8 * 3600_000) < 60_000);
   await p.open("Bilal Khan");
@@ -111,39 +112,40 @@ inBrowser("chat info: members, muting, leaving", async (p) => {
   await p.says("Asha", "quiet");
   await p.see(".chat-row .badge.quiet");
   assert.equal(await p.run(() => document.title), title, "muted chats don't count");
-  await p.open(C);
-  await p.click(".panel .list-item", "Unmute");
-  await p.see(".panel .list-item", "Mute");
-  await p.click(".panel .list-item", "Leave gang");
+  await p.open(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still();
+  await p.click(".about-button[aria-label^='Unmute']");
+  await p.see(".about-button[aria-label^='Mute']");
+  await p.click(".about-button[aria-label^='Leave gang']");
   await p.click(".sheet .danger", "Leave");
   await p.gone(".chat-row", C);
-  await p.gone(".panel");
 });
 
 inBrowser("checking a friend's safety code, and messaging from the member list", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Chat info']");
-  await p.click(".panel .person", "Asha Rao");
+  await p.tool("Chat info"); await p.see(".about.shown"); await p.still();
+  await p.click(".about-person", "Asha");
+  await p.click(".sheet .reach button", "Message");
   await p.see(".chat-title", "Asha Rao");
-  await p.click(".panel .list-item", "Verify encryption");
+  await p.click(".chat-title"); await p.see(".about.shown"); await p.still(); await p.click(".about-button[aria-label^='Verify encryption']");
   await p.see(".sheet .code");
   assert.equal(await p.text(".sheet .code"), await p.run(async () => (await T.friend("Asha Rao")).safetyCode("me-id")));
 });
 
 inBrowser("plans: make, answer, delete, and others' answers live", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Plans and exams']");
+  await p.tool("Plans and exams");
   await p.see(".panel", "Nothing coming up");
-  await p.click(".panel .primary", "New plan");
-  await p.type("Chai run", '.sheet input[placeholder="Lunch together?"]');
+  await p.click(".kinds button", "Snacks");
+  assert.equal(await p.run(() => document.querySelector(".sheet [name=title]").value), "Evening snacks");
+  assert.match(await p.run(() => document.querySelector(".sheet [name=when]").value), /T17:30$/);
+  await p.fill(".sheet [name=title]", "Chai run");
   await p.type("Mic Mac", '.sheet input[placeholder="Mic Mac"]');
-  await p.run(() => { document.querySelector(".sheet select").value = "snacks"; });
   await p.click(".sheet .primary");
   await p.see(".plan", "Chai run");
   await p.see(".plan", "Mic Mac");
   await p.see(".plan", "Nobody's in yet");
   await p.click(".plan .segments button", "I'm in");
-  await p.see(".plan", "Going: You");
+  await p.see(".plan", "1 going: You");
   assert.equal(await p.run(() => $t(".plan .segments button", "I'm in").ariaPressed), "true");
   await p.run(async (c) => { const a = await T.friend("Asha Rao"); await a.rsvp((await a.plans(T.chat(c).id))[0], "in"); }, C);
   await p.see(".plan", "Asha");
@@ -155,10 +157,10 @@ inBrowser("plans: make, answer, delete, and others' answers live", async (p) => 
 
 inBrowser("exams, with how soon they are", async (p) => {
   await p.start(C);
-  await p.click("[aria-label='Plans and exams']");
+  await p.tool("Plans and exams");
   await p.click(".panel .tonal", "Add exam");
   await p.type("Operating Systems", ".sheet input[type=text]");
-  await p.run(() => { document.querySelector(".sheet input[type=date]").value = new Date(Date.now() + 86400_000).toLocaleDateString("en-CA"); });
+  await p.run(() => { document.querySelector(".sheet input[type=date]").value = new Date(Date.now() + 86400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }); });
   await p.click(".sheet .primary");
   await p.see(".exam.soon", "Tomorrow");
   await p.see(".exam", "Operating Systems");
@@ -181,15 +183,15 @@ inBrowser("settings: profile, photo and theme are kept", async (p) => {
   assert.deepEqual(me, ["Mina", "surviving on chai", "myself", 300, 300]);
   await p.click(".sheet .segments button", "Dark");
   const background = () => p.run(() => getComputedStyle(document.documentElement).backgroundColor);
-  assert.equal(await background(), "rgb(12, 13, 17)");
+  assert.equal(await background(), "rgb(0, 0, 0)");
   await p.run(() => T.server.table("profiles").forEach((x) => { x.avatar_url = null; })); // blob addresses end with the page
   await p.reload();
   await p.see(".chat-row");
-  assert.equal(await background(), "rgb(12, 13, 17)");
+  assert.equal(await background(), "rgb(0, 0, 0)");
   await p.click(".my-button");
   assert.equal(await p.run(() => document.querySelector(".sheet input[name=name]").value), "Mina");
   await p.click(".sheet .segments button", "Auto");
-  assert.equal(await background(), "rgb(243, 244, 247)");
+  assert.equal(await background(), "rgb(244, 242, 240)");
 });
 
 const notifications = (permission) => `() => { globalThis.shown = []; globalThis.Notification = class { static permission = "${permission}"; static requestPermission = async () => "${permission}"; constructor(title, o) { shown.push([title, o.body]); } close() {} }; }`;
@@ -206,7 +208,7 @@ inBrowser("notifications: only when away, not for muted chats unless you're tagg
   await p.until(() => shown.length === 1);
   assert.deepEqual(await p.run(() => shown[0]), [C, "Asha: are you there"]);
   await p.run(() => T.hide(false));
-  await p.open(C); await p.click(".chat-title"); await p.click(".panel .list-item", "Mute"); await p.click(".menu button", "For a week"); await p.see(".panel", "Unmute");
+  await p.open(C); await p.click(".chat-title"); await p.see(".about.shown"); await p.still(); await p.click(".about-button[aria-label^='Mute']"); await p.click(".menu button", "For a week"); await p.see(".about-button[aria-label^='Unmute']");
   await p.run(() => T.hide(true));
   await p.says("Asha", "shh");
   await p.run(async (c) => { await T.people.say(await T.friend("Asha Rao"), T.chat(c), { t: "text", text: "@Me Myself!", mentions: ["me-id"] }); }, C);
@@ -263,7 +265,7 @@ inBrowser("news arriving in the middle of a click doesn't lose the click", async
     const row = $t(".chat-row", "Bilal Khan"), general = $t(".channel", "General");
     await T.says("Asha", "one", c); await T.says("Asha", "two", c);
     await new Promise((r) => setTimeout(r, 900)); // the refresh that follows
-    return [row.isConnected, general.isConnected, $t(".chat-row", c).textContent.includes("two")];
+    return [row.isConnected, general.isConnected, general.textContent.includes("two")];
   }, C);
   assert.deepEqual(kept, [true, true, true]);
 });

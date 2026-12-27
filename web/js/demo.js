@@ -2,16 +2,16 @@
 // unchanged, real encryption included. Used by the demo and by the tests. Nothing leaves the browser.
 import { Backend } from "./backend.js";
 import { memoryKeystore } from "./keystore.js";
-import { encodeWave, pollText } from "./format.js";
+import * as f from "./format.js";
 
 const DEFAULT_KEYS = {
   profiles: ["id"], user_keys: ["user_id"], group_members: ["group_id", "user_id"], conversation_keys: ["group_id", "epoch", "recipient_id"],
   reactions: ["message_id", "user_id"], poll_votes: ["message_id", "user_id"], read_states: ["group_id", "user_id"],
   plan_rsvps: ["plan_id", "user_id"], message_pins: ["message_id"], web_links: ["user_id", "id"],
-  material_votes: ["material_id", "user_id"], locations: ["user_id"], hidden_chats: ["user_id", "group_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
-  attendance: ["user_id", "day", "starts", "subject"], attendance_subjects: ["user_id", "subject"], bored: ["user_id", "group_id"],
+  material_votes: ["material_id", "user_id"], lunch_logs: ["user_id", "day"], locations: ["user_id"], hidden_chats: ["user_id", "group_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
+  key_backups: ["user_id"], attendance: ["user_id", "day", "starts", "subject"], attendance_subjects: ["user_id", "subject"], bored: ["user_id", "group_id"],
 };
-const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "sticker_keys", "stickers", "attendance", "attendance_subjects", "hidden_chats"]; // user_id defaults to the caller
+const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "lunch_logs", "sticker_keys", "stickers", "attendance", "attendance_subjects", "hidden_chats"]; // user_id defaults to the caller
 
 export class DemoServer {
   constructor() {
@@ -127,7 +127,7 @@ class DemoClient {
   member(group, user = this.userId) { return this.server.table("group_members").some((m) => m.group_id === group && m.user_id === user); }
   /** Row-level security, roughly. */
   canSee(table, row) {
-    if (table === "web_links") return row.user_id === this.userId;
+    if (["web_links", "key_backups"].includes(table)) return row.user_id === this.userId;
     if (table === "groups") return this.member(row.id);
     if (["locations", "stickers", "sticker_keys", "attendance", "attendance_subjects", "hidden_chats"].includes(table)) return row.user_id === this.userId;
     return row.group_id == null || this.member(row.group_id);
@@ -183,6 +183,7 @@ function addChannel(s, me, parent_id, name, adminsOnly, announcements) {
   for (const m of s.table("group_members").filter((x) => x.group_id === parent_id)) s.write("group_members", { ...m, group_id: c.id }, me, true);
   return c;
 }
+const isAdmin = (s, group, user) => s.table("group_members").some((m) => m.group_id === group && m.user_id === user && m.role === "admin");
 const RPC = {
   publish_epoch(s, me, { gid, p_epoch, p_wraps }) {
     const latest = Math.max(0, ...s.table("conversation_keys").filter((k) => k.group_id === gid).map((k) => k.epoch));
@@ -217,7 +218,32 @@ const RPC = {
     s.write("messages", { group_id: c.id, user_id: me, kind: "system", body: `${s.table("profiles").find((p) => p.id === me).display_name} made this channel` }, me);
     return c;
   },
-  update_group_info(s, me, { p_group, p_name }) { const g = s.table("groups").find((x) => x.id === p_group); g.name = p_name; s.notify("groups", "UPDATE", g); return g; },
+  update_group_info(s, me, { p_group, p_name, p_icon, p_photo_url, p_clear_photo }) {
+    const g = s.table("groups").find((x) => x.id === p_group), home = s.table("groups").find((x) => x.id === g.parent_id) ?? g;
+    if (!isAdmin(s, p_group, me) && home.edit_permission === "admins") throw new Error("you are not allowed to edit this gang");
+    Object.assign(g, { name: p_name ?? g.name, emoji: p_icon ?? g.emoji, photo_url: p_clear_photo ? null : p_photo_url ?? g.photo_url ?? null });
+    s.notify("groups", "UPDATE", g);
+    return g;
+  },
+  update_group_permissions(s, me, { p_group, p_edit, p_message }) {
+    if (!isAdmin(s, p_group, me)) throw new Error("only admins can change permissions");
+    const g = s.table("groups").find((x) => x.id === p_group);
+    Object.assign(g, { edit_permission: p_edit ?? g.edit_permission, message_permission: p_message ?? g.message_permission });
+    s.notify("groups", "UPDATE", g);
+    return g;
+  },
+  set_member_role(s, me, { p_group, p_user, p_role }) {
+    if (!isAdmin(s, p_group, me)) throw new Error("only admins can change roles");
+    if (p_role === "member" && !s.table("group_members").some((m) => m.group_id === p_group && m.user_id !== p_user && m.role === "admin")) throw new Error("a gang needs at least one admin");
+    const all = [p_group, ...s.table("groups").filter((g) => g.parent_id === p_group).map((g) => g.id)];
+    for (const m of s.table("group_members")) if (m.user_id === p_user && all.includes(m.group_id)) m.role = p_role;
+  },
+  take_web_login(s, me, { p_id }) {
+    const row = s.table("web_logins").find((r) => r.id === p_id);
+    s.tables.web_logins = s.table("web_logins").filter((r) => r !== row);
+    return row?.sealed;
+  },
+  username_available: (s, me, { p_username }) => /^[a-z0-9._]{3,20}$/.test(p_username.toLowerCase()) && !s.table("profiles").some((p) => p.username === p_username.toLowerCase() && p.id !== me),
   delete_channel(s, me, { p_channel }) {
     const c = s.table("groups").find((g) => g.id === p_channel && g.kind === "channel" && !g.announcements);
     if (!s.table("group_members").some((m) => m.group_id === c.parent_id && m.user_id === me && m.role === "admin")) throw new Error("Only admins can delete channels");
@@ -257,7 +283,7 @@ const RPC = {
     if (p) { p.unpinned_at = now(); s.notify("message_pins", "UPDATE", p); }
   },
   create_group(s, me, { p_name, p_emoji }) {
-    const g = s.write("groups", { name: p_name, emoji: p_emoji, kind: "gang", invite_code: Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "X"), created_by: me, dm_status: "accepted", message_permission: "everyone" }, me);
+    const g = s.write("groups", { name: p_name, emoji: p_emoji, kind: "gang", invite_code: Math.random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "X"), created_by: me, dm_status: "accepted", edit_permission: "members", message_permission: "everyone" }, me);
     addChannel(s, me, g.id, "Announcements", true, true);
     s.write("group_members", { group_id: g.id, user_id: me, role: "admin" }, me);
     s.write("messages", { group_id: g.id, user_id: null, kind: "system", body: `${p_name} is live. Share the code ${g.invite_code} to bring in the gang.` }, me);
@@ -336,17 +362,18 @@ const RPC = {
 /** A populated server with a few invented friends, some of whom answer. Returns my backend. */
 export async function startDemo() {
   const server = new DemoServer();
-  const join = async (display_name, username, status_text) => {
+  const born = (days, year) => `${year}-${f.campusDate(new Date(Date.now() + days * 86400_000)).slice(5).replace("02-29", "02-28")}`;
+  const join = async (display_name, username, status_text, more) => {
     const id = crypto.randomUUID();
-    server.write("profiles", { id, display_name, username, status_text, avatar_url: null, college: "DTU" }, id);
+    server.write("profiles", { id, display_name, username, status_text, avatar_url: null, college: "DTU", ...more }, id);
     const b = new Backend(server.client(id), memoryKeystore());
     await b.session();
     await b.unlock();
     return b;
   };
   const [me, aarav, diya, chirag, esha] = await Promise.all([
-    join("You", "you"), join("Aarav Mehta", "aarav", "in the library, do not disturb"), join("Diya Sharma", "diya", "birthday week"),
-    join("Chirag Gupta", "chirag"), join("Esha Verma", "esha", "surviving on chai"),
+    join("You", "you"), join("Aarav Mehta", "aarav", "in the library, do not disturb"), join("Diya Sharma", "diya", "birthday week", { birthday: born(0, 2005), branch: "Design", year: 3 }),
+    join("Chirag Gupta", "chirag"), join("Esha Verma", "esha", "surviving on chai", { birthday: born(23, 2006), branch: "ECE", year: 2 }),
   ]);
   const gang = await aarav.createGang("Hostel H4 Maggi Club", "restaurant");
   for (const b of [me, diya, chirag, esha]) await b.joinGang(gang.invite_code);
@@ -373,9 +400,9 @@ export async function startDemo() {
   await say(esha, gang.id, "wait it's today?? HBD", 2);
   const samples = Array.from({ length: 60 }, (_, i) => Math.abs(Math.sin(i * 1.7) * Math.cos(i / 5)));
   const note = await diya.upload(gang.id, toneWav(4), "audio/wav", { name: "Voice message.wav" });
-  await say(diya, gang.id, { t: "file", media: note, voice: { ms: 4000, wave: encodeWave(samples) } }, 4);
+  await say(diya, gang.id, { t: "file", media: note, voice: { ms: 4000, wave: f.encodeWave(samples) } }, 4);
   const poll = { question: "Where's the birthday dinner?", options: ["Domino's", "Mic Mac", "Haldiram's"], multiple: false };
-  const asked = await say(esha, gang.id, { t: "text", text: pollText(poll), poll }, 5);
+  const asked = await say(esha, gang.id, { t: "text", text: f.pollText(poll), poll }, 5);
   await Promise.all([
     aarav.vote(gang.id, asked.id, [1]), diya.vote(gang.id, asked.id, [2]), chirag.vote(gang.id, asked.id, [1]),
     aarav.react(gang.id, birthday.id, "😂"), esha.react(gang.id, birthday.id, "😂"), me.react(gang.id, birthday.id, "🔥"),
@@ -389,7 +416,7 @@ export async function startDemo() {
   await aarav.addPlan({ group_id: gang.id, kind: "lunch", title: "Birthday dinner", place: "Mic Mac", starts_at: at.toISOString() });
   const [plan] = await aarav.plans(gang.id);
   await Promise.all([aarav.rsvp(plan, "in"), diya.rsvp(plan, "in"), chirag.rsvp(plan, "maybe")]);
-  await aarav.addExam({ group_id: gang.id, subject: "Operating Systems", kind: "midterm", exam_date: new Date(Date.now() + 6 * 86400_000).toLocaleDateString("en-CA") });
+  await aarav.addExam({ group_id: gang.id, subject: "Operating Systems", kind: "midterm", exam_date: f.campusDate(new Date(Date.now() + 6 * 86400_000)) });
 
   const lunch = await aarav.createChannel(gang.id, "lunch", false);
   await aarav.createChannel(gang.id, "trips", false);
@@ -397,6 +424,8 @@ export async function startDemo() {
   await say(aarav, news.id, "Mess is closed on Sunday. Plan accordingly 🙏", 1);
   await say(esha, lunch.id, "Mic Mac has the good rajma today", 1);
   await say(chirag, lunch.id, "saving seats", 1);
+  await chirag.logLunch({ dish: "Rajma chawal", place: "Mic Mac", icon: "set_meal" });
+  await esha.logLunch({ dish: "Maggi, again", place: null, icon: "ramen_dining" });
   await demoCampus(server, { me, aarav, diya, chirag, esha }, gang);
 
   // Friends answer what you write, and pick up when you call.
@@ -440,7 +469,8 @@ async function demoCampus(server, { me, aarav, diya, chirag, esha }, gang) {
   const week = { [me.me]: [["Operating Systems", "09:00", "10:00", "SPS-12"], ["Computer Networks", "11:00", "12:00", "SPS-9"]], [aarav.me]: [["DBMS", "10:00", "11:00", "AB4-203"], ["Maths", "14:00", "15:00", null]],
     [diya.me]: [["Design", "09:00", "11:00", "Studio 2"]], [chirag.me]: [["OS Lab", "15:00", "17:00", "Lab 3"]], [esha.me]: [["Physics", "12:00", "13:00", "SPS-4"]] };
   for (const [user_id, slots] of Object.entries(week)) for (const day of [1, 2, 3, 4, 5]) for (const [subject, starts, ends, room] of slots.filter((_, i) => (day + i) % 3)) server.write("timetable_slots", { user_id, day, subject, starts: starts + ":00", ends: ends + ":00", room }, user_id);
-  await esha.addNote({ group: gang.id, subject: "Operating Systems", title: "Unit 3 handwritten notes", file: new File(["Deadlock needs four things at once: mutual exclusion, hold and wait, no preemption, and a circular wait."], "os-unit-3.txt", { type: "text/plain" }) });
+  const [exam] = await esha.exams(gang.id);
+  await esha.addNote({ group: gang.id, exam: exam.id, subject: "Operating Systems", title: "Unit 3 handwritten notes", file: new File(["Deadlock needs four things at once: mutual exclusion, hold and wait, no preemption, and a circular wait."], "os-unit-3.txt", { type: "text/plain" }) });
   await chirag.addNote({ group: gang.id, subject: "Operating Systems", title: "Paging, explained with animations", link: "https://en.wikipedia.org/wiki/Memory_paging" });
   const [, first] = await aarav.notes(gang.id);
   await Promise.all([aarav, diya].map((b) => b.voteNote(first, true)));

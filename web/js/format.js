@@ -124,6 +124,39 @@ export function hhmm(t) {
   return `${h % 12 || 12}${m === "00" ? "" : ":" + m}${h < 12 ? "am" : "pm"}`;
 }
 
+// --- days at college, as "YYYY-MM-DD" -------------------------------------------------------------------------
+
+export const campusDate = (at = new Date()) => at.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const DAY = 86400_000;
+export const daysUntil = (date, today = campusDate()) => Math.round((Date.parse(date) - Date.parse(today)) / DAY);
+/** A stored date (no time, no zone) for people: "4 Mar". */
+export const dateLabel = (date, options = { day: "numeric", month: "short" }) => new Date(date + "T00:00Z").toLocaleDateString([], { timeZone: "UTC", ...options });
+
+/** Birthdays in the next two months, soonest first (core/Birthdays.kt). 29 February is kept on the 28th in other years. */
+export function birthdays(people, today = campusDate()) {
+  const thisYear = Number(today.slice(0, 4)), leap = (y) => new Date(Date.UTC(y, 1, 29)).getUTCMonth() === 1;
+  const on = (birthday, y) => `${y}-${birthday.slice(5) === "02-29" && !leap(y) ? "02-28" : birthday.slice(5)}`;
+  return people.filter((p) => /^\d{4}-\d\d-\d\d$/.test(p.birthday ?? "")).map((p) => {
+    const next = on(p.birthday, thisYear) >= today ? on(p.birthday, thisYear) : on(p.birthday, thisYear + 1);
+    return { person: p, next, days: daysUntil(next, today), turning: Number(next.slice(0, 4)) - Number(p.birthday.slice(0, 4)) };
+  }).filter((b) => b.days <= 60).sort((a, b) => a.days - b.days);
+}
+export const inDays = (n) => (n < 0 ? "Done" : n === 0 ? "Today" : n === 1 ? "Tomorrow" : `In ${n} days`);
+/** How worried to be about an exam (core/Exams.kt). */
+export const urgency = (days) => (days < 0 ? "done" : days <= 2 ? "soon" : days <= 7 ? "near" : days <= 14 ? "upcoming" : "relaxed");
+
+// --- reminders, worded like the phone's (core/Reminders.kt) ----------------------------------------------------
+
+const PLAN_NAMES = { lunch: "Lunch", snacks: "Snacks", outing: "Outing", study: "Study session" }, EXAM_NAMES = { midterm: "Midterm", endterm: "Endterm", quiz: "Quiz", lab: "Lab exam" };
+/** For plans [me] is in on, half an hour before, and exams the evening before: [{group, id, title, text}].
+ * As on the server (migration 0014), not for what was only just added: that was announced already. */
+export function reminders({ plans, exams }, me, now = new Date()) {
+  const soon = plans.map((p) => [p, Date.parse(p.starts_at) - now]).filter(([p, ms]) => ms > 0 && ms <= 30 * 60_000 && Date.parse(p.created_at) <= Date.parse(p.starts_at) - 30 * 60_000 && p.rsvps.some((r) => r.user_id === me && r.answer === "in"))
+    .map(([p, ms]) => ({ group: p.group_id, id: `plan:${p.id}:${p.starts_at}`, title: `${PLAN_NAMES[p.kind] ?? "Plan"} in ${Math.ceil(ms / 60_000)} min`, text: p.title + (p.place ? ` at ${p.place}` : "") }));
+  const at = campusNow(now).time, evening = at >= "19:00" && at < "22:00", today = campusDate(now), seven = Date.parse(today + "T19:00+05:30");
+  return [...soon, ...(evening ? exams.filter((x) => daysUntil(x.exam_date, today) === 1 && Date.parse(x.created_at) < seven).map((x) => ({ group: x.group_id, id: `exam:${x.id}:${x.exam_date}`, title: `${EXAM_NAMES[x.kind] ?? "Exam"} tomorrow`, text: x.subject })) : [])];
+}
+
 // --- view-once photos (ChatModels.kt): each person can open one once; opening it is recorded like a vote for option 0 ---
 
 export const ONCE_TEXT = "📷 View-once photo. Update gng to open it.";
@@ -203,3 +236,29 @@ export function firstLink(text) {
 
 /** Whether a message can go to another chat: not view-once photos, and nothing this browser couldn't read. */
 export const canForward = (m) => m.id > 0 && m.kind === "text" && !m.payload.once && ["text", "legacy", "image", "file", "sticker"].includes(m.payload.t);
+
+// --- recovery codes (core/RecoveryCodes.kt) ---------------------------------------------------------------------
+
+/** However it was typed: small letters, spaces, O for 0. Null if it can't be a code. */
+export function recoveryCode(input) {
+  const clean = input.toUpperCase().replace(/[^\p{L}\p{N}]/gu, "").replace(/O/g, "0").replace(/[IL]/g, "1");
+  return /^[0-9A-HJKMNP-TV-Z]{25}$/.test(clean) ? clean : null;
+}
+
+// --- today's classes (core/Today.kt) ------------------------------------------------------------------------------
+
+/** "Now, until 11am", "In 20 min", "At 2pm". */
+export function whenLabel(slot, at) {
+  const start = slot.starts.slice(0, 5), end = slot.ends.slice(0, 5);
+  if (start <= at && at < end) return `Now, until ${hhmm(end)}`;
+  const n = minutes(start) - minutes(at);
+  return n >= 1 && n <= 45 ? `In ${n} min` : `At ${hhmm(start)}`;
+}
+/** Who's free right now, of people with classes today; nobody once the day's classes are over, or everyone would be. */
+export function freeNow(slots, now) {
+  const at = now.time, on = slots.filter((s) => s.day === now.day), by = Map.groupBy(on, (s) => s.user_id);
+  if (!on.some((s) => s.ends.slice(0, 5) > at)) return [];
+  return [...by].filter(([, all]) => !all.some((s) => s.starts.slice(0, 5) <= at && at < s.ends.slice(0, 5))).map(([id]) => id);
+}
+/** The first class today that has started and isn't marked yet. */
+export const toMark = (slots, marks, now) => slots.filter((s) => s.day === now.day && s.starts.slice(0, 5) <= now.time).sort((a, b) => (a.starts < b.starts ? -1 : 1)).find((s) => !markOf(marks, s, now.date));

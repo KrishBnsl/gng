@@ -1,7 +1,7 @@
 // Everything that talks to Supabase. Mirrors the Android app's ChatRepository and E2ee classes: the
 // same tables, the same encryption contexts, the same key-epoch rules, so both can be in one chat.
 import * as c from "./crypto.js";
-import { decodeVote, encodeVote } from "./format.js";
+import { campusDate, decodeVote, encodeVote, recoveryCode } from "./format.js";
 
 const PAGE = 60;
 const RECHECK_MS = 20_000;
@@ -75,6 +75,8 @@ export class Backend extends EventTarget {
       throw /profiles_username/.test(e.message) ? new Error("That username is taken") : e;
     }
   }
+  /** Whether nobody else has it, and it's a valid one. */
+  usernameFree(name) { return must(this.db.rpc("username_available", { p_username: name })); }
   async uploadAvatar(blob) {
     const path = `${this.me}/${crypto.randomUUID()}.jpg`;
     await must(this.db.storage.from("avatars").upload(path, blob, { contentType: "image/jpeg" }));
@@ -117,11 +119,32 @@ export class Backend extends EventTarget {
     return !!server && server.key_id === this.identity?.keyId;
   }
 
-  /** Starts linking: show [code] as a QR code, then wait for the phone with [waitForLink]. */
-  async startLink() {
+  // --- a chat backup made on the phone (KeyBackup.kt, migration 0018) ---
+
+  /** Whether there's a backup of the key this account uses now. */
+  async canRestore() {
+    const [current, saved] = await Promise.all([this.keyOf(this.me), must(this.db.from("key_backups").select("key_id").eq("user_id", this.me).maybeSingle())]);
+    return !!current && saved?.key_id === current.key_id;
+  }
+  /** False if the code is wrong. */
+  async restore(input) {
+    const code = recoveryCode(input);
+    if (!code) return false;
+    const saved = await must(this.db.from("key_backups").select("*").eq("user_id", this.me).maybeSingle());
+    if (!saved) throw new Error("There's no backup any more");
+    const aad = `gng-key-backup-v1|${this.me}`, key = await c.sha256(c.utf8(`${aad}|${code}`));
+    const plain = await c.open(key, c.unb64(saved.sealed), aad).catch(() => null);
+    if (!plain) return false;
+    const identity = JSON.parse(c.text(plain));
+    if (await c.keyIdOf(identity.publicKey) !== saved.key_id) throw new Error("This backup is damaged");
+    if (!await this.adopt(identity)) throw new Error("That backup is of an older key. Link this browser with your phone instead.");
+    return true;
+  }
+  /** Starts linking: show [code] as a QR code, then ask [finishLink] whether the phone has answered. For a "login", [finishLogin]. */
+  async startLink(kind = "link") {
     const pair = await c.generatePair();
     const keyset = c.buildPublicKeyset(pair.publicRaw);
-    return { ...pair, id: await c.keyIdOf(keyset), code: "gng://link/" + c.b64url(c.unb64(keyset)) };
+    return { ...pair, id: await c.keyIdOf(keyset), code: `gng://${kind}/` + c.b64url(c.unb64(keyset)) };
   }
 
   /** True once the phone has sent its key over. Call repeatedly. */
@@ -130,13 +153,31 @@ export class Backend extends EventTarget {
     if (!row) return false;
     await this.db.from("web_links").delete().eq("id", link.id);
     const opened = await c.hpkeOpen(link.privateKey, link.publicRaw, c.unb64(row.sealed), c.utf8(linkAad(this.me, link.id)));
-    const { publicKey, privateKeyset } = JSON.parse(c.text(opened));
+    if (!await this.adopt(JSON.parse(c.text(opened)))) throw new Error("Your phone sent an old key. Open gng on it, then try again.");
+    return true;
+  }
+  /**
+   * Logs in with what the phone left for this browser: a token that works once, and its key. True once that's done; call
+   * repeatedly. Nobody is logged in here yet, so the code's id is all there is to ask with (web-login, migration 0021).
+   */
+  async finishLogin(link) {
+    const sealed = await must(this.db.rpc("take_web_login", { p_id: link.id }));
+    if (!sealed) return false;
+    const { user, token, ...key } = JSON.parse(c.text(await c.hpkeOpen(link.privateKey, link.publicRaw, c.unb64(sealed), c.utf8(`gng-login-v1|${link.id}`))));
+    await must(this.db.auth.verifyOtp({ token_hash: token, type: "email" }));
+    if (await this.session() !== user) { await this.signOut(); throw new Error("That didn't work. Try again."); }
+    // Logged in either way: without a key that fits, the browser is linked as after a password.
+    await this.adopt(key).catch((e) => console.error(e));
+    return true;
+  }
+  /** Uses a phone's key here from now on. False if it isn't the account's key any more. */
+  async adopt({ publicKey, privateKeyset }) {
     const { privateRaw, publicRaw } = c.parsePrivateKeyset(privateKeyset);
     if (c.b64(c.parsePublicKeyset(publicKey)) !== c.b64(publicRaw)) throw new Error("That key doesn't match. Try again.");
     await this.keystore.set(this.me, {
       publicKey, publicRaw, keyId: await c.keyIdOf(publicKey), privateKey: await c.importPrivate(privateRaw),
     });
-    if (!await this.unlock()) throw new Error("Your phone sent an old key. Open gng on it, then try again.");
+    if (!await this.unlock()) return false;
     // Anything remembered was fetched for the key this browser had before.
     this.wraps.clear();
     this.sendKeys.clear();
@@ -398,6 +439,19 @@ export class Backend extends EventTarget {
   }
   createChannel(gang, name, adminsOnly) { return must(this.db.rpc("create_channel", { p_gang: gang, p_name: name, p_admins_only: adminsOnly })); }
   renameChannel(id, name) { return must(this.db.rpc("update_group_info", { p_group: id, p_name: name })); }
+  // Who may do what is checked by the database (migration 0003), not just hidden here.
+  /** [change]: name, icon, photo (a square JPEG), or noPhoto. */
+  async updateGang(id, { name, icon, photo, noPhoto }) {
+    let url;
+    if (photo) {
+      const path = `${id}/${crypto.randomUUID()}.jpg`, bucket = this.db.storage.from("group-photos");
+      await must(bucket.upload(path, photo, { contentType: "image/jpeg" }));
+      url = bucket.getPublicUrl(path).data.publicUrl;
+    }
+    return must(this.db.rpc("update_group_info", { p_group: id, ...(name && { p_name: name }), ...(icon && { p_icon: icon }), ...(url && { p_photo_url: url }), ...(noPhoto && { p_clear_photo: true }) }));
+  }
+  setPermissions(id, { edit, message }) { return must(this.db.rpc("update_group_permissions", { p_group: id, ...(edit && { p_edit: edit }), ...(message && { p_message: message }) })); }
+  setRole(id, user, role) { return must(this.db.rpc("set_member_role", { p_group: id, p_user: user, p_role: role })); }
   deleteChannel(id) { return must(this.db.rpc("delete_channel", { p_channel: id })); }
   members(group) { return must(this.db.rpc("group_member_profiles", { gid: group })); }
   people() { return must(this.db.from("profiles").select("*").neq("id", this.me)); }
@@ -422,11 +476,25 @@ export class Backend extends EventTarget {
     ]);
     return plans.map((p) => ({ ...p, rsvps: rsvps.filter((r) => r.plan_id === p.id) }));
   }
+  /** What's next in all these gangs, for reminders. */
+  async upcoming(groups) {
+    if (!groups.length) return { plans: [], exams: [] };
+    const today = campusDate();
+    const [plans, rsvps, exams] = await Promise.all([
+      must(this.db.from("plans").select("*").in("group_id", groups).gte("starts_at", new Date().toISOString())),
+      must(this.db.from("plan_rsvps").select("*").in("group_id", groups).eq("user_id", this.me)),
+      must(this.db.from("exams").select("*").in("group_id", groups).gte("exam_date", today)),
+    ]);
+    return { plans: plans.map((p) => ({ ...p, rsvps: rsvps.filter((r) => r.plan_id === p.id) })), exams };
+  }
   addPlan(plan) { return must(this.db.from("plans").insert(plan)); }
   deletePlan(id) { return must(this.db.from("plans").delete().eq("id", id)); }
   rsvp(plan, answer) { return must(this.db.from("plan_rsvps").upsert({ plan_id: plan.id, group_id: plan.group_id, answer }, { onConflict: "plan_id,user_id" })); }
+  /** What everyone I share a gang with had today; one each. */
+  lunchToday() { return must(this.db.from("lunch_logs").select("*").eq("day", campusDate())); }
+  logLunch({ dish, place, icon }) { return must(this.db.from("lunch_logs").upsert({ day: campusDate(), dish, place: place || null, emoji: icon }, { onConflict: "user_id,day" })); }
   exams(group) {
-    const yesterday = new Date(Date.now() - 86400_000).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    const yesterday = campusDate(new Date(Date.now() - 86400_000));
     return must(this.db.from("exams").select("*").eq("group_id", group).gte("exam_date", yesterday).order("exam_date", { ascending: true }));
   }
   addExam(exam) { return must(this.db.from("exams").insert(exam)); }
@@ -463,14 +531,14 @@ export class Backend extends EventTarget {
     ]);
     return notes.map((n) => ({ ...n, votes: votes.filter((v) => v.material_id === n.id).map((v) => v.user_id) }));
   }
-  async addNote({ group, subject, title, link, file }) {
+  async addNote({ group, subject, title, link, file, exam }) {
     let path = null;
     if (file) {
       if (file.size > 25 * 1024 * 1024) throw new Error("Files can be up to 25 MB");
       path = `${group}/${crypto.randomUUID()}-${file.name.replace(/[^A-Za-z0-9._-]/g, "_").slice(-80)}`;
       await must(this.db.storage.from("materials").upload(path, file, { contentType: file.type || "application/octet-stream" }));
     }
-    await must(this.db.from("materials").insert({ group_id: group, subject, title, link_url: link ?? null, storage_path: path }));
+    await must(this.db.from("materials").insert({ group_id: group, exam_id: exam ?? null, subject, title, link_url: link ?? null, storage_path: path }));
   }
   async deleteNote(n) {
     await must(this.db.from("materials").delete().eq("id", n.id));

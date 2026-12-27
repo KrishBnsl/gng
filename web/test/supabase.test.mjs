@@ -6,7 +6,7 @@ import vm from "node:vm";
 import { Backend } from "../js/backend.js";
 import * as c from "../js/crypto.js";
 import { memoryKeystore } from "../js/keystore.js";
-import { rejects } from "./people.mjs";
+import { phoneKey, rejects } from "./people.mjs";
 
 vm.runInThisContext(readFileSync(new URL("../vendor/supabase.js", import.meta.url), "utf8"));
 const { createClient } = vm.runInThisContext("supabase");
@@ -119,6 +119,11 @@ test("every request fits the database", async () => {
     "GET locations": () => b.myLocation(), "POST locations": () => b.shareLocation("zone", { zone: GROUP }), "rpc group_presence": () => b.presence(GROUP),
     "GET stickers": () => b.stickerRows(), "POST stickers": () => b.putSticker(c.randomBytes(32), "a".repeat(32), new Uint8Array(9)), "PATCH stickers": () => b.removeSticker("a".repeat(32)),
     "GET sticker_keys": () => b.stickerKey(), "rpc replace_sticker_key": () => b.db.rpc("replace_sticker_key", { p_old_key_id: "a", p_key_id: "b", p_wrapped_key: "c" }),
+    "rpc username_available": () => b.usernameFree("a_b"), "rpc update_group_info ": () => b.updateGang(GROUP, { name: "A", icon: "pets", photo: new Blob(["x"]), noPhoto: true }),
+    "rpc update_group_permissions": () => b.setPermissions(GROUP, { edit: "admins", message: "admins" }), "rpc set_member_role": () => b.setRole(GROUP, ME, "admin"),
+    "GET key_backups": () => b.canRestore(), "GET key_backups ": () => b.restore("0".repeat(25)).catch(() => {}),
+    "GET lunch_logs": () => b.lunchToday(), "POST lunch_logs": () => b.logLunch({ dish: "Rajma", place: "", icon: "set_meal" }),
+    "GET plan_rsvps": () => b.upcoming([GROUP]), "POST profiles ": () => b.saveProfile({ college: "DTU", branch: "SE", year: 2, birthday: "2005-01-01" }), "POST materials ": () => b.addNote({ group: GROUP, exam: GROUP, subject: "OS", title: "Unit 3", link: "https://x.co" }),
     "GET calls": () => b.activeCalls(), "rpc start_call": () => b.startCall(GROUP, true), "rpc end_call": () => b.endCall(GROUP), "rpc mark_call_answered": () => b.markAnswered(GROUP),
   };
   for (const [name, call] of Object.entries(calls)) {
@@ -183,9 +188,11 @@ test("signing in, signing up and logging out", async () => {
   const jwt = [{ alg: "HS256" }, { sub: ME, exp: 4e9 }].map((x) => Buffer.from(JSON.stringify(x)).toString("base64url")).join(".") + ".x";
   const session = { access_token: jwt, refresh_token: "r", token_type: "bearer", expires_in: 3600, user };
   globalThis.location = { origin: "https://site.test", pathname: "/gng/" };
-  let confirm = true;
+  let confirm = true, sealed = null;
   const { b, requests } = await backend(({ path, url }) => {
     if (path === "/auth/v1/signup") return confirm ? user : session;
+    if (path === "/auth/v1/verify") return session;
+    if (path.endsWith("/take_web_login")) return Response.json(sealed);
     if (path === "/auth/v1/token") return url.searchParams.get("grant_type") === "password" ? session : undefined;
     return undefined;
   });
@@ -195,6 +202,13 @@ test("signing in, signing up and logging out", async () => {
   assert.equal(await b.signUp("a@b.co", "secret1"), true);
   assert.equal(await b.signIn("a@b.co", "secret1"), ME);
   assert.deepEqual([requests.at(-1).body.email, requests.at(-1).body.password], ["a@b.co", "secret1"]);
+  // By QR code: the token the phone passed on is what logs in.
+  const link = await b.startLink("login"), key = await phoneKey();
+  sealed = await c.wrap(c.b64(c.unb64(link.code.slice("gng://login/".length).replaceAll("-", "+").replaceAll("_", "/"))), c.utf8(JSON.stringify({ user: ME, token: "once", ...key })), `gng-login-v1|${link.id}`);
+  requests.length = 0;
+  assert.equal(await b.finishLogin(link), true);
+  assert.equal(check(requests[0]), "rpc take_web_login");
+  assert.deepEqual([requests[1].path, requests[1].body.token_hash, requests[1].body.type], ["/auth/v1/verify", "once", "email"]);
   await b.signOut();
   assert.equal(requests.at(-1).path, "/auth/v1/logout");
   assert.equal(requests.at(-1).url.searchParams.get("scope"), "local", "the phone stays signed in");

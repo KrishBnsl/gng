@@ -113,3 +113,18 @@ test("finds the first link exactly as the phone does", () => {
   assert.equal(f.firstLink("(www.youtube.com/watch?v=1)"), "https://www.youtube.com/watch?v=1");
   assert.equal(f.firstLink("nothing"), null);
 });
+test("recovery codes, however they're typed, by the phone's rules", () => {
+  const code = "0123456789ABCDEFGHJKMNPQR";
+  for (const typed of [code, "01234-56789-ABCDE-FGHJK-MNPQR", " o1234 56789 abcde fghjk mnpqr ", "Ol234-56789-ABCDE-FGHJK-MNPQR"]) assert.equal(f.recoveryCode(typed), code, typed);
+  for (const typed of ["", code.slice(1), code + "A", code.replace("A", "U")]) assert.equal(f.recoveryCode(typed), null, typed);
+  assert.match(kotlin("RecoveryCodes"), /"0123456789ABCDEFGHJKMNPQRSTVWXYZ"/);
+});
+test("today's class: when it is, and which one to mark", () => {
+  const s = (starts, ends, day = 1) => ({ day, starts: starts + ":00", ends: ends + ":00", subject: "OS" });
+  assert.deepEqual(["09:30", "08:40", "08:00", "08:59"].map((at) => f.whenLabel(s("09:00", "10:00"), at)), ["Now, until 10am", "In 20 min", "At 9am", "In 1 min"]);
+  const slots = [s("11:00", "12:00"), s("09:00", "10:00"), s("08:00", "09:00", 2)], now = { day: 1, time: "11:30", date: "2026-01-05" };
+  assert.equal(f.toMark(slots, [], now), slots[1]);
+  const went = { day: "2026-01-05", starts: "09:00:00", subject: "os", status: "went" };
+  assert.equal(f.toMark(slots, [went], now), slots[0]);
+  assert.equal(f.toMark(slots, [went], { ...now, time: "10:30" }), undefined);
+});

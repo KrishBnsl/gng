@@ -141,3 +141,23 @@ export function busyButton(spec, label, action) {
   b.onclick = async () => { b.disabled = true; try { await attempt(action); } finally { b.disabled = false; } };
   return b;
 }
+
+/** Menus open with a right click, which a long press is too, except on iPhones and iPads: there this makes it one. */
+export function longPresses(signal) {
+  if (!/iPhone|iPad|iPod/.test(navigator.userAgent) && !(/Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1)) return;
+  let timer, from, held = false;
+  const stop = () => clearTimeout(timer), on = (type, fn, more) => document.addEventListener(type, fn, { signal, capture: true, ...more });
+  on("pointerdown", (e) => {
+    stop();
+    held = false;
+    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    from = [e.clientX, e.clientY];
+    timer = setTimeout(() => { held = !e.target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: from[0], clientY: from[1] })); }, 500);
+  });
+  on("pointermove", (e) => { if (from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 10) stop(); });
+  for (const type of ["pointerup", "pointercancel"]) on(type, stop);
+  // A browser that does send it on its own.
+  on("contextmenu", (e) => { if (e.isTrusted) stop(); });
+  // Letting go would otherwise also open the link that was held.
+  on("click", (e) => { if (held) { held = false; e.preventDefault(); e.stopPropagation(); } });
+}
