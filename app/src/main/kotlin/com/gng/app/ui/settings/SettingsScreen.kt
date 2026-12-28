@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.gng.app.update.AutoUpdate
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -45,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gng.app.BuildConfig
@@ -225,17 +227,25 @@ fun SettingsContent(
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(me.displayName, me.avatarUrl, size = 64.dp, colorKey = me.id)
-                    Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
-                        Text(me.displayName, style = MaterialTheme.typography.titleLarge)
-                        me.handle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.primary) }
-                        val line = listOfNotNull(me.college, me.branch, me.year?.let { "Year $it" }).joinToString(" · ")
-                        if (line.isNotBlank()) {
-                            Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)) {
+                    val stackEdit = maxWidth < 210.dp * LocalDensity.current.fontScale
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(me.displayName, me.avatarUrl, size = 64.dp, colorKey = me.id)
+                            Column(Modifier.padding(start = 16.dp, end = if (stackEdit) 0.dp else 16.dp).weight(1f)) {
+                                Text(me.displayName, style = MaterialTheme.typography.titleLarge)
+                                me.handle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = scheme.primary) }
+                                val line = listOfNotNull(me.college, me.branch, me.year?.let { "Year $it" }).joinToString(" · ")
+                                if (line.isNotBlank()) {
+                                    Text(line, style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
+                                }
+                            }
+                            if (!stackEdit) FilledTonalButton(onClick = onEditProfile) { Text("Edit") }
+                        }
+                        if (stackEdit) {
+                            FilledTonalButton(onClick = onEditProfile, modifier = Modifier.align(Alignment.End)) { Text("Edit") }
                         }
                     }
-                    FilledTonalButton(onClick = onEditProfile) { Text("Edit") }
                 }
             }
 

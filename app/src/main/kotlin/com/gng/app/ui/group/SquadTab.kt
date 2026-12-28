@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButton
@@ -198,10 +201,7 @@ fun SquadTab(ctx: GroupContext, onTimetable: () -> Unit, onMessage: (String) -> 
             )
         },
         onMessage = onMessage,
-        onFind = { p, who ->
-            val uri = Uri.parse("geo:${p.lat},${p.lng}?q=${p.lat},${p.lng}(${Uri.encode(who)})")
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-        },
+        onFind = { p, who -> context.openMap(p.lat, p.lng, who) },
     )
 
     if (pinSheet) PinSpotSheet(onDismiss = { pinSheet = false }) { name, icon, radius ->
@@ -210,6 +210,7 @@ fun SquadTab(ctx: GroupContext, onTimetable: () -> Unit, onMessage: (String) -> 
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SquadContent(
     ctx: GroupContext,
@@ -231,6 +232,7 @@ fun SquadContent(
     val nowIst = LocalDateTime.ofInstant(now, IST)
     val birthdayToday = birthdays.firstOrNull { it.isToday }
     val effective = sharing.effective(now)
+    val compact = compactGroupControls()
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -273,14 +275,29 @@ fun SquadContent(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(Modifier.padding(16.dp)) {
-                        SegmentedChoice(
-                            choices = listOf(
-                                Choice(SharingMode.Off, "Ghost", GngIcons.VisibilityOff),
-                                Choice(SharingMode.Zone, "Spot", GngIcons.LocationOn),
-                                Choice(SharingMode.Live, "Live", GngIcons.Sensors),
-                            ),
-                            selected = effective, onSelect = onMode, checkIcon = GngIcons.Check,
+                        val modes = listOf(
+                            Choice(SharingMode.Off, "Ghost", GngIcons.VisibilityOff),
+                            Choice(SharingMode.Zone, "Spot", GngIcons.LocationOn),
+                            Choice(SharingMode.Live, "Live", GngIcons.Sensors),
                         )
+                        if (compact) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                modes.forEach { mode ->
+                                    val selected = effective == mode.value
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { onMode(mode.value) },
+                                        label = { Text(mode.label) },
+                                        leadingIcon = {
+                                            val icon = if (selected) GngIcons.Check else mode.icon
+                                            icon?.let { GngIcon(it, null, size = 18.dp) }
+                                        },
+                                    )
+                                }
+                            }
+                        } else {
+                            SegmentedChoice(modes, effective, onMode, checkIcon = GngIcons.Check)
+                        }
                         Text(
                             if (!told) "Waiting for a connection to change this. Until then the others can still see where you were last."
                             else when (effective) {
@@ -293,7 +310,10 @@ fun SquadContent(
                             modifier = Modifier.padding(top = 12.dp),
                         )
                         if (effective != SharingMode.Off) {
-                            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FlowRow(
+                                Modifier.padding(top = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
                                 FilledTonalButton(onClick = onCheckIn) {
                                     GngIcon(GngIcons.MyLocation, null, size = 18.dp)
                                     Spacer(Modifier.width(8.dp))

@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,9 +108,11 @@ fun CallScreen(calls: CallManager, onClose: () -> Unit, pip: Boolean = false, on
         add(Manifest.permission.RECORD_AUDIO)
         if (s.video) add(Manifest.permission.CAMERA)
     }
-    var acceptVideo by remember { mutableStateOf(true) }
-    val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
-        if (granted[Manifest.permission.RECORD_AUDIO] == true) scope.launch { calls.accept(acceptVideo) }
+    var acceptVideo by rememberSaveable { mutableStateOf(true) }
+    val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            scope.launch { calls.accept(acceptVideo) }
+        }
     }
     fun accept(withVideo: Boolean) {
         acceptVideo = withVideo

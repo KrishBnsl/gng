@@ -10,9 +10,11 @@ inBrowser("the chat list: newest first, previews, unread, tab title", async (p) 
   await p.see(".chat-row .last-line", "hey there");
   const total = async () => (await p.texts(".badge")).filter((x) => x !== "@").reduce((n, x) => n + Number(x), 0);
   assert.equal(await p.run(() => document.title), `(${await total()}) gng`);
+  const focused = await p.run((c) => { const row = $t(".chat-row", c); row.focus(); return row.hash; }, C);
   await p.says("Asha", { t: "text", text: "@Me Myself look" });
   await p.see(".chat-row", "Asha: @Me Myself look");
   await p.until((c) => document.querySelector(".chat-row strong").textContent === c, C);
+  assert.equal(await p.run(() => document.activeElement.hash), focused);
   await p.run(async (c) => { const a = await T.friend("Asha Rao"); await T.people.say(a, T.chat(c), { t: "text", text: "@all now", mentions: ["me-id"] }); }, C);
   await p.see(".chat-row .badge", "@");
   assert.equal(await p.run(() => document.title), `(${await total()}) gng`);
@@ -118,6 +120,27 @@ inBrowser("chat info: members, muting, leaving", async (p) => {
   await p.click(".about-button[aria-label^='Leave gang']");
   await p.click(".sheet .danger", "Leave");
   await p.gone(".chat-row", C);
+});
+
+inBrowser("on a phone the side panel takes focus and gives it back", async (p) => {
+  await p.size(390, 844, true);
+  await p.start(C);
+  await p.tool("Plans");
+  await p.see(".panel[role=dialog][aria-modal=true]", "Plans and exams");
+  assert.equal(await p.run(() => document.activeElement === $t(".panel [aria-label=Close]")), true);
+  await p.key("Tab");
+  assert.equal(await p.run(() => !!document.activeElement.closest(".panel")), true);
+  await p.run(() => $t(".panel-tabs button", "Squad").focus());
+  await p.key("Enter");
+  await p.see(".panel", "Squad");
+  assert.equal(await p.run(() => document.activeElement.textContent), "Squad", "the keyboard stays on the tab");
+  await p.size(1280, 800);
+  await p.until(() => $t(".panel").role !== "dialog" && !$t(".app > .main").inert);
+  await p.size(390, 844, true);
+  await p.see(".panel[role=dialog]");
+  await p.key("Escape");
+  await p.gone(".panel");
+  assert.equal(await p.run(() => document.activeElement.classList.contains("more-tools")), true);
 });
 
 inBrowser("checking a friend's safety code, and messaging from the member list", async (p) => {
@@ -240,6 +263,38 @@ inBrowser("losing the connection shows, and what was missed is fetched after", a
   await status("SUBSCRIBED");
   await p.gone(".offline");
   await p.see(".bubble", "you missed this");
+});
+
+inBrowser("catching up updates an edited preview and removes withdrawn reactions and votes", async (p) => {
+  await p.start(C);
+  const poll = await p.says("Asha", { t: "text", text: "Tea?", poll: { question: "Tea?", options: ["Yes", "No"] } });
+  await p.run(async (c, id) => {
+    const a = await T.friend("Asha Rao"), g = T.chat(c);
+    await a.vote(g.id, id, [0]);
+    await a.react(g.id, id, "🔥");
+  }, C, poll);
+  await p.says("Asha", "old preview");
+  await p.see(".chat-list .channel", "old preview");
+  await p.see(".reactions button", "🔥");
+  await p.see(".poll", "1 voted");
+  await p.run(async (c, id) => {
+    const a = await T.friend("Asha Rao"), g = T.chat(c);
+    const latest = (await a.messages(g.id)).at(-1);
+    const notify = T.server.notify;
+    T.server.notify = () => {};
+    try {
+      await a.edit(latest, "corrected preview", []);
+      await a.react(g.id, id, null);
+      await a.vote(g.id, id, []);
+    } finally {
+      T.server.notify = notify;
+    }
+    T.hide(false);
+  }, C, poll);
+  await p.see(".bubble", "corrected preview");
+  await p.see(".chat-list .channel", "corrected preview");
+  await p.see(".poll", "No votes yet");
+  await p.gone(".reactions button", "🔥");
 });
 
 inBrowser("the demo: friends read and answer, and nothing goes to a server", async (p) => {

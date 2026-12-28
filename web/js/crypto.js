@@ -105,6 +105,13 @@ export async function generatePair() {
   return { privateKey: pair.privateKey, publicRaw: new Uint8Array(await subtle.exportKey("raw", pair.publicKey)) };
 }
 
+/** A pair to keep, with [privateRaw] for the keystore. The key itself can't be read out, like any other. */
+export async function generateIdentity() {
+  const pair = await subtle.generateKey({ name: "X25519" }, true, ["deriveBits"]);
+  const privateRaw = new Uint8Array(await subtle.exportKey("pkcs8", pair.privateKey)).slice(-32);
+  return { privateRaw, publicRaw: new Uint8Array(await subtle.exportKey("raw", pair.publicKey)), privateKey: await importPrivate(privateRaw) };
+}
+
 // --- Tink keysets (protobuf), just the parts needed for one HPKE key -----------------------
 
 const PUBLIC_TYPE = "type.googleapis.com/google.crypto.tink.HpkePublicKey";

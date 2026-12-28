@@ -239,17 +239,31 @@ export class Chat {
     if (this.closed) return;
     const known = this.messages.filter((m) => m.id > 0);
     // Away for more than a page: start over rather than show a hole.
-    if (known.length && page.length && page[0].id > known.at(-1).id) this.messages = this.messages.filter((m) => m.id < 0);
-    if (page.length < 60 && !known.length) this.reachedStart = true;
+    if (known.length && page.length && page[0].id > known.at(-1).id) {
+      this.messages = this.messages.filter((m) => m.id < 0);
+      this.reachedStart = false;
+    }
+    if (page.length < 60) this.reachedStart = true;
     this.merge(page);
-    await this.refreshSmall(this.oldest());
+    if (this.messages.every((m) => m.id < 0 || this.hidden.has(m.id)) && !this.reachedStart) await this.loadOlder();
+    else await this.refreshSmall(this.oldest());
     this.receipts = new Map((await this.be.readStates(this.id)).map((r) => [r.user_id, r]));
     this.render();
     this.markSeen();
   }
   async refreshSmall(since) {
     if (since == null) return;
-    const take = async (load, map) => { for (const [id, v] of await load) map.set(id, v); };
+    const take = async (load, map) => {
+      const known = new Map(map);
+      for (const [id, values] of await load) {
+        if (map.get(id) !== known.get(id)) continue;
+        if (map === this.votes && this.voting) {
+          const local = map.get(id)?.get(this.be.me);
+          if (local) values.set(this.be.me, local); else values.delete(this.be.me);
+        }
+        map.set(id, values);
+      }
+    };
     await take(this.be.reactions(this.id, since), this.reactions);
     await take(this.be.votes(this.id, since), this.votes).catch((e) => console.warn("polls:", e.message));
     this.clearOpened();
@@ -262,7 +276,10 @@ export class Chat {
 
   merge(list) {
     const byKey = new Map(this.messages.map((m) => [m.clientId ?? m.id, m]));
-    for (const m of list) if (!this.hidden.has(m.id)) byKey.set(m.clientId ?? m.id, m);
+    for (const m of list) {
+      if (m.id > 0 && m.clientId) this.app.outbox.arrived(m.clientId);
+      byKey.set(m.clientId ?? m.id, m);
+    }
     // Sent ones in the server's order, then the ones still on their way.
     this.messages = [...byKey.values()].sort((a, b) => (a.id < 0) - (b.id < 0) || (a.id < 0 ? a.at - b.at : a.id - b.id));
   }
@@ -271,10 +288,14 @@ export class Chat {
     if (this.reachedStart || this.oldest() == null) return Promise.resolve(false);
     this.loadingOlder ??= (async () => {
       try {
-        const page = await this.be.messages(this.id, { before: this.oldest() });
-        if (page.length < 60) this.reachedStart = true;
-        this.merge(page);
-        if (page.length) await this.refreshSmall(page[0].id);
+        let page;
+        do {
+          page = await this.be.messages(this.id, { before: this.oldest() });
+          if (this.closed) return false;
+          if (page.length < 60) this.reachedStart = true;
+          this.merge(page);
+        } while (!this.reachedStart && page.every((m) => this.hidden.has(m.id)));
+        await this.refreshSmall(this.oldest());
         const from = this.scroller.scrollHeight - this.scroller.scrollTop;
         this.render();
         this.scroller.scrollTop = this.scroller.scrollHeight - from;
@@ -832,7 +853,7 @@ export class Chat {
     if (e.key === "Enter" && !e.shiftKey && matchMedia("(hover: hover)").matches) { e.preventDefault(); if (this.input.value.trim()) this.submit(); }
     if (e.key === "Escape") this.clearContext();
     if (e.key === "ArrowUp" && !this.input.value) {
-      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && m.payload.t === "text" && !m.payload.poll && !m.payload.gif && !m.payload.once);
+      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && !this.hidden.has(m.id) && m.payload.t === "text" && !m.payload.poll && !m.payload.gif && !m.payload.once);
       if (last && Date.now() - last.at < EDIT_MS) { e.preventDefault(); this.setEdit(last); }
     }
   }

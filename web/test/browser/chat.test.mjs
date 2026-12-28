@@ -37,12 +37,17 @@ inBrowser("a message that couldn't be sent can be tried again or deleted", async
   await p.write("first try");
   await p.see(".when", "Not sent");
   await p.see("#toast", "offline");
+  await p.open("Bilal Khan");
+  await p.open(C);
+  await p.see(".bubble.mine", "first try");
   await p.click(".failed button", "Try again");
   await p.see(".when", "Sent");
   assert.equal((await p.texts(".bubble.mine")).length, 1);
   await p.run(() => T.failOnce("messages"));
   await p.write("never mind");
   await p.click(".failed button", "Delete");
+  await p.open("Bilal Khan");
+  await p.open(C);
   await p.gone(".bubble", "never mind");
 });
 
@@ -83,6 +88,19 @@ inBrowser("older messages load as you scroll up, without jumping", async (p) => 
   await p.run(() => { document.querySelector(".scroller").scrollTop = 0; });
   await p.see(".note.lock", "end-to-end encrypted");
   assert.equal(await p.run(() => document.querySelectorAll(".bubble").length), 131);
+});
+
+inBrowser("history skips full pages of locally hidden messages", async (p) => {
+  await p.start(C, { messages: 123 });
+  await p.run((c) => {
+    const id = T.chat(c).id;
+    const hidden = T.server.table("messages").filter((m) => m.group_id === id).slice(-120).map((m) => m.id);
+    localStorage.setItem("gng:hidden:me-id:" + id, JSON.stringify(hidden));
+  }, C);
+  await p.reload();
+  await p.see(".bubble", "note 4");
+  await p.gone(".bubble", "welcome everyone");
+  await p.gone(".note", "Loading older messages");
 });
 
 inBrowser("replying, and jumping to what was replied to", async (p) => {
@@ -147,12 +165,26 @@ inBrowser("tagging people", async (p) => {
 });
 
 inBrowser("editing with the up arrow, and seeing others edit", async (p) => {
+  p.expect(/Failed to fetch/);
   await p.start(C);
   await p.write("helo");
   await p.see(".when", "Sent");
   await p.key("ArrowUp");
   await p.see(".context", "Editing");
   await p.fill(".composer textarea", "hello");
+  await p.run(() => {
+    const rpc = T.client.rpc;
+    T.client.rpc = function (name, ...args) {
+      if (name !== "edit_message") return rpc.call(this, name, ...args);
+      this.rpc = rpc;
+      return Promise.resolve({ error: { message: "Failed to fetch" } });
+    };
+  });
+  await p.key("Enter");
+  await p.see("#toast", "offline");
+  await p.see(".context", "Editing");
+  await p.see(".bubble.mine", "helo");
+  assert.equal(await p.run(() => $t(".composer textarea").value), "hello");
   await p.key("Enter");
   await p.see(".bubble.mine", "hello");
   await p.see(".when", "Edited");
