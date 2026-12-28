@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
@@ -41,6 +42,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
@@ -48,8 +50,12 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -94,10 +100,11 @@ fun ChatFrame(
     val hubThere by remember { derivedStateOf { shown.value > 0f } }
     val hubDone by remember { derivedStateOf { shown.value >= 1f } }
     var hubHeight by remember { mutableFloatStateOf(0f) }
-    var frame by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // Not state: the name needs it in the very first frame, before anything could be put together again.
+    val frame = remember { arrayOfNulls<LayoutCoordinates>(1) }
     fun open() = stage?.progress?.value ?: 1f
 
-    Box(Modifier.fillMaxSize().then(if (stage == null) Modifier.background(color.color) else Modifier).onPlaced { frame = it }) {
+    Box(Modifier.fillMaxSize().then(if (stage == null) Modifier.background(color.color) else Modifier).onPlaced { frame[0] = it }) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides color.ink) {
             Column(Modifier.fillMaxSize()) {
                 Column(Modifier.fillMaxWidth().pullsChatDown().statusBarsPadding().padding(top = 8.dp)) {
@@ -158,18 +165,27 @@ private class From(private val top: Float, private val corner: Float) : Shape {
         Outline.Rounded(RoundRect(0f, top.coerceIn(0f, size.height), size.width, size.height + corner, CornerRadius(corner)))
 }
 
-/** The chat's name. While the chat opens it comes from where it was on the card, shrinking on the way. */
+/**
+ * The chat's name. While the chat opens it comes from where it was on the card, shrinking on the way. The card and
+ * the top of the chat have different room for it, so what one of them cuts off fades instead of jumping.
+ */
 @Composable
-private fun FlyingName(title: String, color: ChatColor, stage: StageState?, frame: LayoutCoordinates?) {
+private fun FlyingName(title: String, color: ChatColor, stage: StageState?, frame: Array<LayoutCoordinates?>) {
     var home by remember { mutableStateOf(Offset.Zero) }
     val density = LocalDensity.current
     val own = with(density) { NAME.toPx() }
-    Box(Modifier.onPlaced { c -> frame?.takeIf { it.isAttached }?.let { home = it.localPositionOf(c, Offset.Zero) } }) {
+    val style = TextStyle(fontFamily = NameFont, fontWeight = FontWeight.ExtraBold, fontSize = NAME, lineHeight = 27.sp, letterSpacing = (-0.03).em, textMotion = TextMotion.Animated)
+    val measurer = rememberTextMeasurer(2)
+    val written = stage?.spot?.written
+    val onCard = remember(written, measurer, density) { written?.let { measurer.measure(it, style, softWrap = false, maxLines = 1) } }
+    var here by remember { mutableStateOf<TextLayoutResult?>(null) }
+    fun ink() = stage?.spot?.let { lerp(it.ink, color.ink, ramp(stage.progress.value, 0f, 0.35f)) } ?: color.ink
+    Box(Modifier.onPlaced { c -> frame[0]?.takeIf { it.isAttached }?.let { home = it.localPositionOf(c, Offset.Zero) } }) {
         BasicText(
             title,
-            style = TextStyle(fontFamily = NameFont, fontWeight = FontWeight.ExtraBold, fontSize = NAME, lineHeight = 27.sp, letterSpacing = (-0.03).em),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = { stage?.spot?.let { lerp(it.ink, color.ink, ramp(stage.progress.value, 0f, 0.35f)) } ?: color.ink },
+            style = style,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = { here = it },
+            color = { ink() },
             modifier = Modifier.semantics { heading() }.graphicsLayer {
                 val spot = stage?.spot ?: return@graphicsLayer
                 val p = stage.progress.value.coerceIn(0f, 1f)
@@ -177,6 +193,20 @@ private fun FlyingName(title: String, color: ChatColor, stage: StageState?, fram
                 scaleX = mix(spot.titleSize / own, 1f, p); scaleY = scaleX
                 translationX = mix(stage.bounds.value.left + spot.title.x - home.x, 0f, p)
                 translationY = mix(spot.title.y - home.y, 0f, p)
+            }.drawWithContent {
+                val to = ramp(stage?.progress?.value ?: 1f, 0.3f, 0.6f)
+                val card = onCard
+                val chat = here
+                val now = chat?.written()
+                if (to >= 1f || card == null || chat == null || now == written) return@drawWithContent drawContent()
+                val same = now!!.commonPrefixWith(written!!).length
+                val cut = if (same == 0) 0f else chat.getHorizontalPosition(same, true)
+                val far = maxOf(size.width, card.size.width.toFloat()) + own
+                clipRect(-own, -own, cut, size.height + own) { this@drawWithContent.drawContent() }
+                clipRect(cut, -own, far, size.height + own) {
+                    drawText(card, ink(), alpha = 1f - to)
+                    if (to > 0f) drawText(chat, ink(), alpha = to)
+                }
             },
         )
     }
