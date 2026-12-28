@@ -101,10 +101,10 @@ export class Backend extends EventTarget {
     }
     let mine = saved;
     if (!mine) {
-      const pair = await c.generatePair();
+      const { privateRaw, ...pair } = await c.generateIdentity();
       const publicKey = c.buildPublicKeyset(pair.publicRaw);
       mine = { ...pair, publicKey, keyId: await c.keyIdOf(publicKey) };
-      await this.keystore.set(this.me, mine);
+      await this.keystore.set(this.me, mine, privateRaw);
     }
     // A plain insert, so if a phone published its key a moment ago this fails instead of replacing it.
     const { error } = await this.db.from("user_keys").insert({ public_key: mine.publicKey, key_id: mine.keyId });
@@ -180,7 +180,7 @@ export class Backend extends EventTarget {
     if (c.b64(c.parsePublicKeyset(publicKey)) !== c.b64(publicRaw)) throw new Error("That key doesn't match. Try again.");
     await this.keystore.set(this.me, {
       publicKey, publicRaw, keyId: await c.keyIdOf(publicKey), privateKey: await c.importPrivate(privateRaw),
-    });
+    }, privateRaw);
     if (!await this.unlock()) return false;
     // Anything remembered was fetched for the key this browser had before.
     this.wraps.clear();

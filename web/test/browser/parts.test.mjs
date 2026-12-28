@@ -64,7 +64,7 @@ inBrowser("the browser's key: usable after a reload, never readable, one per per
   await p.run(async () => {
     const { browserKeystore: k } = await import("/js/keystore.js"), c = await import("/js/crypto.js");
     const pair = await c.generatePair();
-    await k.set("a", { ...pair, keyId: "1" }); await k.set("b", { keyId: "2" });
+    await k.set("a", { ...pair, keyId: "1" }); await k.set("b", { ...pair, keyId: "2" });
     sessionStorage.setItem("wrapped", await c.wrap(c.buildPublicKeyset(pair.publicRaw), c.utf8("still works"), "ctx"));
   });
   await p.reload();
@@ -234,5 +234,29 @@ for (const [w, h, phone] of [[1280, 800, false], [820, 1000, false], [600, 900, 
     });
     assert.ok(least >= 46, `every card's title stays in sight: ${least}px (${heights})`);
     assert.ok(piled < 420, `they do pile up: ${piled}px`);
+  });
+}
+
+for (const safari of [false, true]) {
+  inBrowser(`the key is kept and still works after a reload${safari ? ", in a browser that loses X25519 keys (Safari)" : ""}`, async (p) => {
+    if (safari) await p.early(() => {
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (v, k) { return put.call(this, v?.privateKey instanceof CryptoKey ? null : v, k); };
+    });
+    await p.go();
+    const code = await p.run(async () => {
+      const c = await import("/js/crypto.js"), { browserKeystore } = await import("/js/keystore.js");
+      const { privateRaw, ...pair } = await c.generateIdentity(), publicKey = c.buildPublicKeyset(pair.publicRaw);
+      await browserKeystore.set("me", { ...pair, publicKey, keyId: await c.keyIdOf(publicKey) }, privateRaw);
+      return c.wrap(publicKey, c.utf8("hello"), "test");
+    });
+    await p.reload();
+    assert.deepEqual(await p.run(async (sealed) => {
+      const c = await import("/js/crypto.js"), { browserKeystore } = await import("/js/keystore.js");
+      const mine = await browserKeystore.get("me");
+      const said = c.text(await c.hpkeOpen(mine.privateKey, mine.publicRaw, c.unb64(sealed), c.utf8("test")));
+      await browserKeystore.remove("me");
+      return [said, mine.privateKey.extractable, mine.keyId === await c.keyIdOf(mine.publicKey), (await browserKeystore.get("me")) ?? null];
+    }, code), ["hello", false, true, null]);
   });
 }
