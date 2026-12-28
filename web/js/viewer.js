@@ -58,24 +58,38 @@ function zoomable(img, turn) {
 /** [img] is the picture, still loading or not. [save] downloads it. */
 export function viewPhoto(title, img, save) { return viewPhotos(title, [{ img: () => img, save }], 0); }
 
-/** Several, starting at number [at]: swipe, the arrow keys or the buttons go to the others. Each is [{img: () => element, save}]. */
-export function viewPhotos(title, photos, at) {
-  const many = photos.length > 1, stage = h("div.stage"), count = h("span.count", { ariaLive: "polite" });
+/**
+ * Several, starting at number [at]: swipe, the arrow keys or the buttons go to the others. Each is {img: () => element, save}.
+ * Close to the first one, [older] is asked for those before it: a promise of some more, or of none if that's all.
+ */
+export function viewPhotos(title, photos, at, older) {
+  const many = photos.length > 1 || !!older, stage = h("div.stage"), count = h("span.count", { ariaLive: "polite" });
   let zoom;
-  const turn = many && ((by) => { if (photos[at + by]) { at += by; draw(); } });
-  const back = many && iconButton("chevron_right", "Previous photo", () => turn(-1), "turn back"), on = many && iconButton("chevron_right", "Next photo", () => turn(1), "turn");
+  const turn = many && ((by) => { if (photos[at + by]) { at += by; draw(); more(); } });
+  const where = () => { back.disabled = at === 0; on.disabled = at === photos.length - 1; count.textContent = photos.length > 1 ? `${at + 1} of ${photos.length}` : ""; };
+  let asking = false;
+  const more = async () => {
+    if (!older || asking || at > 1) return;
+    asking = true;
+    const found = await older().catch((e) => { console.warn("photos:", e.message); return []; });
+    asking = false;
+    if (!stage.isConnected) return;
+    if (!found.length) older = null; else { photos = [...found, ...photos]; at += found.length; }
+    where();
+    more();
+  };
+  const back = many && iconButton("chevron_right", "Previous photo", () => turn(-1), "turn before"), on = many && iconButton("chevron_right", "Next photo", () => turn(1), "turn");
   const draw = () => {
     const shown = zoomable(photos[at].img(), turn), focused = stage.contains(document.activeElement);
     zoom = shown.zoom;
     stage.replaceChildren(...[shown.box, back, on].filter(Boolean));
     if (!many) return;
-    back.disabled = at === 0; on.disabled = at === photos.length - 1;
-    count.textContent = `${at + 1} of ${photos.length}`;
+    where();
     if (focused) shown.box.focus();
   };
   draw();
   const el = sheet(title, () => [stage, h("div.actions.zoom-bar", iconButton("add", "Zoom in", () => zoom(1.5)), h("button.icon-button", { type: "button", ariaLabel: "Zoom out", title: "Zoom out", onclick: () => zoom(1 / 1.5) }, h("i.minus")),
     h("span.grow"), many && count, photos[at].save && busyButton("button.tonal", "Download", () => photos[at].save()))], { cls: "wide" });
-  if (many) stage.querySelector(".zoom").focus({ focusVisible: false });
+  if (many) { stage.querySelector(".zoom").focus({ focusVisible: false }); more(); }
   return el;
 }

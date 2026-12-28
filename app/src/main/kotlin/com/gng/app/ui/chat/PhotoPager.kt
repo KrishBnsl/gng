@@ -27,6 +27,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -45,22 +47,34 @@ import com.gng.app.data.ChatMessage
 import com.gng.app.data.MediaRef
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.icons.GngIcons
+import kotlinx.coroutines.flow.first
 
 /** The photos you can swipe through: not videos, and not the ones that can only be seen once. */
 fun List<ChatMessage>.photoRefs(): List<MediaRef> = mapNotNull { m -> m.payload.media.takeIf { m.payload.t == "image" && m.payload.once == null } }
 
 /**
  * Photos full screen, starting at [first]: swipe sideways for the others, pinch or double-tap to look closer.
- * [all] is what was there when it opened, so a photo that arrives meanwhile doesn't move the one you're looking at.
+ * [all] has the ones on this phone. Close to the first of them, [older] is asked for the ones before; nothing means
+ * there are none.
  */
 @Composable
-internal fun ImageViewer(first: MediaRef, all: List<MediaRef>, media: MediaAccess, onSave: (MediaRef) -> Unit, onDismiss: () -> Unit) {
-    val photos = remember(first) { if (all.any { it.path == first.path }) all else listOf(first) }
-    val pager = rememberPagerState(photos.indexOfFirst { it.path == first.path }) { photos.size }
+internal fun ImageViewer(first: MediaRef, all: suspend () -> List<MediaRef>, media: MediaAccess, onSave: (MediaRef) -> Unit, onDismiss: () -> Unit, older: suspend () -> List<MediaRef> = { emptyList() }) {
+    // Starts with the one that was tapped. The others come in around it, and it stays where it is: pages are kept by their key.
+    var photos by remember(first) { mutableStateOf(listOf(first)) }
+    val pager = rememberPagerState { photos.size }
+    LaunchedEffect(first) {
+        photos = all().distinctBy { it.path }.takeIf { found -> found.any { it.path == first.path } } ?: return@LaunchedEffect
+        while (true) {
+            repeat(2) { withFrameNanos { } } // until the pager knows about them
+            snapshotFlow { pager.currentPage }.first { it <= 1 }
+            val more = older().ifEmpty { return@LaunchedEffect }
+            photos = (more + photos).distinctBy { it.path }
+        }
+    }
     var zoomed by remember { mutableStateOf(false) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 16.dp, beyondViewportPageCount = 1, userScrollEnabled = !zoomed, key = { "$it ${photos[it].path}" }) { page ->
+            HorizontalPager(pager, Modifier.fillMaxSize(), pageSpacing = 16.dp, beyondViewportPageCount = 1, userScrollEnabled = !zoomed, key = { photos[it].path }) { page ->
                 ZoomablePhoto(photos[page], media, shown = pager.settledPage == page, onZoomed = { if (pager.currentPage == page) zoomed = it }, about = "Photo ${page + 1} of ${photos.size}")
             }
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

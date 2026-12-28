@@ -483,8 +483,21 @@ export class Chat {
   }
   /** With the chat's other photos to either side. Not the ones that can only be seen once. */
   openPhoto(ref) {
-    const all = this.messages.filter((m) => m.payload.t === "image" && m.payload.media && !m.payload.once).map((m) => m.payload.media);
-    viewPhotos("Photo", all.map((r) => ({ img: () => this.lazyImage(r, "Photo"), save: () => this.download(r) })), Math.max(0, all.findIndex((r) => r.path === ref.path)));
+    const photos = (messages) => messages.filter((m) => m.payload.t === "image" && m.payload.media && !m.payload.once && !this.hidden.has(m.id)).map((m) => m.payload.media);
+    const shown = (refs) => refs.map((r) => ({ img: () => this.lazyImage(r, "Photo"), save: () => this.download(r) }));
+    const here = photos(this.messages);
+    // Only the end of the chat is loaded. Which messages before that are photos shows once they're decrypted, so finding some can take a few pages.
+    let before = this.reachedStart ? null : this.oldest();
+    const older = async () => {
+      for (let page = 0; page < 20 && before != null; page++) {
+        const list = await this.be.messages(this.id, { before, limit: 200 });
+        before = list.length < 200 ? null : list[0].id;
+        const found = photos(list);
+        if (found.length) return shown(found);
+      }
+      return [];
+    };
+    viewPhotos("Photo", shown(here), Math.max(0, here.findIndex((r) => r.path === ref.path)), before == null ? null : older);
   }
   /** A frame, the length, and the video itself once it's opened. */
   videoTile(p) {

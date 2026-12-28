@@ -208,6 +208,9 @@ data class ChatActions(
     val onSticker: (File) -> Unit = {},
     val onGif: (Payload) -> Unit = {},
     val onOpenFile: (MediaRef) -> Unit = {},
+    /** Every photo in this chat that's on the phone, oldest first, and then the ones from before, some at a time. */
+    val photos: suspend () -> List<MediaRef> = { emptyList() },
+    val olderPhotos: suspend () -> List<MediaRef> = { emptyList() },
     val onSaveMedia: (MediaRef) -> Unit = {},
     val onSaveSticker: (MediaRef) -> Unit = {},
     val onForward: (ChatMessage, List<String>) -> Unit = { _, _ -> },
@@ -375,6 +378,7 @@ fun ChatScreen(
             onNotice = { vm.error = it },
             receiptFor = vm::receiptFor,
             detailsFor = vm::detailsFor,
+            photos = vm::photos, olderPhotos = vm::olderPhotos,
             onAcceptRequest = vm::acceptRequest,
             onDeclineRequest = { vm.declineRequest(onClosed) },
             onBlockRequest = { vm.blockRequest(onClosed) },
@@ -824,7 +828,7 @@ fun ChatContent(
             onSend = null,
         )
     }
-    viewing?.let { ref -> ImageViewer(ref, state.messages.photoRefs(), media, onSave = actions.onSaveMedia, onDismiss = { viewing = null }) }
+    viewing?.let { ref -> ImageViewer(ref, actions.photos, media, onSave = actions.onSaveMedia, onDismiss = { viewing = null }, older = actions.olderPhotos) }
 }
 
 @Composable

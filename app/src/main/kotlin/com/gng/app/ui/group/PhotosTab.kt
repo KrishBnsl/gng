@@ -79,6 +79,6 @@ fun PhotosTab(ids: List<String>) {
         val ref = m.payload.media ?: return@let
         fun save() = saver(ref)
         if (m.payload.video != null) VideoPlayer(ref, media, onSave = ::save, onFailed = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { viewing = null })
-        else ImageViewer(ref, shown.photoRefs(), media, onSave = saver, onDismiss = { viewing = null })
+        else ImageViewer(ref, { shown.photoRefs() }, media, onSave = saver, onDismiss = { viewing = null })
     }
 }
