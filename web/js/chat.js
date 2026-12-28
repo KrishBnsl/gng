@@ -5,7 +5,7 @@ import { isGiphy } from "./giphy.js";
 import * as library from "./library.js";
 import { aboutChat } from "./gang.js";
 import { arrange, gestures, hubTiles, narrow } from "./tide.js";
-import { viewPhoto } from "./viewer.js";
+import { viewPhotos } from "./viewer.js";
 import { camera, prepareGif, preparePhoto, prepareVideo, record, stopPlayback, voicePlayer } from "./media.js";
 
 const REACTIONS = ["❤️", "👍", "😂", "😮", "😢", "🔥", "🙏", "💀"];
@@ -14,6 +14,8 @@ const EDIT_MS = 15 * 60_000 - 15_000;
 const DELETE_MS = 48 * 3600_000 - 60_000;
 let born = 0;
 const drafts = new Map(); // what you'd typed per chat, until the tab closes
+const edits = new Map(); // and the message you were editing: {message, text}
+const notUploaded = new Map(); // files that couldn't be uploaded, per chat: [{file, reply}]
 
 export class Chat {
   /** [before] is the chat that was open, if it's of the same gang: what the two share is there from the start. */
@@ -37,7 +39,8 @@ export class Chat {
     this.hidden = new Set(JSON.parse(localStorage.getItem(this.hiddenKey) ?? "[]"));
     const recent = app.recent.get(this.id);
     if (recent) Object.assign(this, recent);
-    else if (before) { this.members = before.members; this.canMake = before.canMake; this.canSend = conversation.message_permission !== "admins" || this.isAdmin; }
+    this.messages = [...this.messages.filter((m) => m.id > 0), ...app.outbox.of(this.id)];
+    if (!recent && before) { this.members = before.members; this.canMake = before.canMake; this.canSend = conversation.message_permission !== "admins" || this.isAdmin; }
     this.build(before);
     if (recent || before) this.renderComposer();
     if (recent) { this.render(); this.renderBar(); } else this.el.classList.add("fresh");
@@ -115,6 +118,9 @@ export class Chat {
     this.settled = true; // from here on, new messages slide in
     // After the first messages are up, whatever is slower or may be missing on an older server.
     this.refreshPins();
+    const editing = edits.get(this.id);
+    if (editing && !this.edit) { edits.delete(this.id); this.setEdit(editing.message, editing.text); }
+    this.renderNotUploaded();
     if (matchMedia("(hover: hover)").matches) this.input.focus();
   }
 
@@ -122,7 +128,8 @@ export class Chat {
     this.closed = true;
     if (this.settled) this.app.remember(this);
     this.resizer.disconnect();
-    drafts.set(this.id, this.edit ? "" : this.input.value);
+    drafts.set(this.id, this.edit ? this.beforeEdit ?? "" : this.input.value);
+    if (this.edit) edits.set(this.id, { message: this.edit, text: this.input.value }); else edits.delete(this.id);
     this.recording?.cancel();
     this.typing?.close();
     this.closePicker?.();
@@ -448,7 +455,7 @@ export class Chat {
         last && h("span.when", f.time(m.at), p.edited && " · Edited", status && " · " + status),
         !last && status && h("span.when", status),
         m.state === "failed" && h("span.failed", h("button.text", { type: "button", onclick: () => this.deliver(m) }, "Try again"),
-          h("button.text", { type: "button", onclick: () => { this.messages = this.messages.filter((x) => x !== m); this.render(); } }, "Delete"))));
+          h("button.text", { type: "button", onclick: () => { this.app.outbox.discard(m); this.messages = this.messages.filter((x) => x.clientId !== m.clientId); this.render(); } }, "Delete"))));
   }
 
   richText(p) {
@@ -472,7 +479,12 @@ export class Chat {
     return img;
   }
   photo(p) {
-    return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => viewPhoto("Photo", this.lazyImage(p.media, "Photo"), () => this.download(p.media)) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
+    return h("button.photo", { type: "button", ariaLabel: "Open photo", onclick: () => this.openPhoto(p.media) }, this.lazyImage(p.media, p.text ? "Photo: " + p.text : "Photo"));
+  }
+  /** With the chat's other photos to either side. Not the ones that can only be seen once. */
+  openPhoto(ref) {
+    const all = this.messages.filter((m) => m.payload.t === "image" && m.payload.media && !m.payload.once).map((m) => m.payload.media);
+    viewPhotos("Photo", all.map((r) => ({ img: () => this.lazyImage(r, "Photo"), save: () => this.download(r) })), Math.max(0, all.findIndex((r) => r.path === ref.path)));
   }
   /** A frame, the length, and the video itself once it's opened. */
   videoTile(p) {
@@ -846,9 +858,10 @@ export class Chat {
   }
 
   setReply(m) { this.clearContext(); this.reply = m; this.renderContext("reply", "Replying to " + this.name(m.userId), f.preview(m.payload)); }
-  setEdit(m) { this.clearContext(); this.edit = m; this.input.value = m.payload.text; this.renderContext("edit", "Editing", m.payload.text); this.resize(); }
+  /** [text]: what I'd made of it already. What was in the box comes back afterwards. */
+  setEdit(m, text = m.payload.text) { this.clearContext(); this.beforeEdit = this.input.value; this.edit = m; this.input.value = text; this.renderContext("edit", "Editing", m.payload.text); this.resize(); }
   clearContext() {
-    if (this.edit) this.input.value = "";
+    if (this.edit) { this.input.value = this.beforeEdit ?? ""; this.beforeEdit = ""; }
     this.reply = this.edit = null;
     this.context.replaceChildren();
     this.resize();
@@ -862,16 +875,27 @@ export class Chat {
     const text = this.input.value.trim();
     const editing = this.edit;
     const tags = this.tagged(text);
-    this.input.value = "";
     if (editing) {
       this.clearContext();
       if (text === editing.payload.text) return;
-      attempt(async () => { const m = await this.be.edit(editing, text, tags.mentions ?? []); this.merge([m]); this.render(); });
+      this.saveEdit(editing, text, tags.mentions ?? []);
     } else {
+      this.input.value = "";
       this.post({ t: "text", text, ...tags });
     }
     this.resize();
     this.closeMentions();
+  }
+  async saveEdit(m, text, mentions) {
+    try {
+      this.take(await this.be.edit(m, text, mentions));
+    } catch (e) {
+      console.error(e);
+      toast(friendly(e));
+      // Back to editing, with what I'd written; also if I've gone to another chat meanwhile.
+      const chat = this.app.chat?.id === this.id ? this.app.chat : null;
+      if (chat && !chat.edit) chat.setEdit(m, text); else if (!chat) edits.set(this.id, { message: m, text });
+    }
   }
   /** Takes the reply that's being written, if any. */
   withReply(payload) {
@@ -881,38 +905,36 @@ export class Chat {
     return { ...payload, reply_to: to.id, reply_user: to.userId, reply_text: f.preview(to.payload).slice(0, 140) };
   }
   post(payload) {
-    const m = this.be.draft(this.id, this.withReply(payload));
+    const sent = this.deliver(this.be.draft(this.id, this.withReply(payload)));
+    this.toBottom();
+    return sent;
+  }
+  /** A message that's on its way, arrived, failed or changed. */
+  take(m) {
+    if (this.closed) return;
+    this.messages = this.messages.filter((x) => !m.clientId || x.clientId !== m.clientId);
     this.merge([m]);
     this.render();
-    this.toBottom();
-    return this.deliver(m);
   }
-  /** Sends in order, even when written quickly. */
-  deliver(m) {
-    const show = (change) => { const now = { ...m, ...change }; this.messages = this.messages.filter((x) => x.clientId !== m.clientId); this.merge([now]); if (!this.closed) this.render(); };
-    show({ state: "sending" });
-    this.sending = (this.sending ?? Promise.resolve()).then(async () => {
-      try {
-        const sent = await this.be.send(m);
-        show(sent);
-        this.app.onSent(sent);
-      } catch (e) {
-        console.error(e);
-        show({ state: "failed" });
-        toast(friendly(e));
-      }
-    });
-    return this.sending;
-  }
+  deliver(m) { return this.app.outbox.deliver(m); }
 
-  async sendFiles(files) {
+  /** Files that didn't get as far as being a message. */
+  renderNotUploaded() {
+    this.stuck?.remove();
+    const all = notUploaded.get(this.id) ?? [];
+    this.stuck = !all.length ? null : h("div.stuck", all.map((x) => h("p.note", h("span", `${x.file.name || "A file"} wasn't sent.`),
+      h("button.text", { type: "button", onclick: () => { this.dropNotUploaded(x); this.sendFiles([x.file], x.reply); } }, "Try again"), h("button.text", { type: "button", onclick: () => this.dropNotUploaded(x) }, "Delete"))));
+    if (this.stuck) this.context.before(this.stuck);
+  }
+  dropNotUploaded(x) { notUploaded.set(this.id, (notUploaded.get(this.id) ?? []).filter((y) => y !== x)); this.renderNotUploaded(); }
+  async sendFiles(files, again) {
     for (const file of files) {
-      const reply = this.withReply({});
+      const reply = again ?? this.withReply({});
       const note = h("p.note", `Sending ${file.name || "file"}…`);
       this.context.append(note);
-      await attempt(async () => {
+      if (file.size > 25 * 1024 * 1024) { note.remove(); toast("Files can be up to 25 MB"); continue; }
+      try {
         let p;
-        if (file.size > 25 * 1024 * 1024) throw new Error("Files can be up to 25 MB");
         if (file.type === "image/gif") {
           await this.sendGif(file, reply);
           library.keep(this.app.libraryId, "gif", file).catch(() => {});
@@ -928,7 +950,13 @@ export class Chat {
           const media = await this.be.upload(this.id, new Uint8Array(await file.arrayBuffer()), file.type || "application/octet-stream", { name: file.name });
           await this.post({ t: "file", ...reply, media });
         }
-      });
+      } catch (e) {
+        console.error(e);
+        toast(friendly(e));
+        // Uploading failed, so there's no message yet. The file is kept to try again, also if I've left the chat.
+        notUploaded.set(this.id, [...(notUploaded.get(this.id) ?? []), { file, reply }]);
+        if (this.app.chat?.id === this.id) this.app.chat.renderNotUploaded();
+      }
       note.remove();
     }
   }

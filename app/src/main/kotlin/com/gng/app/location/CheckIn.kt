@@ -24,6 +24,10 @@ import com.gng.core.Geo
 import com.gng.core.LatLng
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
@@ -110,20 +114,21 @@ class CheckIn(
         if (worthSending(lastLive, here, System.currentTimeMillis())) share(here)
     }
 
-    suspend fun setMode(mode: SharingMode, liveFor: java.time.Duration? = null): Result {
+    /** Carries on when the screen it was chosen on goes away: half of "stop sharing" isn't anything. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    suspend fun setMode(mode: SharingMode, liveFor: java.time.Duration? = null): Result = scope.async { change(mode, liveFor) }.await()
+
+    private suspend fun change(mode: SharingMode, liveFor: java.time.Duration?): Result {
         val wasLive = settings.currentSharing().mode == SharingMode.Live
         // Sharing less than before: that comes off the server first, whether or not there's a position to put in its place.
         if (mode == SharingMode.Off || (wasLive && mode == SharingMode.Zone)) settings.setSharingTold(false)
         settings.setSharing(mode, liveFor?.let { Instant.now().plus(it) })
         val off = mode == SharingMode.Off && settings.dmSpots.first().isEmpty()
         if (off) WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME) else schedule(context)
-        try {
-            return run()
-        } catch (e: Exception) {
-            // Kept up until the server has heard it, also after gng is closed.
-            if (!settings.sharingTold.first()) SettleWorker.enqueue(context)
-            throw e
-        }
+        // Kept up until the server has heard it, also when gng is closed this very moment. Nothing to do if it has by then.
+        if (!settings.sharingTold.first()) SettleWorker.enqueue(context)
+        return run()
     }
 
     /** Takes off the server what I don't share any more, if it hasn't heard yet. */
@@ -136,11 +141,12 @@ class CheckIn(
     }
 
     /** Your spot for the one person in this DM, whatever the gangs see. The server hears it first, so off is really off. */
-    suspend fun shareInDm(dmId: String, myId: String, on: Boolean) {
+    suspend fun shareInDm(dmId: String, myId: String, on: Boolean) = scope.async {
         locations.shareSpot(dmId, myId, on)
         settings.setDmSpot(dmId, on)
-        setMode(settings.currentSharing().mode, settings.currentSharing().liveUntil?.let { java.time.Duration.between(Instant.now(), it) }?.takeIf { !it.isNegative })
-    }
+        change(settings.currentSharing().mode, settings.currentSharing().liveUntil?.let { java.time.Duration.between(Instant.now(), it) }?.takeIf { !it.isNegative })
+        Unit
+    }.await()
 
     companion object {
         private const val WORK_NAME = "gng-check-in"

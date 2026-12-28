@@ -22,7 +22,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,7 +80,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -176,6 +174,8 @@ data class ChatUiState(
     val blocked: Boolean = false,
     /** What you'd typed here last time and didn't send (null while loading). */
     val initialDraft: String? = null,
+    /** While editing: what was written before it couldn't be saved. */
+    val editText: String? = null,
     /** Pinned messages, newest pin first. */
     val pinned: List<ChatMessage> = emptyList(),
     /** Poll votes: messageId -> (userId -> the options they picked). */
@@ -329,7 +329,7 @@ fun ChatScreen(
             editing = vm.editing,
             typing = vm.typing,
             blocked = ctx.other?.let { o -> blocked.any { it.id == o.id } } == true,
-            initialDraft = vm.initialDraft,
+            initialDraft = vm.initialDraft, editText = vm.editText,
             pinned = vm.pinned,
             votes = vm.votes,
             recording = vm.recording,
@@ -511,9 +511,17 @@ fun ChatContent(
     }
     BackHandler(enabled = stickersOpen) { stickersOpen = false }
     // Editing: the message's text goes into the box, cursor at the end.
+    // What was in the box before an edit took its place.
+    var beforeEdit by remember { mutableStateOf("") }
     LaunchedEffect(state.editing?.id) {
-        val target = state.editing ?: return@LaunchedEffect
-        val text = target.payload.text.orEmpty()
+        val target = state.editing
+        if (target == null) {
+            if (beforeEdit.isNotBlank() && draft.text.isEmpty()) draft = TextFieldValue(beforeEdit, TextRange(beforeEdit.length))
+            beforeEdit = ""
+            return@LaunchedEffect
+        }
+        beforeEdit = draft.text
+        val text = state.editText ?: target.payload.text.orEmpty()
         draft = TextFieldValue(text, TextRange(text.length))
         stickersOpen = false
         runCatching { composerFocus.requestFocus() }
@@ -816,7 +824,7 @@ fun ChatContent(
             onSend = null,
         )
     }
-    viewing?.let { ref -> ImageViewer(ref, media, onSave = { actions.onSaveMedia(ref) }, onDismiss = { viewing = null }) }
+    viewing?.let { ref -> ImageViewer(ref, state.messages.photoRefs(), media, onSave = actions.onSaveMedia, onDismiss = { viewing = null }) }
 }
 
 @Composable
@@ -1439,39 +1447,6 @@ private fun InfoSheet(
                 supportingContent = { Text(status) },
                 trailingContent = { reactions[uid]?.let { Text(it, fontSize = 20.sp) } },
             )
-        }
-    }
-}
-
-@Composable
-internal fun ImageViewer(ref: MediaRef, media: MediaAccess, onSave: () -> Unit, onDismiss: () -> Unit) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offsetX by remember { mutableFloatStateOf(0f) }
-    var offsetY by remember { mutableFloatStateOf(0f) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            EncryptedImage(
-                ref, media,
-                Modifier.fillMaxSize()
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            offsetX = if (scale > 1f) offsetX + pan.x else 0f
-                            offsetY = if (scale > 1f) offsetY + pan.y else 0f
-                        }
-                    }
-                    .graphicsLayer(scaleX = scale, scaleY = scale, translationX = offsetX, translationY = offsetY),
-                ContentScale.Fit,
-            )
-            Row(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp)) {
-                FilledTonalButton(onClick = onSave) {
-                    GngIcon(GngIcons.Download, null, size = 18.dp)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Save")
-                }
-                Spacer(Modifier.width(8.dp))
-                IconButton(onClick = onDismiss) { GngIcon(GngIcons.Close, "Close", tint = Color.White) }
-            }
         }
     }
 }

@@ -530,6 +530,8 @@ export class Backend extends EventTarget {
   addExpense(group, { title, amount, paidBy, shares, payment }) {
     return must(this.db.rpc("add_expense", { p_group: group, p_title: title, p_amount: amount, p_paid_by: paidBy, p_shares: shares, p_kind: payment ? "payment" : "expense" }));
   }
+  /** Who left, but is still in this chat's expenses. */
+  pastExpensePeople(group) { return must(this.db.rpc("past_expense_people", { p_group: group })).catch((e) => { console.warn("expenses:", e.message); return []; }); }
   deleteExpense(id) { return must(this.db.from("expenses").delete().eq("id", id)); }
   boredNow(group) { return must(this.db.from("bored").select("*").eq("group_id", group).gte("free_until", new Date().toISOString())); }
   imBored(group) { return must(this.db.rpc("im_bored", { gid: group })); }

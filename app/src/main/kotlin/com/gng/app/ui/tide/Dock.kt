@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -41,18 +42,23 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
+import com.gng.app.ui.components.AvatarInfo
+import com.gng.app.ui.components.AvatarStack
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.theme.LocalTide
+import com.gng.core.Today
 
-/** What the dock is showing: its three buttons, or a panel it grew into. */
-enum class DockPanel { Buttons, Today, Card, New, Hide, Code, Unlock, Owed, Bored, Maps }
+/** What the dock is showing: its buttons, or a panel it grew into. */
+enum class DockPanel { Buttons, Today, Free, Card, New, Hide, Code, Unlock, Owed, Bored, Maps }
 
 val DOCK_HEIGHT = 68.dp
 
@@ -64,7 +70,8 @@ val DOCK_HEIGHT = 68.dp
 fun Dock(
     panel: DockPanel,
     onPanel: (DockPanel) -> Unit,
-    onCamera: () -> Unit,
+    /** Friends who aren't in class right now, for the middle. */
+    free: List<AvatarInfo>,
     onYou: () -> Unit,
     stage: StageState?,
     /** Among your hidden chats: the first button locks them again. */
@@ -99,7 +106,7 @@ fun Dock(
                     },
                     modifier = Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.ModulateAlpha; alpha = 1f - ramp(stage?.progress?.value ?: 0f, 0f, 0.25f) },
                 ) { shown ->
-                    if (shown == DockPanel.Buttons) Buttons(onLock ?: { onPanel(DockPanel.Today) }, onLock != null, onCamera, onYou)
+                    if (shown == DockPanel.Buttons) Buttons(onLock ?: { onPanel(DockPanel.Today) }, onLock != null, free, { onPanel(if (free.isEmpty()) DockPanel.Bored else DockPanel.Free) }, onYou)
                     else Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 20.dp, bottom = 14.dp)) {
                         panels(shown)
                     }
@@ -110,22 +117,35 @@ fun Dock(
 }
 
 @Composable
-private fun Buttons(onToday: () -> Unit, lock: Boolean, onCamera: () -> Unit, onYou: () -> Unit) {
+private fun Buttons(onToday: () -> Unit, lock: Boolean, free: List<AvatarInfo>, onFree: () -> Unit, onYou: () -> Unit) {
     val tide = LocalTide.current
-    Box(Modifier.fillMaxWidth().height(DOCK_HEIGHT)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(DOCK_HEIGHT)) {
+        // A small phone, or big letters: fewer faces, and just how many.
+        val tight = maxWidth / LocalDensity.current.fontScale < 330.dp
+        Row(Modifier.fillMaxSize().padding(horizontal = if (tight) 2.dp else 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.align(Alignment.CenterStart).padding(start = 8.dp).clip(CircleShape).clickable(onClick = onToday).height(52.dp).padding(horizontal = 20.dp),
+            Modifier.clip(CircleShape).clickable(onClick = onToday).height(52.dp).padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (lock) GngIcon(GngIcons.Lock, null, size = 20.dp, modifier = Modifier.padding(end = 8.dp))
             Text(if (lock) "Lock" else "Today", style = MaterialTheme.typography.titleMedium)
             if (!lock) GngIcon(GngIcons.ExpandLess, null, size = 22.dp, modifier = Modifier.padding(start = 6.dp))
         }
-        Surface(onClick = onCamera, color = tide.camera, contentColor = tide.cameraInk, shape = CircleShape, modifier = Modifier.align(Alignment.Center).size(54.dp)) {
-            Box(contentAlignment = Alignment.Center) { GngIcon(GngIcons.PhotoCamera, "Camera") }
+        if (!lock) Surface(onClick = onFree, color = tide.dockTile, contentColor = tide.dockInk, shape = CircleShape, modifier = Modifier.height(48.dp)) {
+            if (free.isEmpty()) Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                GngIcon(GngIcons.SentimentSatisfied, if (tight) "I'm bored" else null, size = 22.dp)
+                if (!tight) Text("I'm bored", style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+            } else Row(
+                Modifier.padding(start = 8.dp, end = 16.dp).clearAndSetSemantics { contentDescription = "Free now: " + Today.names(free.map { it.name }) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AvatarStack(free.take(if (tight) 2 else 3), size = 28.dp, ringColor = tide.dockTile)
+                Text(if (tight) "${free.size}" else "${free.size} free", style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.padding(start = 6.dp))
+            }
         }
-        Box(Modifier.align(Alignment.CenterEnd).padding(end = 8.dp).clip(CircleShape).clickable(onClick = onYou).height(52.dp).padding(horizontal = 30.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.clip(CircleShape).clickable(onClick = onYou).height(52.dp).padding(horizontal = if (tight) 18.dp else 24.dp), contentAlignment = Alignment.Center) {
             Text("You", style = MaterialTheme.typography.titleMedium)
+        }
         }
     }
 }

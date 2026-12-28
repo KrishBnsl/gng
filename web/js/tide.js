@@ -79,25 +79,38 @@ export function hubTiles(chat) {
   return Object.values(all).map((t) => t.el);
 }
 
-/** Today: everything of yours in one place, over the bar at the bottom of the list. */
-export function todayDrawer(app, anchor) {
+/** Something that rises out of the bar at the bottom of the list. [fill] gets close(). */
+function drawer(anchor, label, fill) {
   document.querySelector(".drawer")?.remove();
   const close = () => { el.remove(); anchor.ariaExpanded = "false"; removeEventListener("pointerdown", outside, true); removeEventListener("keydown", key, true); };
   const outside = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target) && !e.target.closest?.(".menu")) close(); };
   const key = (e) => { if (e.key === "Escape" && !document.querySelector(".menu, dialog[open]")) { e.stopPropagation(); close(); anchor.focus(); } };
-  const tile = (i, label, small, run) => h("button.tile-button", { type: "button", onclick: run }, icon(i), h("span", h("strong", label), h("small", small)));
-  const inGang = (panel) => (e) => app.pickGang(e.currentTarget, (v) => { close(); app.openWith(v.id, () => app.togglePanel(panel, true)); });
-  const mine = app.today?.slots ?? [], left = mine.length ? f.classStatus(mine, f.campusNow()) : {}, now = left.here ?? left.next;
-  const el = h("section.drawer", { ariaLabel: "Today" }, h("h2", now ? now.subject : mine.length ? "No more classes today" : "Today"), h("p", now ? [f.whenLabel(now, f.campusNow().time), now.room].filter(Boolean).join(", ") : mine.length ? "The rest of the day is yours." : "Add your classes and they show up here."),
-    h("div.tile-grid",
-      tile("check_circle", "Attendance", "All subjects", () => { close(); attempt(async () => (await import("./everyday.js")).attendanceSheet(app, mine)); }),
-      tile("school", "Classes", "Yours and theirs", inGang("classes")), tile("receipt_long", "Expenses", "Who owes whom", inGang("plans")),
-      tile("map", "Map", "Who's where", inGang("map")), tile("event", "Plans", "Lunch, outings, exams", inGang("plans")), tile("bolt", "I'm bored", "Tell the gang", inGang("plans"))));
+  const el = h("section.drawer", { ariaLabel: label }, fill(close));
   anchor.closest(".dock").before(el);
   anchor.ariaExpanded = "true";
   addEventListener("pointerdown", outside, true); addEventListener("keydown", key, true);
   return close;
 }
+
+/** Today: everything of yours in one place. */
+export function todayDrawer(app, anchor) { return drawer(anchor, "Today", (close) => {
+  const tile = (i, label, small, run) => h("button.tile-button", { type: "button", onclick: run }, icon(i), h("span", h("strong", label), h("small", small)));
+  const inGang = (panel) => (e) => app.pickGang(e.currentTarget, (v) => { close(); app.openWith(v.id, () => app.togglePanel(panel, true)); });
+  const mine = app.today?.slots ?? [], left = mine.length ? f.classStatus(mine, f.campusNow()) : {}, now = left.here ?? left.next;
+  return [h("h2", now ? now.subject : mine.length ? "No more classes today" : "Today"), h("p", now ? [f.whenLabel(now, f.campusNow().time), now.room].filter(Boolean).join(", ") : mine.length ? "The rest of the day is yours." : "Add your classes and they show up here."),
+    h("div.tile-grid",
+      tile("check_circle", "Attendance", "All subjects", () => { close(); attempt(async () => (await import("./everyday.js")).attendanceSheet(app, mine)); }),
+      tile("school", "Classes", "Yours and theirs", inGang("classes")), tile("receipt_long", "Expenses", "Who owes whom", inGang("plans")),
+      tile("map", "Map", "Who's where", inGang("map")), tile("event", "Plans", "Lunch, outings, exams", inGang("plans")))];
+}); }
+
+/** Who isn't in class right now, and a way to tell them you aren't either. */
+export function freeDrawer(app, anchor) { return drawer(anchor, "Who's free", (close) => {
+  const free = app.freeFriends();
+  return [h("h2", free.length === 1 ? "1 friend is free" : free.length ? `${free.length} friends are free` : "Nobody's free now"), h("p", "Going by the classes they've added."),
+    h("div.free-list", free.map((p) => h("button.person", { type: "button", title: "Message", onclick: () => { close(); app.message(p); } }, avatar(p.display_name, p.avatar_url, p.id), h("span", h("strong", p.display_name), h("small", p.until))))),
+    h("button.bored", { type: "button", onclick: (e) => app.pickGang(e.currentTarget, (v) => { close(); attempt(async () => (await import("./everyday.js")).tellBored(app, v.id)); }) }, icon("sentiment_satisfied"), "I'm bored")];
+}); }
 
 /** The camera from the list: first who it's for, so a photo can't end up in the wrong chat. */
 export async function cameraFor(app) {

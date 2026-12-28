@@ -42,6 +42,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
 import com.gng.app.data.Expense
+import com.gng.app.data.PersonCard
+import com.gng.app.data.Profile
 import com.gng.app.data.IST
 import com.gng.app.data.balances
 import com.gng.app.data.parseInstant
@@ -64,6 +66,9 @@ import java.time.format.DateTimeFormatter
 class ExpensesViewModel(private val c: AppContainer, private val groupId: String) : ViewModel() {
     var expenses by mutableStateOf<List<Expense>?>(null)
         private set
+    /** People who aren't in the chat any more, but still owe or are owed. */
+    var gone by mutableStateOf<Map<String, PersonCard>>(emptyMap())
+        private set
     var error by mutableStateOf<String?>(null)
         private set
     var busy by mutableStateOf(false)
@@ -84,6 +89,7 @@ class ExpensesViewModel(private val c: AppContainer, private val groupId: String
     private suspend fun refresh() {
         // Quiet: a server without expenses yet just doesn't show the card.
         runCatching { c.expenses.all(groupId) }.onSuccess { expenses = it }
+        runCatching { c.expenses.pastPeople(groupId) }.onSuccess { gone = it.associateBy { p -> p.id } }
     }
 
     fun add(title: String, amount: Int, paidBy: String, shares: Map<String, Int>, payment: Boolean = false, onDone: () -> Unit = {}) {
@@ -128,9 +134,12 @@ fun ExpensesCard(expenses: List<Expense>, myId: String, onOpen: () -> Unit) {
 private val DAY = DateTimeFormatter.ofPattern("d MMM")
 
 @Composable
-fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, titled: Boolean = true, onBack: () -> Unit) {
+fun ExpensesScreen(chat: GroupContext, vm: ExpensesViewModel, titled: Boolean = true, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     MessageEffect(vm.error, vm::dismissError)
+    // With the people who left, so they have a name here. New expenses are for who's here now.
+    val ctx = remember(chat, vm.gone) { chat.copy(members = vm.gone.mapValues { (id, p) -> Profile(id, p.displayName, p.avatarUrl) } + chat.members) }
+    fun left(id: String) = id !in chat.members
     val scheme = MaterialTheme.colorScheme
     val expenses = vm.expenses.orEmpty()
     val transfers = remember(expenses) { Expenses.settle(expenses.balances()) }
@@ -157,15 +166,20 @@ fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, titled: Boolean = t
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 val other = ctx.person(if (t.from == ctx.me.id) t.to else t.from)
                 Avatar(other.name, other.photoUrl, size = 40.dp, colorKey = other.key)
-                Text(
-                    when (ctx.me.id) {
-                        t.from -> "You owe ${name(t.to)} ${Expenses.rupees(t.amount.toLong())}"
-                        t.to -> "${name(t.from)} owes you ${Expenses.rupees(t.amount.toLong())}"
-                        else -> "${name(t.from)} owes ${name(t.to)} ${Expenses.rupees(t.amount.toLong())}"
-                    },
-                    style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 14.dp).weight(1f),
-                )
-                if (mine) FilledTonalButton(onClick = { settling = t }) { Text("Paid") }
+                Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+                    val amount = Expenses.rupees(t.amount.toLong())
+                    Text(
+                        when (ctx.me.id) {
+                            t.from -> "You owe ${name(t.to)} $amount"
+                            t.to -> "${name(t.from)} owes you $amount"
+                            else -> "${name(t.from)} owes ${name(t.to)} $amount"
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    listOf(t.from, t.to).filter(::left).takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" and ", transform = ::name) + " left", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+                }
+                // Nobody else is left to say it if both of them went.
+                if (mine || (left(t.from) && left(t.to))) FilledTonalButton(onClick = { settling = t }) { Text("Paid") }
             }
         }
         if (expenses.isNotEmpty()) item { SectionHeader("Everything so far") }
@@ -192,12 +206,12 @@ fun ExpensesScreen(ctx: GroupContext, vm: ExpensesViewModel, titled: Boolean = t
         item { Spacer(Modifier.height(24.dp)) }
     }
 
-    if (adding) AddExpenseSheet(ctx, vm.busy, onDismiss = { adding = false }) { title, amount, payer, shares -> vm.add(title, amount, payer, shares) { adding = false } }
+    if (adding) AddExpenseSheet(chat, vm.busy, onDismiss = { adding = false }) { title, amount, payer, shares -> vm.add(title, amount, payer, shares) { adding = false } }
     settling?.let { t ->
         val amount = Expenses.rupees(t.amount.toLong())
         AlertDialog(
             onDismissRequest = { settling = null },
-            title = { Text(if (t.from == ctx.me.id) "You paid ${name(t.to)} $amount?" else "${name(t.from)} paid you $amount?") },
+            title = { Text(if (t.from == ctx.me.id) "You paid ${name(t.to)} $amount?" else if (t.to == ctx.me.id) "${name(t.from)} paid you $amount?" else "${name(t.from)} paid ${name(t.to)} $amount?") },
             text = { Text("gng doesn't move any money. This only marks it as settled, and says so in the chat.") },
             confirmButton = { TextButton(onClick = { settling = null; vm.add("Settled up", t.amount, t.from, mapOf(t.to to t.amount), payment = true) }) { Text("Mark as paid") } },
             dismissButton = { TextButton(onClick = { settling = null }) { Text("Cancel") } },

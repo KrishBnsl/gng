@@ -74,7 +74,7 @@ fun attendanceBySubject(slots: List<TimetableSlot>, marks: List<AttendanceMark>,
 }
 
 @Serializable
-data class TodayFriend(val name: String, val slots: List<TimetableSlot>)
+data class TodayFriend(val name: String, val slots: List<TimetableSlot>, val id: String? = null, val photoUrl: String? = null)
 
 /** Everything the Today card and widget need, kept on the phone so they work offline. */
 @Serializable
@@ -109,6 +109,9 @@ data class TodayData(
     }
 
     fun freeNow(now: LocalDateTime) = Today.freeNow(friends.map { f -> Today.Friend(f.name, f.slots.map { it.asSlot() }) }, now)
+
+    /** The same people, with their faces. */
+    fun freeFriends(now: LocalDateTime): List<TodayFriend> = Today.free(friends, now, { it.name }) { f -> f.slots.map { it.asSlot() } }
 
     fun nextChange(now: LocalDateTime): LocalDateTime = Today.nextChange((slots + friends.flatMap { it.slots }).map { it.asSlot() }, now)
 
@@ -175,18 +178,18 @@ class TodayStore(private val client: SupabaseClient, private val cache: ChatCach
     private suspend fun fetch(me: String, before: TodayData): TodayData = coroutineScope {
         // Row-level security only returns mine and my gangs', so nothing needs filtering here.
         val slots = async { client.from("timetable_slots").select().decodeList<TimetableSlot>() }
-        val people = async { client.from("profiles").select(Columns.list("id", "display_name")).decodeList<Name>() }
+        val people = async { client.from("profiles").select(Columns.list("id", "display_name", "avatar_url")).decodeList<Name>() }
         val plans = async { client.from("plans").select { filter { gte("starts_at", Instant.now().minusSeconds(3600).toString()) }; order("starts_at", Order.ASCENDING); limit(30) }.decodeList<Plan>() }
         val answers = async { client.from("plan_rsvps").select { filter { eq("user_id", me) } }.decodeList<Rsvp>() }
         // Each on its own: a server without attendance yet mustn't take the rest down.
         val marks = async { runCatching { client.from("attendance").select().decodeList<AttendanceMark>() }.getOrDefault(before.marks) }
         val subjects = async { runCatching { client.from("attendance_subjects").select().decodeList<AttendanceSubject>() }.getOrDefault(before.subjects) }
-        val names = people.await().associate { it.id to it.name }
+        val names = people.await().associateBy { it.id }
         val byPerson = slots.await().groupBy { it.userId }
         val no = answers.await().filter { it.answer == "out" }.map { it.planId }.toSet()
         TodayData(
             me, byPerson[me].orEmpty(),
-            byPerson.filterKeys { it != me }.mapNotNull { (id, s) -> names[id]?.let { TodayFriend(it.substringBefore(' '), s) } },
+            byPerson.filterKeys { it != me }.mapNotNull { (id, s) -> names[id]?.let { TodayFriend(it.name.substringBefore(' '), s, id, it.photoUrl) } },
             plans.await().filter { it.id !in no }, marks.await(), subjects.await(),
         )
     }
@@ -251,7 +254,7 @@ class TodayStore(private val client: SupabaseClient, private val cache: ChatCach
     }
 
     @Serializable
-    private data class Name(val id: String, @SerialName("display_name") val name: String)
+    private data class Name(val id: String, @SerialName("display_name") val name: String, @SerialName("avatar_url") val photoUrl: String? = null)
 
     private companion object {
         const val KEY = "today"
@@ -298,6 +301,10 @@ class ExpensesRepository(private val client: SupabaseClient) {
             put("p_kind", if (payment) "payment" else "expense")
         })
     }
+
+    /** People in this chat's expenses who left or were removed. */
+    suspend fun pastPeople(groupId: String): List<PersonCard> =
+        client.postgrest.rpc("past_expense_people", buildJsonObject { put("p_group", groupId) }).decodeList()
 
     suspend fun delete(id: String) {
         client.from("expenses").delete { filter { eq("id", id) } }

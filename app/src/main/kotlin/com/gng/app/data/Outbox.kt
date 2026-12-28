@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +89,9 @@ class Outbox(
                 .onFailure { withContext(Dispatchers.Main) { onError(it.friendly()) } }
         }
     }
+
+    /** Finishes even if whoever asked for it goes away. */
+    suspend fun <T> carryOn(work: suspend () -> T): T = scope.async { work() }.await()
 
     fun retry(m: ChatMessage) { myId()?.let { start(m, it) } }
 

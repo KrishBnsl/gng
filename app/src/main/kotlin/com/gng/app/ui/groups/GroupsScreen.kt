@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,8 +110,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import com.gng.app.data.Profile
 import com.gng.app.data.TodayData
 import com.gng.app.data.homeChats
+import com.gng.app.data.asSlot
+import com.gng.app.ui.components.Avatar
 import com.gng.app.ui.components.AvatarInfo
-import com.gng.app.ui.components.AvatarStack
 import com.gng.app.ui.components.Choice
 import com.gng.app.ui.components.EmptyState
 import com.gng.app.ui.components.GngIcon
@@ -403,6 +405,7 @@ fun GroupsScreen(
     if (camera) GngCamera(to = null, fromDock = true, onDismiss = { camera = false }, onSend = { uri, caption, once -> camera = false; onPhoto(uri, caption, once) })
     val askCamera = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) openCamera() else vm.showError("Allow the camera for gng to take photos") }
 
+    val blocked by c.blocks.people.collectAsStateWithLifecycle()
     // Hidden chats are only here once they're unlocked, and then nothing else is.
     val hidden by c.hidden.state.collectAsStateWithLifecycle()
     val inside by c.hidden.unlocked.collectAsStateWithLifecycle()
@@ -421,8 +424,9 @@ fun GroupsScreen(
         updateState = updateState, updateActions = updates.actions(),
         requests = all.orEmpty().filter { it.conversation.isRequestFor(me.id) },
         loaded = vm.loaded,
-        today = today?.takeIf { it.me == me.id }?.without(hidden?.ids.orEmpty()), now = now, onTimetable = onTimetable, onMarkClass = vm::markClass,
+        today = today?.takeIf { it.me == me.id }?.without(hidden?.ids.orEmpty())?.let { t -> t.copy(friends = t.friends.filterNot { f -> blocked.any { it.id == f.id } }) }, now = now, onTimetable = onTimetable, onMarkClass = vm::markClass,
         balances = vm.balances, onToday = { vm.loadBalances() }, onBored = { vm.imBored(it) },
+        onFriend = { id -> vm.openDm(id) { stage.open(it.id) } },
         onTool = { row, tool -> stage.open(row.conversation.id, tool = tool.name) },
         pinned = vm.pinned,
         activeCalls = activeCalls.keys,
@@ -537,6 +541,8 @@ fun GroupsContent(
     /** The Today panel was opened. */
     onToday: () -> Unit = {},
     onBored: (gangId: String) -> Unit = {},
+    /** Message someone who's free. */
+    onFriend: (userId: String) -> Unit = {},
     onTool: (ConversationRow, GroupTab) -> Unit = { _, _ -> },
     pinned: Set<String> = emptySet(),
     /** Conversations with a call going on right now. */
@@ -614,9 +620,10 @@ fun GroupsContent(
         },
         chat = { open -> CompositionLocalProvider(LocalChatColor provides colorOf(stage.cardId)) { chat(open) } },
         dock = {
+            val free = remember(today, now) { today?.freeFriends(java.time.LocalDateTime.ofInstant(now, IST)).orEmpty().map { AvatarInfo(it.id ?: it.name, it.name, it.photoUrl) } }
             val row = rows?.firstOrNull { it.conversation.id == held }
             Dock(
-                panel = if (panel == DockPanel.Card && row == null) DockPanel.Buttons else panel, onPanel = { panel = it }, onCamera = onCamera, onYou = onSettings, stage = stage, onLock = if (inside) hiding.onLock else null,
+                panel = if (panel == DockPanel.Card && row == null) DockPanel.Buttons else panel, onPanel = { panel = it }, free = free, onYou = onSettings, stage = stage, onLock = if (inside) hiding.onLock else null,
             ) { shown ->
                 when (shown) {
                     DockPanel.Today -> {
@@ -625,6 +632,7 @@ fun GroupsContent(
                             rows?.firstOrNull { it.conversation.id == groupId }?.let { panel = DockPanel.Buttons; onTool(it, GroupTab.Plans) }
                         }
                     }
+                    DockPanel.Free -> FreePanel(today, now, onFriend = { panel = DockPanel.Buttons; onFriend(it) }) { panel = DockPanel.Bored }
                     DockPanel.Owed -> PickPanel("Money", null, rows.orEmpty().sortedByDescending { kotlin.math.abs(balances[it.conversation.id] ?: 0L) }, ::colorOf, note = { HubLines.money(balances[it.conversation.id] ?: 0L, null).title }) { panel = DockPanel.Buttons; onTool(it, GroupTab.Money) }
                     DockPanel.Maps -> PickPanel("Whose map?", null, rows.orEmpty().filterNot { it.conversation.isDm }, ::colorOf) { panel = DockPanel.Buttons; onTool(it, GroupTab.Map) }
                     DockPanel.Bored -> PickPanel("Who should know?", "Tells everyone there who isn't in class.", rows.orEmpty().filterNot { it.conversation.isDm }, ::colorOf) { panel = DockPanel.Buttons; onBored(it.conversation.id) }
@@ -650,6 +658,7 @@ fun GroupsContent(
                             { m -> PanelTile(GngIcons.GroupAdd, "Gang", pick(onStart), m) },
                             { m -> PanelTile(GngIcons.Key, "Join by code", pick(onJoin), m) },
                             { m -> PanelTile(GngIcons.QrCodeScanner, "Scan a code", pick(onScan), m) },
+                            { m -> PanelTile(GngIcons.PhotoCamera, "Camera", pick(onCamera), m) },
                         ),
                     )
                     }
@@ -735,7 +744,7 @@ fun GroupsContent(
     }
 }
 
-/** "gng", your next class, and who's free. */
+/** "gng", and your next class. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeTop(today: TodayData?, now: java.time.Instant, inside: Boolean, onSearch: () -> Unit, onNew: () -> Unit, onHold: () -> Unit, hasChats: Boolean) {
@@ -757,19 +766,10 @@ private fun HomeTop(today: TodayData?, now: java.time.Instant, inside: Boolean, 
         if (inside) return@Column
         val at = java.time.LocalDateTime.ofInstant(now, IST)
         val next = today?.current(at)
-        val free = today?.freeNow(at).orEmpty()
-        if (next != null || free.isNotEmpty()) {
-            Row(Modifier.padding(top = 8.dp, end = 6.dp).heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    next?.let { listOfNotNull(it.subject, Today.whenLabel(it, at).replaceFirstChar(Char::lowercase)).joinToString(" ") } ?: "No more classes today",
-                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                if (free.isNotEmpty()) {
-                    AvatarStack(free.map { AvatarInfo(it, it, null) }, max = 2, size = 28.dp, ringColor = tide.bg)
-                    Text("free now", style = MaterialTheme.typography.bodyMedium, color = tide.muted, modifier = Modifier.padding(start = 8.dp))
-                }
-            }
-        }
+        if (next != null) Text(
+            listOf(next.subject, Today.whenLabel(next, at).replaceFirstChar(Char::lowercase)).joinToString(" "),
+            style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp, end = 6.dp),
+        )
     }
 }
 
@@ -812,7 +812,38 @@ private fun SearchTop(query: String, onQuery: (String) -> Unit, filter: ChatFilt
     }
 }
 
-/** The dock grown into your day: the class you're in or going to, plans, who's free. */
+/** The dock grown into who's free right now, and a way to tell them you are too. */
+@Composable
+private fun FreePanel(today: TodayData?, now: java.time.Instant, onFriend: (String) -> Unit, onBored: () -> Unit) {
+    val tide = LocalTide.current
+    val at = java.time.LocalDateTime.ofInstant(now, IST)
+    val free = today?.freeFriends(at).orEmpty()
+    // The last one's class can start while you're looking.
+    PanelTitle(when (free.size) { 0 -> "Nobody's free now"; 1 -> "1 friend is free"; else -> "${free.size} friends are free" }, "Going by the classes they've added.")
+    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+        free.forEach { f ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).clickable(enabled = f.id != null, onClickLabel = "Message ${f.name}") { f.id?.let(onFriend) }.heightIn(min = 60.dp).padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Avatar(f.name, f.photoUrl, size = 44.dp, colorKey = f.id ?: f.name)
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                    Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(Today.nextStart(f.slots.map { it.asSlot() }, at)?.let { "Until ${it.hhmm()}" } ?: "No more classes today", style = MaterialTheme.typography.bodySmall, color = tide.dockMuted)
+                }
+                if (f.id != null) GngIcon(GngIcons.ChatBubble, null, size = 20.dp, tint = tide.dockMuted, modifier = Modifier.padding(end = 8.dp))
+            }
+        }
+    }
+    Surface(onClick = onBored, color = tide.dockInk, contentColor = tide.dock, shape = CircleShape, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        Row(Modifier.heightIn(min = 60.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+            GngIcon(GngIcons.SentimentSatisfied, null, size = 22.dp)
+            Text("I'm bored", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 10.dp))
+        }
+    }
+}
+
+/** The dock grown into your day: the class you're in or going to, and plans. */
 @Composable
 private fun TodayPanel(
     today: TodayData?, now: java.time.Instant, onTimetable: () -> Unit, onMark: (com.gng.app.data.TimetableSlot, String) -> Unit,
@@ -846,24 +877,15 @@ private fun TodayPanel(
         Spacer(Modifier.height(8.dp))
     }
     val plan = today?.nextPlan(now)
-    val free = today?.freeNow(at).orEmpty()
     PanelGrid(
         listOfNotNull(
             { m -> PanelTile(GngIcons.CalendarMonth, "Classes", onTimetable, m, note = today?.todays(at)?.size?.let { if (it == 0) "None today" else "$it today" }) },
             { m -> PanelTile(GngIcons.CheckCircle, "Attendance", onTimetable, m, note = "Skips left") },
             { m -> PanelTile(GngIcons.ReceiptLong, "Money", { onPanel(DockPanel.Owed) }, m, note = HubLines.money(mine, null).title) },
             { m -> PanelTile(GngIcons.Map, "Map", { onPanel(DockPanel.Maps) }, m, note = "Who's where") },
-            { m -> PanelTile(GngIcons.SentimentSatisfied, "I'm bored", { onPanel(DockPanel.Bored) }, m, note = "Tell who's free") },
             plan?.let { p -> { m -> PanelTile(GngIcons.Event, p.title, { onPlan(p.groupId) }, m, note = p.startsInstant.atZone(IST).toLocalTime().hhmm() + (p.place?.let { " at $it" } ?: "")) } },
         ),
     )
-    listOfNotNull(free.takeIf { it.isNotEmpty() }?.let { GngIcons.Groups to "Free now: " + Today.names(it) }).forEach { (icon, text) ->
-        Row(Modifier.padding(start = 18.dp, end = 18.dp, top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            GngIcon(icon, null, size = 20.dp, tint = tide.dockMuted)
-            Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp))
-        }
-    }
-    if (free.isNotEmpty()) Spacer(Modifier.height(8.dp))
 }
 
 /** The dock grown into a short list of chats to pick from. */

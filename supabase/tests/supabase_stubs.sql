@@ -37,7 +37,8 @@ create table vault.decrypted_secrets (name text primary key, decrypted_secret te
 -- pg_net: remembers what would have been sent.
 create schema net;
 create table net.sent (id bigint generated always as identity, url text, body jsonb, headers jsonb);
-create function net.http_post(url text, body jsonb, headers jsonb) returns bigint language sql as $$
+create table net._http_response (id bigint, status_code int, timed_out boolean, error_msg text);
+create function net.http_post(url text, body jsonb, headers jsonb, timeout_milliseconds int default 5000) returns bigint language sql as $$
   insert into net.sent (url, body, headers) values (url, body, headers) returning id;
 $$;
 
