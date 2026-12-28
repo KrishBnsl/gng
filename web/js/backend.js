@@ -25,6 +25,7 @@ const mediaAad = (path) => `gng-media-v1|${path}`;
 const wrapAad = (g, epoch, user) => `gng-epoch-v1|${g}|${epoch}|${user}`;
 const stickerAad = (user, id) => `gng-sticker-v1|${user}|${id}`;
 const stickerKeyAad = (user) => `gng-sticker-key-v1|${user}`;
+const roomAad = (g, epoch) => `gng-room-v1|${g}|${epoch}`;
 const linkAad = (user, id) => `gng-link-v1|${user}|${id}`;
 
 export class Backend extends EventTarget {
@@ -646,6 +647,51 @@ export class Backend extends EventTarget {
       close: () => this.db.removeChannel(channel),
     };
   }
+
+  // --- rooms: the server passes on what it can't read, and keeps nothing (see room.js) --------------------------------------
+
+  /** Who's in the chat's room. [onPeople] gets their ids; [enter] and [exit] are for me. Null once the server says no. */
+  roomPresence(group, onPeople) {
+    const channel = this.db.channel(`room:${group}`, { config: { private: true, presence: { key: this.me } } });
+    let inside = false;
+    channel.on("presence", { event: "sync" }, () => onPeople(Object.keys(channel.presenceState())))
+      .subscribe((status) => { if (status === "SUBSCRIBED" && inside) channel.track({ user_id: this.me }); if (status === "CHANNEL_ERROR") onPeople([]); });
+    return {
+      enter: () => { inside = true; return channel.track({ user_id: this.me }); }, exit: () => { inside = false; return channel.untrack(); },
+      close: () => this.db.removeChannel(channel),
+    };
+  }
+  /** What people in the room tell each other. [onMessage] gets a promise of each message, or of null if it can't be read. */
+  roomChannel(group, onMessage, onBack) {
+    const channel = this.db.channel(`room:${group}:live`, { config: { private: true, broadcast: { self: false } } });
+    const read = async ({ e, c: sealed }) => {
+      const key = Number.isInteger(e) && typeof sealed === "string" && await this.epochKey(group, e);
+      try { return key ? JSON.parse(c.text(await c.open(key, c.unb64(sealed), roomAad(group, e)))) : null; } catch { return null; }
+    };
+    channel.on("broadcast", { event: "room" }, (m) => onMessage(read(m.payload ?? {})));
+    let before = false;
+    const ready = new Promise((ok, no) => channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") { if (before) onBack(); before = true; ok(); } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") no(new Error("Couldn't open the room"));
+    }));
+    return {
+      ready, close: () => this.db.removeChannel(channel),
+      send: async (m) => {
+        const { epoch, key } = await this.sendingKey(group);
+        return channel.send({ type: "broadcast", event: "room", payload: { e: epoch, c: c.b64(await c.seal(key, c.utf8(JSON.stringify(m)), roomAad(group, epoch))) } });
+      },
+    };
+  }
+  /** How far this computer's clock is behind the server's, in ms. The quickest of a few answers is the most exact. */
+  async clockOffset() {
+    let best = { took: Infinity, ms: 0 };
+    for (let i = 0; i < 4; i++) {
+      const from = Date.now(), server = await must(this.db.rpc("server_time")), to = Date.now();
+      if (to - from < best.took) best = { took: to - from, ms: server - (from + to) / 2 };
+    }
+    return best.ms;
+  }
+  /** Chrome slows down timers in tabs you aren't looking at, this connection's own too. */
+  keepAlive() { this.db.realtime?.sendHeartbeat?.(); }
 
   // --- live updates ----------------------------------------------------------------------------------------------
 

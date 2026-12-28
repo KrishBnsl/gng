@@ -5,6 +5,7 @@ import { Calls } from "./calls.js";
 import { browserKeystore } from "./keystore.js";
 import { Chat } from "./chat.js";
 import { Outbox } from "./outbox.js";
+import { Rooms } from "./room-view.js";
 import * as f from "./format.js";
 import * as library from "./library.js";
 import { personCard, profileForm, squadPanel } from "./people.js";
@@ -220,7 +221,7 @@ class App {
     this.tabsKey = `gng:tabs:${isDemo ? "demo" : be.me}`; // the order I dragged channels into, on this computer
     this.tabOrder = JSON.parse(localStorage.getItem(this.tabsKey) ?? "{}");
     this.people = new Map([[profile.id, profile]]);
-    this.outbox = new Outbox(be, { show: (m) => { if (this.chat?.id === m.groupId) this.chat.take(m); }, sent: (m) => this.onSent(m), wrong: (e) => toast(friendly(e)) });
+    this.outbox = new Outbox(be, { show: (m) => { if (this.chat?.id === m.groupId) this.chat.take(m); this.rooms.onMessage(m); }, sent: (m) => this.onSent(m), wrong: (e) => toast(friendly(e)) });
     this.blocked = new Map(); // people I've blocked, by id
     this.pinnedKey = `gng:pinned:${isDemo ? "demo" : be.me}`; // chats kept at the top, on this computer
     this.pinned = new Set(JSON.parse(localStorage.getItem(this.pinnedKey) ?? "[]"));
@@ -233,6 +234,7 @@ class App {
     this.calls = new Calls(be);
     this.libraryId = isDemo ? "demo" : be.me; // whose stickers and GIFs
     this.stopped = new AbortController(); // ends every listener below: linking again starts a new App
+    this.rooms = new Rooms(this);
   }
 
   async start() {
@@ -320,6 +322,7 @@ class App {
       for (const m of await this.be.members(v.id).catch(() => [])) if (!this.people.has(m.user_id)) this.people.set(m.user_id, m.profiles);
     }));
     this.drawChats();
+    if (this.rooms.conv && !convs.some((v) => v.id === this.rooms.conv.id)) this.rooms.leave();
     // The open channel was deleted: back to its gang. Or I'm not in there at all any more.
     if (open && this.chat?.conv === open && !convs.some((v) => v.id === open.id)) {
       if (convs.some((v) => v.id === open.parent_id)) this.open(open.parent_id);
@@ -513,6 +516,7 @@ class App {
     if (!this.hidden.inside) return;
     this.hidden.inside = false;
     if (this.chat && this.hidden.has(this.chat.conv)) this.closeChat();
+    if (this.rooms.conv && this.hidden.has(this.rooms.conv)) this.rooms.leave();
     this.recent.clear();
     this.onLock();
   }
@@ -529,6 +533,7 @@ class App {
     if (!routed) return history.replaceState(null, "", location.pathname + location.search), this.closeChat(true);
     this.chat?.close();
     this.chat = null;
+    this.rooms.tidy();
     this.closePanel();
     root.classList.remove("chatting");
     this.emptyMain();
@@ -612,6 +617,7 @@ class App {
       this.last.set(m.groupId, m);
       const v = this.convs.find((x) => x.id === m.groupId);
       if (this.chat?.id === m.groupId) this.chat.onMessage(m);
+      this.rooms.onMessage(m);
       if (!v) return this.refreshSoon();
       const seen = this.chat?.id === m.groupId && !document.hidden && this.chat.atBottom();
       if (m.userId !== this.be.me && !seen) { v.unread_count++; if (row.mentions?.includes(this.be.me)) v.unread_mentions++; }
@@ -687,6 +693,7 @@ class App {
   }
   stop() {
     this.calls.stop();
+    this.rooms.stop();
     this.closeCallScreen?.();
     this.sharing?.pause();
     this.closePanel();
