@@ -29,6 +29,7 @@ About 15 minutes, all free.
    Then `0020_hidden_and_spots.sql` (hidden chats on all your devices, and sharing your spot with one person).
    Then `0021_web_logins.sql` (logging in to a browser by QR code, see §3c) and
    `0022_remove_and_block.sql` (removing someone from a gang, and blocking).
+   Then `0023_chat_consistency.sql` (one call when two people start one at once, and expired browser links are cleared every minute).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,

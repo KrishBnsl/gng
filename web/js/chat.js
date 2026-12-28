@@ -24,6 +24,8 @@ export class Chat {
     this.id = conversation.id;
     this.born = ++born;
     this.bornAt = performance.now();
+    this.outbox = app.outgoing.get(this.id) ?? { messages: new Map() };
+    app.outgoing.set(this.id, this.outbox);
     this.messages = [];
     this.reactions = new Map();
     this.votes = new Map();
@@ -38,6 +40,7 @@ export class Chat {
     const recent = app.recent.get(this.id);
     if (recent) Object.assign(this, recent);
     else if (before) { this.members = before.members; this.canMake = before.canMake; this.canSend = conversation.message_permission !== "admins" || this.isAdmin; }
+    this.merge([...this.outbox.messages.values()]); // what didn't go out is still here
     this.build(before);
     if (recent || before) this.renderComposer();
     if (recent) { this.render(); this.renderBar(); } else this.el.classList.add("fresh");
@@ -232,17 +235,31 @@ export class Chat {
     if (this.closed) return;
     const known = this.messages.filter((m) => m.id > 0);
     // Away for more than a page: start over rather than show a hole.
-    if (known.length && page.length && page[0].id > known.at(-1).id) this.messages = this.messages.filter((m) => m.id < 0);
-    if (page.length < 60 && !known.length) this.reachedStart = true;
+    if (known.length && page.length && page[0].id > known.at(-1).id) {
+      this.messages = this.messages.filter((m) => m.id < 0);
+      this.reachedStart = false;
+    }
+    if (page.length < 60) this.reachedStart = true;
     this.merge(page);
-    await this.refreshSmall(this.oldest());
+    if (this.messages.every((m) => m.id < 0 || this.hidden.has(m.id)) && !this.reachedStart) await this.loadOlder();
+    else await this.refreshSmall(this.oldest());
     this.receipts = new Map((await this.be.readStates(this.id)).map((r) => [r.user_id, r]));
     this.render();
     this.markSeen();
   }
   async refreshSmall(since) {
     if (since == null) return;
-    const take = async (load, map) => { for (const [id, v] of await load) map.set(id, v); };
+    const take = async (load, map) => {
+      const known = new Map(map);
+      for (const [id, values] of await load) {
+        if (map.get(id) !== known.get(id)) continue;
+        if (map === this.votes && this.voting) {
+          const local = map.get(id)?.get(this.be.me);
+          if (local) values.set(this.be.me, local); else values.delete(this.be.me);
+        }
+        map.set(id, values);
+      }
+    };
     await take(this.be.reactions(this.id, since), this.reactions);
     await take(this.be.votes(this.id, since), this.votes).catch((e) => console.warn("polls:", e.message));
     this.clearOpened();
@@ -255,7 +272,10 @@ export class Chat {
 
   merge(list) {
     const byKey = new Map(this.messages.map((m) => [m.clientId ?? m.id, m]));
-    for (const m of list) if (!this.hidden.has(m.id)) byKey.set(m.clientId ?? m.id, m);
+    for (const m of list) {
+      if (m.id > 0) this.outbox.messages.delete(m.clientId);
+      byKey.set(m.clientId ?? m.id, m);
+    }
     // Sent ones in the server's order, then the ones still on their way.
     this.messages = [...byKey.values()].sort((a, b) => (a.id < 0) - (b.id < 0) || (a.id < 0 ? a.at - b.at : a.id - b.id));
   }
@@ -264,10 +284,14 @@ export class Chat {
     if (this.reachedStart || this.oldest() == null) return Promise.resolve(false);
     this.loadingOlder ??= (async () => {
       try {
-        const page = await this.be.messages(this.id, { before: this.oldest() });
-        if (page.length < 60) this.reachedStart = true;
-        this.merge(page);
-        if (page.length) await this.refreshSmall(page[0].id);
+        let page;
+        do {
+          page = await this.be.messages(this.id, { before: this.oldest() });
+          if (this.closed) return false;
+          if (page.length < 60) this.reachedStart = true;
+          this.merge(page);
+        } while (!this.reachedStart && page.every((m) => this.hidden.has(m.id)));
+        await this.refreshSmall(this.oldest());
         const from = this.scroller.scrollHeight - this.scroller.scrollTop;
         this.render();
         this.scroller.scrollTop = this.scroller.scrollHeight - from;
@@ -448,7 +472,7 @@ export class Chat {
         last && h("span.when", f.time(m.at), p.edited && " · Edited", status && " · " + status),
         !last && status && h("span.when", status),
         m.state === "failed" && h("span.failed", h("button.text", { type: "button", onclick: () => this.deliver(m) }, "Try again"),
-          h("button.text", { type: "button", onclick: () => { this.messages = this.messages.filter((x) => x !== m); this.render(); } }, "Delete"))));
+          h("button.text", { type: "button", onclick: () => { this.outbox.messages.delete(m.clientId); this.messages = this.messages.filter((x) => x !== m); this.render(); } }, "Delete"))));
   }
 
   richText(p) {
@@ -807,7 +831,7 @@ export class Chat {
     if (e.key === "Enter" && !e.shiftKey && matchMedia("(hover: hover)").matches) { e.preventDefault(); if (this.input.value.trim()) this.submit(); }
     if (e.key === "Escape") this.clearContext();
     if (e.key === "ArrowUp" && !this.input.value) {
-      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && m.payload.t === "text" && !m.payload.poll && !m.payload.gif && !m.payload.once);
+      const last = this.messages.findLast((m) => m.userId === this.be.me && m.id > 0 && !this.hidden.has(m.id) && m.payload.t === "text" && !m.payload.poll && !m.payload.gif && !m.payload.once);
       if (last && Date.now() - last.at < EDIT_MS) { e.preventDefault(); this.setEdit(last); }
     }
   }
@@ -858,20 +882,29 @@ export class Chat {
     this.input.focus();
   }
 
-  submit() {
+  async submit() {
     const text = this.input.value.trim();
     const editing = this.edit;
     const tags = this.tagged(text);
-    this.input.value = "";
-    if (editing) {
-      this.clearContext();
-      if (text === editing.payload.text) return;
-      attempt(async () => { const m = await this.be.edit(editing, text, tags.mentions ?? []); this.merge([m]); this.render(); });
-    } else {
-      this.post({ t: "text", text, ...tags });
-    }
-    this.resize();
     this.closeMentions();
+    if (editing) {
+      if (this.savingEdit) return;
+      if (text === editing.payload.text) return this.clearContext();
+      this.savingEdit = true;
+      const saved = await attempt(() => this.be.edit(editing, text, tags.mentions ?? []));
+      this.savingEdit = false;
+      if (!saved || this.closed) return;
+      if (this.edit === editing) {
+        if (this.input.value.trim() === text) this.clearContext();
+        else this.edit = saved;
+      }
+      this.merge([saved]);
+      this.render();
+      return;
+    }
+    this.input.value = "";
+    this.post({ t: "text", text, ...tags });
+    this.resize();
   }
   /** Takes the reply that's being written, if any. */
   withReply(payload) {
@@ -882,27 +915,32 @@ export class Chat {
   }
   post(payload) {
     const m = this.be.draft(this.id, this.withReply(payload));
-    this.merge([m]);
-    this.render();
+    const sending = this.deliver(m);
     this.toBottom();
-    return this.deliver(m);
+    return sending;
   }
   /** Sends in order, even when written quickly. */
   deliver(m) {
-    const show = (change) => { const now = { ...m, ...change }; this.messages = this.messages.filter((x) => x.clientId !== m.clientId); this.merge([now]); if (!this.closed) this.render(); };
-    show({ state: "sending" });
-    this.sending = (this.sending ?? Promise.resolve()).then(async () => {
+    const show = (now) => {
+      if (now.id < 0) this.outbox.messages.set(now.clientId, now);
+      else this.outbox.messages.delete(now.clientId);
+      const chat = this.app.chat;
+      if (chat?.id === this.id) { chat.merge([now]); chat.render(); }
+    };
+    show({ ...m, state: "sending" });
+    this.outbox.sending = (this.outbox.sending ?? Promise.resolve()).then(async () => {
       try {
         const sent = await this.be.send(m);
         show(sent);
         this.app.onSent(sent);
       } catch (e) {
+        if (!this.outbox.messages.has(m.clientId)) return;
         console.error(e);
-        show({ state: "failed" });
+        show({ ...m, state: "failed" });
         toast(friendly(e));
       }
     });
-    return this.sending;
+    return this.outbox.sending;
   }
 
   async sendFiles(files) {

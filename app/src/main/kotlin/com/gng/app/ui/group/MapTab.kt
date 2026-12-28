@@ -6,8 +6,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Switch
 import androidx.compose.ui.semantics.Role
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloatAsState
@@ -107,10 +110,7 @@ fun MapTab(ctx: GroupContext, sharesGang: Boolean, onOpenSquad: () -> Unit, onMe
         onMyLocation = { context.container.checkIn.currentLatLng() },
         onOpenSquad = onOpenSquad,
         onMessage = onMessage,
-        onDirections = { pin, name ->
-            val uri = Uri.parse("geo:${pin.point.lat},${pin.point.lng}?q=${pin.point.lat},${pin.point.lng}(${Uri.encode(name)})")
-            context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-        },
+        onDirections = { pin, name -> context.openMap(pin.point.lat, pin.point.lng, name) },
     )
     }
 }
@@ -155,6 +155,17 @@ private fun SpotSwitch(ctx: GroupContext, sharesGang: Boolean, onChanged: () -> 
             )
         }
         Switch(on || already, null, enabled = !already && !busy)
+    }
+}
+
+internal fun Context.openMap(lat: Double?, lng: Double?, name: String) {
+    if (lat == null || lng == null) return
+    val point = "$lat,$lng"
+    val uri = Uri.parse("geo:$point?q=$point(${Uri.encode(name)})")
+    try {
+        startActivity(Intent(Intent.ACTION_VIEW, uri))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(this, "No maps app is installed", Toast.LENGTH_SHORT).show()
     }
 }
 

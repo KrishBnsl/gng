@@ -226,6 +226,7 @@ class App {
     this.hidden = new Hidden(isDemo ? "demo" : be.me);
     this.colours = new Map();
     this.last = new Map(); // conversation -> its newest message, decrypted
+    this.outgoing = new Map(); // pending sends by chat, until the app is closed
     this.chat = null;
     this.panel = null;
     this.calls = new Calls(be);
@@ -243,7 +244,10 @@ class App {
     this.filters = h("div.filters", { role: "group", ariaLabel: "Show" });
     this.offline = h("div.offline", { role: "status", hidden: true }, icon("wifi_off"), "Reconnecting…");
     this.main = h("div.main");
-    this.side = h("aside.panel", { hidden: true });
+    // On a phone the panel covers everything, so the keyboard stays in it.
+    this.panelOverlay = matchMedia("(max-width: 760px)");
+    this.panelOverlay.addEventListener("change", () => this.updatePanelMode(), { signal: this.stopped.signal });
+    this.side = h("aside.panel", { hidden: true, onkeydown: (e) => { if (e.key === "Escape" && this.main.inert) this.closePanel(); } });
     this.meButton = h("button.my-button", { type: "button", title: "Settings", onclick: () => this.openSettings() });
     this.drawMe();
     root.className = "app";
@@ -301,7 +305,7 @@ class App {
 
   // --- the chat list ---------------------------------------------------------------------------------------------
 
-  async refreshChats() {
+  async refreshChats(refreshPreviews = false) {
     const [convs, people, blocks] = await Promise.all([this.be.conversations(), this.be.people(), this.be.blocks()]);
     people.forEach((p) => this.people.set(p.id, p));
     this.blocked = new Map(blocks.map((p) => [p.id, p]));
@@ -322,8 +326,11 @@ class App {
         if (open.kind !== "dm" && await this.be.removal(open.parent_id ?? open.id).catch(() => null)) toast(`You were removed from ${gang}`);
       }
     }
-    const stale = convs.filter((v) => v.last_message_id && this.last.get(v.id)?.id !== v.last_message_id).map((v) => v.last_message_id);
-    for (const m of await this.be.messagesById(stale).catch(() => [])) this.last.set(m.groupId, m);
+    const previews = new Map(this.last);
+    const stale = convs.filter((v) => v.last_message_id && (refreshPreviews || previews.get(v.id)?.id !== v.last_message_id)).map((v) => v.last_message_id);
+    for (const m of await this.be.messagesById(stale).catch(() => [])) {
+      if (this.last.get(m.groupId) === previews.get(m.groupId)) this.last.set(m.groupId, m); // unless something newer came in meanwhile
+    }
     this.drawChats();
   }
   refreshSoon() { clearTimeout(this.soon); this.soon = setTimeout(() => this.refreshChats().catch((e) => console.warn(e.message)), 400); }
@@ -339,6 +346,7 @@ class App {
 
   drawChats() {
     if (this.searching) return;
+    const focused = document.activeElement?.closest(".chat-list a")?.hash;
     // The open card pops out once. If it's redrawn meanwhile it carries on from there, and later messages don't repeat it.
     if (this.popped !== this.chat?.gangId) { this.popped = this.chat?.gangId; this.poppedAt = performance.now(); this.folded = false; }
     // A gang's row stands for its channels too: whatever is newest in any of them, and everything unread.
@@ -379,6 +387,8 @@ class App {
       ...(this.convs.length ? [] : [{ key: "empty", sig: "", build: () => h("div.empty", h("p", "No chats yet. Start a gang, or join one with a code from a friend."),
         h("button.primary", { type: "button", onclick: () => this.newGang() }, "Start a gang"), h("button.tonal", { type: "button", onclick: () => this.joinSheet() }, "Join with a code")) }])]);
     this.turn?.play();
+    // Rebuilt or moved while the keyboard was on it.
+    if (focused && document.activeElement?.hash !== focused) [...this.chatList.querySelectorAll("a")].find((a) => a.hash === focused)?.focus({ preventScroll: true });
     for (const v of [...requests, ...chats]) this.chatList.kept.get(v.id).el.querySelector(".chat-row").title = rail ? this.convName(v) : "";
     const unread = this.convs.filter((v) => !this.isMuted(v) && !this.concealed(v)).reduce((n, v) => n + v.unread_count, 0);
     document.title = (unread ? `(${unread}) ` : "") + "gng";
@@ -659,7 +669,7 @@ class App {
     this.loadToday();
     try {
       if (!await this.be.stillLinked()) return this.relink();
-      await Promise.all([this.refreshChats(), this.chat?.refresh(), this.chat?.refreshAccess()]);
+      await Promise.all([this.refreshChats(true), this.chat?.refresh(), this.chat?.refreshAccess()]);
       if (!this.isDemo) await this.be.shareHistory();
     } catch (e) {
       console.warn(e.message);
@@ -740,20 +750,42 @@ class App {
 
   togglePanel(which, keepOpen) {
     if (!this.chat || (this.panel === which && !keepOpen)) return this.closePanel();
+    if (!this.panel) this.panelTrigger = document.activeElement;
     // What was there stays until the new is loaded, rather than blinking.
     const old = this.panel && this.panel !== "map" && which !== "map" ? [...this.panelBody.childNodes] : [];
     this.map?.close();
     this.map = null;
     this.panel = which;
     this.side.hidden = false;
+    const title = { plans: "Plans and exams", squad: "Squad", notes: "Notes and exams", classes: "Classes", map: "Campus map" }[which];
+    const at = this.side.contains(document.activeElement) && document.activeElement.closest(".panel-tabs") ? which : null;
+    this.side.ariaLabel = title;
     root.classList.add("with-panel");
     root.classList.toggle("with-map", which === "map");
     const tabs = h("div.segments.panel-tabs", { role: "group", ariaLabel: "Show" }, [["plans", "Plans"], ["squad", "Squad"], ["notes", "Notes"], ["classes", "Classes"], ["map", "Map"]].map(([id, label]) => h("button", { type: "button", ariaPressed: String(id === which), onclick: () => this.togglePanel(id, true) }, label)));
-    this.side.replaceChildren(h("header", h("h2", { plans: "Plans and exams", squad: "Squad", notes: "Notes and exams", classes: "Classes", map: "Campus map" }[which]), iconButton("close", "Close", () => this.closePanel())),
+    this.side.replaceChildren(h("header", h("h2", title), this.panelClose = iconButton("close", "Close", () => this.closePanel())),
       tabs, this.panelBody = h("div.panel-body", old.length ? old : h("p.note", "Loading…")));
+    if (at) tabs.querySelector("[aria-pressed=true]").focus(); // redrawn while the keyboard was on it
+    this.updatePanelMode();
     this.refreshPanel();
   }
-  closePanel() { this.map?.close(); this.map = this.panel = null; this.side.hidden = true; root.classList.remove("with-panel", "with-map"); }
+  updatePanelMode() {
+    const overlay = !this.side.hidden && this.panelOverlay.matches;
+    this.main.inert = overlay;
+    this.side.role = overlay ? "dialog" : null;
+    this.side.ariaModal = overlay ? "true" : null;
+    if (overlay && !this.side.contains(document.activeElement)) this.panelClose.focus();
+  }
+  closePanel() {
+    const restoreFocus = this.main.inert || this.side.contains(document.activeElement), from = this.panelTrigger;
+    this.map?.close();
+    this.map = this.panel = this.panelTrigger = null;
+    this.side.hidden = true;
+    root.classList.remove("with-panel", "with-map");
+    this.updatePanelMode();
+    // What opened it may be gone, or in the tools that closed behind it.
+    if (restoreFocus && this.chat) (from?.isConnected && from !== document.body && !from.closest(".hub") ? from : this.chat.moreButton).focus({ preventScroll: true });
+  }
   async loadMap() {
     const map = await import("./map.js");
     this.sharing ??= new map.Sharing(this.be);

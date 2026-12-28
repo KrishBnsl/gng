@@ -80,8 +80,6 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     /** A message request someone sent me: I can read it, and accept or decline. */
     var incomingRequest by mutableStateOf(ctx.group.isRequestFor(myId))
         private set
-    /** A request I sent that they haven't accepted yet. */
-    val outgoingRequest = ctx.group.isRequest && ctx.group.requestedBy == myId
     /** Who's typing right now (user ids), each forgotten a few seconds after their last ping. */
     var typing by mutableStateOf<List<String>>(emptyList())
         private set
@@ -756,12 +754,15 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
     // --- message requests -----------------------------------------------------------
 
+    fun updateIncomingRequest(waiting: Boolean) {
+        if (incomingRequest == waiting) return
+        incomingRequest = waiting
+        if (!waiting) markSeen()
+    }
+
     fun acceptRequest() = viewModelScope.launch {
         runCatching { c.chat.respondToRequest(groupId, accept = true) }
-            .onSuccess {
-                incomingRequest = false
-                markSeen()
-            }
+            .onSuccess { updateIncomingRequest(false) }
             .onFailure { error = it.friendly() }
     }
 

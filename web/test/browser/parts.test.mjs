@@ -25,8 +25,8 @@ inBrowser("menus and dialogs work from the keyboard", async (p) => {
     globalThis.did = [];
     const b = h("button", { id: "anchor", type: "button" }, "x");
     document.body.append(b);
-    globalThis.show = () => { b.focus(); menu(b, [["edit", "One", () => did.push("one")], false, ["delete", "Two", () => did.push("two"), true]]); };
     globalThis.ask = () => confirmSheet("Sure?", "Really", "Yes", () => did.push("yes"));
+    globalThis.show = () => { b.focus(); menu(b, [["edit", "One", ask], false, ["delete", "Two", () => did.push("two"), true]]); };
     show();
   });
   const focused = () => p.run(() => document.activeElement.textContent);
@@ -40,7 +40,9 @@ inBrowser("menus and dialogs work from the keyboard", async (p) => {
   await p.key("Escape");
   await p.gone(".menu");
   assert.equal(await p.run(() => document.activeElement.id), "anchor", "focus goes back");
-  await p.run(() => ask()); await p.key("Escape"); await p.gone(".sheet");
+  await p.run(() => show()); await p.key("Enter"); await p.see(".sheet", "Sure?");
+  await p.key("Escape"); await p.gone(".sheet");
+  assert.equal(await p.run(() => document.activeElement.id), "anchor", "focus goes back when a menu action's dialog closes");
   await p.run(() => ask()); await p.click(".sheet .text", "Cancel"); await p.gone(".sheet");
   await p.run(() => ask()); await p.click(".sheet .danger", "Yes"); await p.gone(".sheet");
   assert.deepEqual(await p.run(() => did), ["two", "yes"]);
@@ -131,13 +133,14 @@ inBrowser("the invite page: the code, the app link, and the way into the web app
 });
 
 const wide = (p) => p.run(() => [document.documentElement.scrollWidth, innerWidth]);
-for (const width of [340, 400, 700, 1000]) {
+for (const width of [320, 340, 400, 700, 1000]) {
   inBrowser(`nothing sticks out at ${width} px`, async (p) => {
     await p.size(width, 800);
     const fits = async (where) => {
       const [content, screen] = await wide(p);
       assert.ok(content <= screen, `${where}: ${content} > ${screen}`);
-      const cut = await p.run(() => [...document.querySelectorAll("button, input, textarea, .bubble, h1, h2")].filter((e) => e.checkVisibility({ opacityProperty: true }) && !e.closest(".mentions")).filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.left < -1 || b.right > innerWidth + 1); }).map((e) => `${e.className} ${e.ariaLabel}: ${e.textContent.slice(0, 30)}`));
+      const cut = await p.run(() => [...document.querySelectorAll("button, input, textarea, .bubble, h1, h2")].filter((e) => e.checkVisibility({ opacityProperty: true }) && !e.closest(".mentions, .channels")) // the channels scroll sideways
+        .filter((e) => { const b = e.getBoundingClientRect(); return b.width && (b.left < -1 || b.right > innerWidth + 1); }).map((e) => `${e.className} ${e.ariaLabel}: ${e.textContent.slice(0, 30)}`));
       assert.deepEqual(cut, [], where);
     };
     await p.go();
@@ -151,7 +154,9 @@ for (const width of [340, 400, 700, 1000]) {
     await p.write("https://example.com/" + "long".repeat(60));
     await p.see(".bubble.mine");
     await fits("chat");
-    await p.click("[aria-label='Search this chat']"); await fits("search"); await p.key("Escape");
+    await p.run(() => $t("[aria-label='Search this chat']").focus()); await p.key("Enter"); await fits("search");
+    assert.equal(await p.run(() => { const input = document.activeElement; return input.id === "chat-search" && getComputedStyle(input).outlineStyle === "solid"; }), true, "the search box shows it has the keyboard");
+    await p.key("Escape");
     await p.tool("Plans and exams"); await p.see(".panel"); await fits("plans");
     await p.click(".kinds button", "Lunch"); await fits("new plan"); await p.click(".sheet [aria-label=Close]");
     await p.click(".panel .tonal", "What I ate"); await fits("lunch"); await p.click(".sheet [aria-label=Close]");
@@ -174,8 +179,10 @@ inBrowser("on a phone: big enough to tap, a long press opens the menu, Enter is 
   assert.deepEqual(small, []);
   assert.equal(await p.run(() => getComputedStyle(document.querySelector("textarea")).fontSize), "16px", "smaller makes iPhones zoom in");
   await p.gone(".tools");
+  await p.size(320, 640, true);
   await p.run(() => $t(".bubble").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 300 })));
   await p.see(".menu", "Reply");
+  assert.equal(await p.run(() => $t(".menu").getBoundingClientRect().right <= innerWidth), true);
   await p.key("Escape");
   await p.run(() => document.querySelector("textarea").focus());
   await p.type("line"); await p.key("Enter");

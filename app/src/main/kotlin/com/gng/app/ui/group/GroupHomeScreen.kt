@@ -1,6 +1,7 @@
 package com.gng.app.ui.group
 
 import com.gng.app.data.balances
+import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -50,7 +51,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -312,6 +315,10 @@ enum class GroupTab(val label: String, val icon: Int, val iconSelected: Int) {
     Photos("Photos", GngIcons.PhotoLibrary, GngIcons.PhotoLibrary),
 }
 
+/** Large text on a small screen: controls that sit side by side need room to wrap. */
+@Composable
+internal fun compactGroupControls() = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 240
+
 /** A gang or DM. [groupId] can also be one of a gang's channels (from a notification): then it opens on that. */
 @Composable
 fun GroupHomeScreen(
@@ -421,7 +428,7 @@ private fun GangScreen(
     // Deleted by an admin: back to the main chat.
     LaunchedEffect(channelId, vm.channels, vm.channelsLoaded) { if (channelId != null && channel == null && vm.channelsLoaded) channelId = null }
     var safetyCode by remember { mutableStateOf<String?>(null) }
-    var pendingCall by remember { mutableStateOf<Boolean?>(null) }
+    var pendingCall by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ctx = vm.ctx
@@ -433,10 +440,12 @@ private fun GangScreen(
         vm.call(video, channel?.takeIf { !it.announcements })
         context.startActivity(CallActivity.intent(context, "", CallActivity.ACTION_SHOW))
     }
-    val askCallPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+    val askCallPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val video = pendingCall ?: return@rememberLauncherForActivityResult
         pendingCall = null
-        if (granted[android.Manifest.permission.RECORD_AUDIO] == true) startCall(video)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startCall(video)
+        }
     }
     fun requestCall(video: Boolean) {
         val missing = callPermissions(video).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }

@@ -108,7 +108,11 @@ export class Backend extends EventTarget {
     }
     // A plain insert, so if a phone published its key a moment ago this fails instead of replacing it.
     const { error } = await this.db.from("user_keys").insert({ public_key: mine.publicKey, key_id: mine.keyId });
-    if (error) return this.unlock();
+    if (error) {
+      const published = error.code === "23505" ? await this.keyOf(this.me) : null;
+      if (!published) throw new Error(error.message || "Something went wrong");
+      if (published.key_id !== mine.keyId) return false;
+    }
     this.identity = mine;
     return true;
   }
@@ -353,14 +357,13 @@ export class Backend extends EventTarget {
   openReaction(row) { return this.openSmall(row, reactAad); }
   async openVote(row) { return decodeVote((await this.openSmall(row, voteAad)) ?? ""); }
 
-  /** Map of messageId -> Map of userId -> value. */
+  /** Map of messageId -> Map of userId -> value, including emptied buckets. */
   async collect(table, group, since, open) {
     const out = new Map();
     for (const row of await must(this.db.from(table).select("*").eq("group_id", group).gte("message_id", since))) {
       const value = await open(row);
-      if (value == null || value.length === 0) continue;
       if (!out.has(row.message_id)) out.set(row.message_id, new Map());
-      out.get(row.message_id).set(row.user_id, value);
+      if (value?.length) out.get(row.message_id).set(row.user_id, value);
     }
     return out;
   }

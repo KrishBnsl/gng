@@ -253,8 +253,11 @@ fun ChatScreen(
     val c = LocalContext.current.container
     val vm = gngViewModel(key = "chat-${ctx.group.id}") { ChatViewModel(it, ctx) }
     val context = LocalContext.current
+    val incomingRequest = ctx.group.isRequestFor(ctx.me.id)
     MessageEffect(vm.error, vm::dismissError)
     val stepOut = c.hidden::stepOut
+    // Accepted here, by them, or on another device.
+    LaunchedEffect(incomingRequest) { vm.updateIncomingRequest(incomingRequest) }
     LaunchedEffect(searching) { if (searching) vm.openSearch() else vm.closeSearch() }
 
     // Read receipts follow whether you can actually see the chat.
@@ -325,7 +328,7 @@ fun ChatScreen(
         ctx = ctx,
         state = ChatUiState(
             vm.messages, vm.reactions, vm.loaded, vm.reachedStart, vm.replyTo,
-            incomingRequest = vm.incomingRequest, outgoingRequest = vm.outgoingRequest,
+            incomingRequest = vm.incomingRequest, outgoingRequest = ctx.group.isRequest && ctx.group.requestedBy == ctx.me.id,
             editing = vm.editing,
             typing = vm.typing,
             blocked = ctx.other?.let { o -> blocked.any { it.id == o.id } } == true,
