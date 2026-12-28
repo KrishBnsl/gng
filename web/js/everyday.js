@@ -6,6 +6,12 @@ const first = (chat, id, me) => (id === me ? "You" : chat.name(id).split(" ")[0]
 
 // --- I'm bored ---
 
+/** Tells whoever isn't in class. */
+export async function tellBored(app, gang) {
+  const { asked, free_until } = await app.be.imBored(gang), till = f.time(new Date(free_until));
+  toast(asked === 0 ? `Everyone's in class right now. They'll see it here until ${till}.` : asked === 1 ? "Told the 1 person who's free." : `Told ${asked} people who are free.`);
+}
+
 /** Nothing on a server that doesn't know about it yet. */
 export async function boredCard(app, chat) {
   const list = await app.be.boredNow(chat.gangId).catch(() => null);
@@ -13,11 +19,7 @@ export async function boredCard(app, chat) {
   const me = app.be.me, mine = list.find((b) => b.user_id === me), until = (b) => "Free until " + f.time(new Date(b.free_until));
   return [h("article.plan-card", h("div", icon("sentiment_satisfied"), h("span", h("strong", mine ? "The gang knows you're bored" : "Nothing to do?"), h("small", mine ? until(mine) : "Tells everyone who isn't in class")),
     mine ? h("button.tonal", { type: "button", onclick: () => attempt(async () => { await app.be.stopBored(chat.gangId); app.refreshPanel(); }) }, "Not any more")
-      : busyButton("button.tonal", "I'm bored", async () => {
-        const { asked, free_until } = await app.be.imBored(chat.gangId), till = f.time(new Date(free_until));
-        toast(asked === 0 ? `Everyone's in class right now. They'll see it here until ${till}.` : asked === 1 ? "Told the 1 person who's free." : `Told ${asked} people who are free.`);
-        app.refreshPanel();
-      })),
+      : busyButton("button.tonal", "I'm bored", async () => { await tellBored(app, chat.gangId); app.refreshPanel(); })),
   list.filter((b) => b.user_id !== me && chat.member(b.user_id)).map((b) => h("button.person", { type: "button", title: "Message", onclick: () => app.message(chat.member(b.user_id).profiles) }, avatar(chat.name(b.user_id), chat.member(b.user_id).profiles.avatar_url, b.user_id), h("span", h("strong", `${first(chat, b.user_id)} is bored`), h("small", until(b))))))];
 }
 
@@ -32,18 +34,20 @@ export async function expensesCard(app, chat) {
 }
 
 export async function expensesSheet(app, chat) {
-  const body = h("div.stacked"), me = app.be.me, who = (id) => first(chat, id, me);
+  const body = h("div.stacked"), me = app.be.me, gone = new Map(), who = (id) => (gone.has(id) ? gone.get(id).split(" ")[0] : first(chat, id, me));
   const changed = async () => { await draw(); app.refreshPanel(); };
   const draw = async () => {
-    const list = await app.be.expenses(chat.gangId), owed = f.settle(f.balances(list));
+    const [list, past] = await Promise.all([app.be.expenses(chat.gangId), app.be.pastExpensePeople(chat.gangId)]), owed = f.settle(f.balances(list));
+    gone.clear(); past.forEach((p) => gone.set(p.id, p.display_name));
+    const left = (t) => [t.from, t.to].filter((id) => gone.has(id));
     const line = (t) => (t.from === me ? `You owe ${who(t.to)} ${f.rupees(t.amount)}` : t.to === me ? `${who(t.from)} owes you ${f.rupees(t.amount)}` : `${who(t.from)} owes ${who(t.to)} ${f.rupees(t.amount)}`);
-    const paid = (t) => confirmSheet(t.from === me ? `You paid ${who(t.to)} ${f.rupees(t.amount)}?` : `${who(t.from)} paid you ${f.rupees(t.amount)}?`, "gng doesn't move any money. This only marks it as settled, and tells the gang.", "Mark as paid",
+    const paid = (t) => confirmSheet(t.from === me ? `You paid ${who(t.to)} ${f.rupees(t.amount)}?` : t.to === me ? `${who(t.from)} paid you ${f.rupees(t.amount)}?` : `${who(t.from)} paid ${who(t.to)} ${f.rupees(t.amount)}?`, "gng doesn't move any money. This only marks it as settled, and tells the gang.", "Mark as paid",
       () => attempt(async () => { await app.be.addExpense(chat.gangId, { title: "Settled up", amount: t.amount, paidBy: t.from, shares: { [t.to]: t.amount }, payment: true }); await changed(); }));
     body.replaceChildren(...[
       h("div.actions.start", h("button.primary", { type: "button", onclick: () => addExpense(app, chat, changed) }, "Add an expense")),
       h("h4", "Settle up"),
       !owed.length && h("p.note", list.length ? "Everyone's square." : "Add the first one: who paid, and who it was for."),
-      ...owed.sort((a, b) => [b.from, b.to].includes(me) - [a.from, a.to].includes(me)).map((t) => h("div.owes", h("span", line(t)), [t.from, t.to].includes(me) && h("button.tonal", { type: "button", onclick: () => paid(t) }, "Paid"))),
+      ...owed.sort((a, b) => [b.from, b.to].includes(me) - [a.from, a.to].includes(me)).map((t) => h("div.owes", h("span", line(t), left(t).length > 0 && h("small", left(t).map(who).join(" and ") + " left")), ([t.from, t.to].includes(me) || left(t).length === 2) && h("button.tonal", { type: "button", onclick: () => paid(t) }, "Paid"))),
       list.length > 0 && h("h4", "Everything so far"),
       ...list.map((e) => {
         const part = e.expense_shares.find((s) => s.user_id === me)?.amount, to = e.expense_shares[0]?.user_id;

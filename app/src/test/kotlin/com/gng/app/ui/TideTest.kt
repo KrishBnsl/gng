@@ -1,6 +1,11 @@
 package com.gng.app.ui
 
+import com.gng.app.data.ChatMessage
 import com.gng.app.data.Conversation
+import com.gng.app.data.MediaRef
+import com.gng.app.data.Payload
+import com.gng.app.ui.chat.photoRefs
+import java.time.Instant
 import com.gng.app.data.LocalRead
 import com.gng.app.data.withLocalReads
 import com.gng.app.ui.chat.emojiOnlyCount
@@ -15,6 +20,13 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class TideTest {
+    @Test fun `you swipe through photos, not videos, stickers or what can be seen once`() {
+        fun m(id: Long, p: Payload) = ChatMessage(id, "c$id", "g", "u", "text", Instant.EPOCH, p)
+        fun ref(name: String) = MediaRef(name, "k", "s", "image/png")
+        val all = listOf(m(1, Payload("image", media = ref("a"))), m(2, Payload("text", text = "hi")), m(3, Payload("sticker", media = ref("s"))), m(4, Payload("file", media = ref("v"))), m(5, Payload("image", media = ref("b"))))
+        assertEquals(listOf("a", "b"), all.photoRefs().map { it.path })
+    }
+
     @Test fun `messages of nothing but emoji are counted`() {
         assertEquals(1, emojiOnlyCount("😭"))
         assertEquals(3, emojiOnlyCount("😂 😂😂"))

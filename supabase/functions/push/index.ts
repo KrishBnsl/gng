@@ -179,7 +179,7 @@ Deno.serve(async (req) => {
       only = (coming ?? []).map((c) => c.user_id as string);
     }
     const [names, recipients] = await Promise.all([names_(groupId, null), recipients_(groupId, null)]);
-    await send(token, recipients, {
+    const { tried, failed } = await send(token, recipients, {
       type: "reminder",
       reminder: String(r.kind),
       ref_id: String(r.ref_id),
@@ -191,6 +191,8 @@ Deno.serve(async (req) => {
       ...names,
       // You said you'd come, so a plan's reminder gets through even if the chat is muted.
     }, { respectMute: !plan, only, ttlSeconds: plan ? 30 * 60 : 12 * 3600 });
+    // The database tries again (0023). Not when somebody did get it: they'd get it twice.
+    if (tried > 0 && failed === tried) return new Response("nobody reached", { status: 503 });
   }
   return new Response("ok");
 });
@@ -227,17 +229,18 @@ async function recipients_(groupId: string, exceptUser: string | null): Promise<
   return (data ?? []) as Recipient[];
 }
 
-async function send(accessToken: Promise<string | null>, recipients: Recipient[], data: Record<string, string>, opts: Options) {
+/** How many phones it was meant for, and how many couldn't be reached. An app that's gone doesn't count as either. */
+async function send(accessToken: Promise<string | null>, recipients: Recipient[], data: Record<string, string>, opts: Options): Promise<{ tried: number; failed: number }> {
   const now = Date.now();
   const targets = recipients
     .filter((m) => !opts.only || opts.only.includes(m.user_id))
     .filter((m) => !opts.respectMute || !m.muted_until || Date.parse(m.muted_until) < now ||
       (opts.alwaysNotify ?? []).includes(m.user_id));
-  if (targets.length === 0) return;
+  if (targets.length === 0) return { tried: 0, failed: 0 };
   const bearer = await accessToken;
-  if (!bearer) return;
+  if (!bearer) return { tried: targets.length, failed: targets.length };
 
-  await Promise.all(targets.map(async (t) => {
+  const reached = await Promise.all(targets.map(async (t): Promise<boolean | null> => {
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${serviceAccount.project_id}/messages:send`, {
       method: "POST",
       headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
@@ -258,12 +261,16 @@ async function send(accessToken: Promise<string | null>, recipients: Recipient[]
           },
         },
       }),
-    });
+    }).catch(() => null);
+    if (!res) return false;
     // The app was uninstalled or the token rotated: forget it.
     if (res.status === 404 && (await res.text()).includes("UNREGISTERED")) {
       await supabase.from("device_tokens").delete().eq("token", t.token);
+      return null;
     }
+    return res.ok;
   }));
+  return { tried: reached.filter((r) => r !== null).length, failed: reached.filter((r) => r === false).length };
 }
 
 // --- Google OAuth for FCM HTTP v1, using the service account's private key ---------------

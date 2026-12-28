@@ -34,6 +34,7 @@ import com.gng.app.ui.chat.rememberGallerySaver
 import com.gng.app.ui.chat.EncryptedImage
 import com.gng.app.ui.chat.ImageViewer
 import com.gng.app.ui.chat.MediaAccess
+import com.gng.app.ui.chat.photoRefs
 import com.gng.app.ui.chat.VideoPlayer
 import com.gng.app.ui.components.EmptyState
 import com.gng.app.ui.components.GngIcon
@@ -78,6 +79,6 @@ fun PhotosTab(ids: List<String>) {
         val ref = m.payload.media ?: return@let
         fun save() = saver(ref)
         if (m.payload.video != null) VideoPlayer(ref, media, onSave = ::save, onFailed = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { viewing = null })
-        else ImageViewer(ref, media, onSave = ::save, onDismiss = { viewing = null })
+        else ImageViewer(ref, shown.photoRefs(), media, onSave = saver, onDismiss = { viewing = null })
     }
 }

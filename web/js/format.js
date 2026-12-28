@@ -268,5 +268,10 @@ export function freeNow(slots, now) {
   if (!on.some((s) => s.ends.slice(0, 5) > at)) return [];
   return [...by].filter(([, all]) => !all.some((s) => s.starts.slice(0, 5) <= at && at < s.ends.slice(0, 5))).map(([id]) => id);
 }
+/** How long someone who's free stays free. */
+export function freeUntil(slots, now) {
+  const next = slots.filter((s) => s.day === now.day && s.starts.slice(0, 5) > now.time).map((s) => s.starts).sort()[0];
+  return next ? `Until ${hhmm(next)}` : "No more classes today";
+}
 /** The first class today that has started and isn't marked yet. */
 export const toMark = (slots, marks, now) => slots.filter((s) => s.day === now.day && s.starts.slice(0, 5) <= now.time).sort((a, b) => (a.starts < b.starts ? -1 : 1)).find((s) => !markOf(marks, s, now.date));

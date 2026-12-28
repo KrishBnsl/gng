@@ -93,6 +93,9 @@ class EverydayTest {
         )
         assertEquals(listOf("Aditi", "Dev", "Riya"), Today.freeNow(friends, monday.atTime(11, 0)))
         assertEquals(emptyList(), Today.freeNow(friends, monday.atTime(20, 0)))
+        assertEquals(java.time.LocalTime.of(12, 0), Today.nextStart(friends[0].slots, monday.atTime(11, 0)))
+        assertEquals(null, Today.nextStart(friends[1].slots, monday.atTime(11, 0)), "done for the day")
+        assertEquals(null, Today.nextStart(friends[4].slots, monday.atTime(8, 0)), "that's tomorrow")
         assertEquals(monday.atTime(12, 0), Today.nextChange(friends.flatMap { it.slots }, monday.atTime(11, 0)))
         assertEquals(monday.plusDays(1).atStartOfDay(), Today.nextChange(friends.flatMap { it.slots }, monday.atTime(20, 0)))
     }

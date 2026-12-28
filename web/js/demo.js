@@ -372,6 +372,10 @@ const RPC = {
     s.write("messages", { group_id: p_group, user_id: me, kind: "system", body: p_kind === "payment" ? `${name(p_paid_by)} paid ${name(Object.keys(p_shares)[0])} back ${rupees}` : `${name(p_paid_by)} paid ${rupees} for ${p_title}` }, me);
     return e.id;
   },
+  past_expense_people(s, me, { p_group }) {
+    const ids = new Set(s.table("expenses").filter((e) => e.group_id === p_group).flatMap((e) => [e.paid_by, ...e.expense_shares.map((x) => x.user_id)])), here = s.table("group_members").filter((m) => m.group_id === p_group).map((m) => m.user_id);
+    return s.table("profiles").filter((p) => ids.has(p.id) && !here.includes(p.id)).map(({ id, display_name, username, avatar_url }) => ({ id, display_name, username, avatar_url }));
+  },
   im_bored(s, me, { gid }) {
     if (s.table("bored").some((b) => b.user_id === me && b.group_id === gid && Date.parse(b.created_at) > Date.now() - 1800_000)) throw new Error("You just asked. Give them half an hour.");
     const free_until = new Date(Date.now() + 7200_000).toISOString();

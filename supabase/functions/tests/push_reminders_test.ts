@@ -23,6 +23,7 @@ const rsvps = [
 type Json = any;
 let sent: Json[] = [];
 let rsvpsDown = false;
+let unreachable: string[] = [];
 let group: Json = { name: "Hostel gang", kind: "gang", dm_status: "accepted", requested_by: null };
 
 const json = (body: unknown, status = 200) =>
@@ -34,7 +35,9 @@ async function fakeFetch(input: string | URL | Request, init?: RequestInit): Pro
   if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "google-token", expires_in: 3600 });
   if (url.hostname === "fcm.googleapis.com") {
     assertEquals(request.headers.get("Authorization"), "Bearer google-token");
-    sent.push((await request.json()).message);
+    const { message } = await request.json();
+    if (unreachable.includes(message.token)) return json({}, 503);
+    sent.push(message);
     return json({});
   }
   switch (url.pathname) {
@@ -145,6 +148,19 @@ test("if the answers can't be looked up, nobody is bothered", async () => {
   } finally {
     rsvpsDown = false;
   }
+});
+
+test("a reminder that reached nobody says so, to be tried again; one that reached somebody doesn't", async () => {
+  try {
+    unreachable = ["phone-aman", "phone-riya"];
+    assertEquals((await remind(plan)).status, 503);
+    unreachable = ["phone-aman"];
+    const { status, to } = await remind(plan);
+    assertEquals([status, to], [200, ["phone-riya"]]);
+  } finally {
+    unreachable = [];
+  }
+  assertEquals((await remind({ ...plan, ref_id: "plan-without-answers" })).status, 200);
 });
 
 test("a wrong secret is refused", async () => {

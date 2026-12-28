@@ -46,9 +46,29 @@ inBrowser("Today: my things from the list, in the gang I pick", async (p) => {
   await p.see(".chat-title", C); await p.see(".panel .money");
 });
 
+/** Classes today: someone in one now, or done with one (they started at midnight, so this works at any hour). */
+const classes = (p, of) => p.run((of) => {
+  const now = new Date(Date.now() + 5.5 * 3600_000), day = now.getUTCDay() || 7;
+  T.server.tables.timetable_slots = [];
+  for (const [name, starts, ends] of of) T.server.write("timetable_slots", { user_id: T.find(name).id, day, subject: "Maths", starts, ends });
+}, of);
+
+inBrowser("the middle of the bar: who's free, and I'm bored", async (p) => {
+  await p.start();
+  await p.see(".dock-free", "I'm bored"); // nobody has added any classes
+  await classes(p, [["Asha", "00:00:00", "00:00:01"], ["Bilal", "00:00:00", "24:00:00"]]);
+  await p.reload();
+  await p.see(".dock-free", "1 free");
+  assert.equal(await p.run(() => document.querySelector(".dock-free").ariaLabel), "Free now: Asha");
+  await p.click(".dock-free"); await p.see(".drawer h2", "1 friend is free"); await p.see(".drawer .person", "Asha RaoNo more classes today"); await p.still();
+  await p.key("Escape"); await p.gone(".drawer");
+  await p.click(".dock-free"); await p.still(); await p.click(".drawer .bored", "I'm bored"); await p.see("#toast", "Told"); await p.gone(".drawer");
+  await p.click(".dock-free"); await p.still(); await p.click(".drawer .person", "Asha"); await p.see(".chat-title", "Asha Rao");
+});
+
 inBrowser("the camera on the list asks who it's for first", async (p) => {
   await p.start();
-  await p.click(".dock .shoot"); await p.see(".sheet .chat-row", C); await p.gone(".sheet .chat-row", "Announcements"); await p.click(".sheet .chat-row", C);
+  await p.click("[aria-label='New chat']"); await p.click(".menu button", "Send a photo"); await p.see(".sheet .chat-row", C); await p.gone(".sheet .chat-row", "Announcements"); await p.click(".sheet .chat-row", C);
   await p.see(".chat-title", C); await p.see(".viewfinder");
   await p.key("Escape"); await p.gone(".sheet");
 });

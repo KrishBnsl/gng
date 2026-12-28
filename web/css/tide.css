@@ -27,7 +27,7 @@
 .sidebar > header .icon-button { width: 44px; height: 44px; background: var(--bg); color: var(--ink); }
 .search { margin: 0 14px 10px; border-radius: 99px; padding: 0 12px 0 16px; border-color: transparent; } .search input { height: 42px !important; } kbd { background: var(--canvas); }
 .filters { padding: 0 14px 10px; } .filters button { min-height: 32px; padding: 0 14px; border-radius: 99px; background: none; } .filters [aria-pressed="true"] { background: var(--ink); color: var(--canvas); }
-.today { margin: 0 14px 10px; border: 0; border-radius: 22px; padding: 12px 16px; } .free-now { display: flex; align-items: center; gap: 8px; margin: -2px 22px 10px; font-size: 13px; color: var(--muted); }
+.today { margin: 0 14px 10px; border: 0; border-radius: 22px; padding: 12px 16px; }
 .faces { display: flex; } .faces .avatar { width: 28px; height: 28px; font-size: 11px; box-shadow: 0 0 0 2px var(--canvas); } .faces .avatar + .avatar { margin-inline-start: -8px; }
 .chat-list { padding: 12px 10px 108px; gap: 0; } .chat-list h2 { padding: 14px 12px 8px; } .ghost { height: 110px; border-radius: 32px 32px 0 0; margin-bottom: -6px; }
 .chat-item { --lap: 30px; margin-top: calc(-1 * var(--lap)); } .chat-list > :first-child, .chat-list > :not(.chat-item) + .chat-item { margin-top: 0; }
@@ -56,11 +56,12 @@
 
 .dock { position: absolute; inset: auto 14px calc(14px + env(safe-area-inset-bottom, 0px)); height: 68px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 7px; border-radius: 34px; background: var(--dock); color: var(--dock-ink); z-index: 2; font-size: 16px; font-weight: 600; }
 .dock > button { min-height: 54px; border-radius: 27px; } .dock-today { display: flex; align-items: center; gap: 6px; padding: 0 14px; } .dock-today .icon { transition: rotate 0.3s var(--spring); } .dock-today[aria-expanded="true"] .icon { rotate: 180deg; }
-.dock .shoot { width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center; background: #ffffff; color: #120d0a; } .dock .shoot .icon { width: 26px; height: 26px; }
+.dock .dock-free { min-height: 48px; border-radius: 24px; display: flex; align-items: center; gap: 8px; padding: 0 16px 0 12px; background: var(--dock-tile); font-size: 14px; white-space: nowrap; } .dock .dock-free[hidden] { display: none; } .dock-free .faces .avatar { box-shadow: 0 0 0 2px var(--dock-tile); } .dock-free .icon { width: 22px; height: 22px; }
+.free-list { max-height: 40dvh; overflow-y: auto; margin-bottom: 10px; } .drawer .person { color: inherit; } .drawer .person small { color: var(--dock-muted); } .bored { width: 100%; min-height: 56px; border-radius: 28px; display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--dock-ink); color: var(--dock); font-size: 16px; font-weight: 600; }
 .dock .my-button { margin: 0; padding: 0 14px; justify-content: flex-end; gap: 10px; } .my-button > span:nth-child(2) { flex: 0 1 auto; } .dock .my-button small, .dock .my-button .icon { display: none; } .dock :focus-visible, .drawer :focus-visible { outline-color: #ffffff; }
 .drawer { position: absolute; inset: auto 14px calc(14px + env(safe-area-inset-bottom, 0px)); padding: 24px 14px 82px; border-radius: 36px; background: var(--dock); color: var(--dock-ink); z-index: 1; animation: rise-up 0.4s var(--out); box-shadow: 0 0 0 100vmax rgb(18 13 10 / 0.34); clip-path: inset(-100vmax -14px -100vmax -14px); } .drawer h2 { font: 800 27px/1.1 var(--title); letter-spacing: -0.03em; padding: 0 8px; } .drawer p { color: var(--dock-muted); padding: 6px 8px 16px; }
 .app:has(.drawer) .demo-bar { visibility: hidden; }
-.tile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } .drawer .tile-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .tile-button { display: flex; align-items: center; gap: 12px; min-height: 68px; padding: 10px 16px; border-radius: 24px; background: var(--dock-tile); } .tile-button > span { display: grid; line-height: 1.35; } .tile-button strong { font-weight: 600; } .tile-button small { color: var(--dock-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* --- a chat: the card, opened --- */
@@ -135,7 +136,7 @@
 @keyframes shake { 20% { transform: translateX(-12px); } 45% { transform: translateX(10px); } 70% { transform: translateX(-6px); } }
 @media (hover: hover) {
   .chat-item .chat-row:hover:not(.open) { background: color-mix(in srgb, var(--bg) 95%, var(--ink)); } .chat-item.card .chat-row:hover { background: color-mix(in srgb, var(--g) 93%, var(--gi)) !important; }
-  .dock .my-button:hover, .dock-today:hover, .drawer .tile-button:hover { background: color-mix(in srgb, var(--dock-tile) 88%, #ffffff); } .hub .tile-button:hover, .about-person:hover, .chat-top .icon-button:hover { background: color-mix(in srgb, var(--gi) 18%, transparent) !important; color: inherit !important; }
+  .dock .my-button:hover, .dock-today:hover, .dock .dock-free:hover, .drawer .tile-button:hover, .drawer button.person:hover:enabled { background: color-mix(in srgb, var(--dock-tile) 88%, #ffffff); } .hub .tile-button:hover, .about-person:hover, .chat-top .icon-button:hover { background: color-mix(in srgb, var(--gi) 18%, transparent) !important; color: inherit !important; }
   .chat-list .channel:hover:not([aria-current], .held) { background: color-mix(in srgb, var(--g) 85%, var(--gi)) !important; }
   .chat-top .channel:hover:not([aria-current]) { background: color-mix(in srgb, var(--gi) 10%, transparent) !important; } .chat-title:hover { background: none !important; }
 }

@@ -4,11 +4,12 @@ import { Backend } from "./backend.js";
 import { Calls } from "./calls.js";
 import { browserKeystore } from "./keystore.js";
 import { Chat } from "./chat.js";
+import { Outbox } from "./outbox.js";
 import * as f from "./format.js";
 import * as library from "./library.js";
 import { personCard, profileForm, squadPanel } from "./people.js";
 import { GANG_ICONS, iconPick } from "./picks.js";
-import { cameraFor, colours, edge, faces, growFrom, Turn, narrow, todayDrawer } from "./tide.js";
+import { cameraFor, colours, edge, faces, freeDrawer, growFrom, Turn, narrow, todayDrawer } from "./tide.js";
 import { Hidden, hideSheet, unlockSheet } from "./hidden.js";
 import { attempt, avatar, busyButton, confirmSheet, field, friendly, gangAvatar, h, icon, iconButton, keepChildren, longPresses, mark, menu, sheet, toast } from "./ui.js";
 
@@ -219,6 +220,7 @@ class App {
     this.tabsKey = `gng:tabs:${isDemo ? "demo" : be.me}`; // the order I dragged channels into, on this computer
     this.tabOrder = JSON.parse(localStorage.getItem(this.tabsKey) ?? "{}");
     this.people = new Map([[profile.id, profile]]);
+    this.outbox = new Outbox(be, { show: (m) => { if (this.chat?.id === m.groupId) this.chat.take(m); }, sent: (m) => this.onSent(m), wrong: (e) => toast(friendly(e)) });
     this.blocked = new Map(); // people I've blocked, by id
     this.pinnedKey = `gng:pinned:${isDemo ? "demo" : be.me}`; // chats kept at the top, on this computer
     this.pinned = new Set(JSON.parse(localStorage.getItem(this.pinnedKey) ?? "[]"));
@@ -250,12 +252,13 @@ class App {
     const held = () => { clearTimeout(this.holding); };
     this.logo = h("button.logo", { type: "button", title: "gng", onpointerdown: () => { held(); this.holding = setTimeout(() => (this.hidden.inside ? this.lock() : unlockSheet(this)), 500); }, onpointerup: held, onpointerleave: held, onpointercancel: held, oncontextmenu: (e) => e.preventDefault() }, "gng");
     this.dockLeft = h("div");
-    this.free = h("div");
+    this.freeButton = h("button.dock-free", { type: "button", ariaExpanded: "false", onclick: () => { if (document.querySelector(".drawer")) this.closeDrawer?.(); else this.closeDrawer = freeDrawer(this, this.freeButton); } });
+    this.drawFree();
     root.replaceChildren(h("div.sidebar", h("header", this.logo, h("span.grow"),
       iconButton("add_comment", "New chat", (e) => menu(e.currentTarget, [
-        ["person_search", "Message someone", () => this.findPeople()], ["group_add", "Start a gang", () => this.newGang()], ["key", "Join with a code", () => this.joinSheet()],
-      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.todayBox, this.free, this.filters, this.offline, this.chatList,
-    this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), h("div.dock", this.dockLeft, h("button.shoot", { type: "button", ariaLabel: "Send a photo", title: "Send a photo", onclick: () => attempt(() => cameraFor(this)) }, icon("photo_camera")), this.meButton)), this.main, this.side);
+        ["person_search", "Message someone", () => this.findPeople()], ["group_add", "Start a gang", () => this.newGang()], ["key", "Join with a code", () => this.joinSheet()], ["photo_camera", "Send a photo", () => attempt(() => cameraFor(this))],
+      ]))), h("label.search", icon("search"), this.search, h("kbd", { ariaHidden: "true" }, MAC ? "⌘K" : "Ctrl K")), this.todayBox, this.filters, this.offline, this.chatList,
+    this.isDemo && h("div.demo-bar", h("span", "This is a demo with made-up friends."), h("button.primary", { type: "button", onclick: () => location.reload() }, "Leave demo")), h("div.dock", this.dockLeft, this.freeButton, this.meButton)), this.main, this.side);
     const sidebar = root.querySelector(".sidebar");
     sidebar.append(edge(sidebar, (side) => saveSettings({ side })));
     this.emptyMain();
@@ -283,7 +286,7 @@ class App {
   drawMe() {
     const { display_name: name, username, avatar_url: photo, id } = this.profile;
     this.meButton.ariaLabel = `${name}, settings`;
-    this.meButton.replaceChildren(avatar(name, photo, id, "small"), h("span", h("b", name), username && h("small", "@" + username)), icon("settings"));
+    this.meButton.replaceChildren(avatar(name, photo, id, "small"), h("span", h("b", "You")), icon("settings"));
   }
   emptyMain() { this.main.replaceChildren(h("div.empty", mark(), h("h2", "Pick a chat"), h("p", "Or start one: message someone, or get a gang together."))); }
   person(id) { return this.people.get(id); }
@@ -510,7 +513,7 @@ class App {
     this.logo.textContent = inside ? "Hidden" : "gng";
     const today = h("button.dock-today", { type: "button", ariaExpanded: "false", onclick: () => { if (document.querySelector(".drawer")) this.closeDrawer?.(); else this.closeDrawer = todayDrawer(this, today); } }, "Today", icon("expand_less"));
     this.dockLeft.replaceChildren(inside ? h("button.dock-today", { type: "button", onclick: () => this.lock() }, icon("lock"), "Lock") : today);
-    this.todayBox.hidden = this.free.hidden = inside;
+    this.todayBox.hidden = this.freeButton.hidden = inside;
     this.endSearch();
   }
   closeChat(routed) {
@@ -596,6 +599,7 @@ class App {
     const on = (type, fn) => this.be.addEventListener(type, (e) => Promise.resolve(fn(e.detail)).catch((x) => console.warn(type, x.message)), { signal: this.stopped.signal });
     on("message", async (row) => {
       const m = await this.be.decrypt(row);
+      if (m.clientId) this.outbox.arrived(m.clientId);
       this.last.set(m.groupId, m);
       const v = this.convs.find((x) => x.id === m.groupId);
       if (this.chat?.id === m.groupId) this.chat.onMessage(m);
@@ -713,8 +717,21 @@ class App {
     if (!this.today) return;
     const { todayCard } = await import("./everyday.js"), card = todayCard(this, this.today, async () => { await this.loadToday(); if (this.panel === "classes") this.refreshPanel(); });
     this.todayBox.replaceChildren(...(card ? [card] : []));
-    const free = f.freeNow(this.today.others, f.campusNow()).map((id) => this.person(id)).filter(Boolean);
-    this.free.replaceChildren(...(free.length ? [h("div.free-now", faces(free), `${free.slice(0, 2).map((p) => p.display_name.split(" ")[0]).join(", ")}${free.length > 2 ? ` and ${free.length - 2} more` : ""} free now`)] : []));
+    this.drawFree();
+  }
+  /** Whoever isn't in class right now, without people I've blocked. */
+  freeFriends() {
+    const now = f.campusNow(), others = this.today?.others ?? [];
+    return f.freeNow(others, now).map((id) => this.person(id)).filter((p) => p && !this.blocked.has(p.id)).map((p) => ({ ...p, until: f.freeUntil(others.filter((s) => s.user_id === p.id), now) }));
+  }
+  /** The middle of the bar: their faces, or "I'm bored" when there's nobody. */
+  drawFree() {
+    const free = this.freeFriends(), sig = JSON.stringify(free.map((p) => [p.id, p.avatar_url, p.display_name]));
+    if (sig === this.freeSig) return; // nothing new: leave it under the finger
+    this.freeSig = sig;
+    const names = free.map((p) => p.display_name.split(" ")[0]);
+    this.freeButton.replaceChildren(...(free.length ? [faces(free), h("span", { ariaHidden: "true" }, `${free.length} free`)] : [icon("sentiment_satisfied"), "I'm bored"]));
+    this.freeButton.ariaLabel = this.freeButton.title = free.length ? `Free now: ${names.slice(0, 2).join(", ")}${names.length > 2 ? ` and ${names.length - 2} more` : ""}` : "I'm bored";
   }
   /** Plans you're in on and tomorrow's exams, while gng is open; the phone app reminds you when it's not. */
   async remind() {
@@ -906,7 +923,7 @@ class App {
         !this.isDemo && h("div.actions", h("button.danger", { type: "button", onclick: () => {
           close();
           confirmSheet("Log out of this browser?", "Its copy of your key is removed. If you've never used gng on a phone, that's the only copy, and you won't be able to read your old messages again unless someone in the chat shares the keys.",
-            "Log out", () => attempt(async () => { this.stop(); this.sharing?.stop(); this.hidden.forget(); await library.clear(this.libraryId).catch(() => {}); await this.be.signOut(); location.reload(); }));
+            "Log out", () => attempt(async () => { this.stop(); this.sharing?.stop(); this.outbox.forget(); this.hidden.forget(); await library.clear(this.libraryId).catch(() => {}); await this.be.signOut(); location.reload(); }));
         } }, "Log out")),
       ];
     });

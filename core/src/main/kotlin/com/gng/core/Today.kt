@@ -24,17 +24,22 @@ object Today {
      * Friends who are free right now, those free longest first. Only people who added classes, and only while there
      * are still classes that day, or everyone would be "free" all evening.
      */
-    fun freeNow(friends: List<Friend>, now: LocalDateTime): List<String> {
+    fun freeNow(friends: List<Friend>, now: LocalDateTime): List<String> = free(friends, now, { it.name }, { it.slots }).map { it.name }
+
+    /** [freeNow] for whatever holds the friends. */
+    fun <T> free(friends: List<T>, now: LocalDateTime, name: (T) -> String, slots: (T) -> List<ClassSlot>): List<T> {
         val time = now.toLocalTime()
-        val today = friends.map { f -> f to f.slots.filter { it.day == now.dayOfWeek } }
+        val today = friends.map { f -> f to slots(f).filter { it.day == now.dayOfWeek } }
         if (today.none { (_, slots) -> slots.any { it.end.isAfter(time) } }) return emptyList()
         return today
-            .filter { (f, slots) -> f.slots.isNotEmpty() && slots.none { it.contains(time) } }
-            .sortedWith(compareByDescending<Pair<Friend, List<ClassSlot>>> { (_, slots) ->
-                slots.filter { it.start.isAfter(time) }.minOfOrNull { it.start } ?: LocalTime.MAX
-            }.thenBy { it.first.name.lowercase() })
-            .map { it.first.name }
+            .filter { (f, today) -> slots(f).isNotEmpty() && today.none { it.contains(time) } }
+            .sortedWith(compareByDescending<Pair<T, List<ClassSlot>>> { (_, today) -> nextStart(today, now) ?: LocalTime.MAX }.thenBy { name(it.first).lowercase() })
+            .map { it.first }
     }
+
+    /** When someone's next class today starts, or null if there are none left. */
+    fun nextStart(slots: List<ClassSlot>, now: LocalDateTime): LocalTime? =
+        slots.filter { it.day == now.dayOfWeek && it.start.isAfter(now.toLocalTime()) }.minOfOrNull { it.start }
 
     /** "Riya, Dev and 3 more". */
     fun names(people: List<String>, show: Int = 2): String = when {

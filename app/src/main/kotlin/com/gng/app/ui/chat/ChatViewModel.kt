@@ -69,6 +69,10 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     /** The message being edited: its text is in the composer and Send saves the change. */
     var editing by mutableStateOf<ChatMessage?>(null)
         private set
+    /** What to go on editing with, when saving it failed. */
+    var editText by mutableStateOf<String?>(null)
+        private set
+    @Volatile private var closed = false
     /** Deleted "for me" on this phone. */
     private var hidden: Set<Long> = emptySet()
     var error by mutableStateOf<String?>(null)
@@ -574,15 +578,20 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         val all = (mentions + kept).distinct().takeIf { it.isNotEmpty() }
         editing?.let { target ->
             editing = null
+            editText = null
             if (body == target.payload.text) return
             val optimistic = target.copy(payload = target.payload.copy(text = body, mentions = all, edited = true))
             messages = messages.map { if (it.id == target.id) optimistic else it }
             viewModelScope.launch {
-                runCatching { c.chat.edit(target, body, all, myId) }
+                // Goes on if I leave the chat now; if it fails then, what I wrote is waiting in the message box.
+                runCatching { c.outbox.carryOn { runCatching { c.chat.edit(target, body, all, myId) }.onFailure { if (closed && c.chat.draftText(groupId).isBlank()) c.chat.saveDraftText(groupId, body) }.getOrThrow() } }
                     .onSuccess { merge(listOf(it)) }
                     .onFailure {
+                        if (it is kotlinx.coroutines.CancellationException) throw it
                         messages = messages.map { m -> if (m.id == target.id) target else m }
                         error = it.friendly()
+                        // Back to editing, with what I'd written.
+                        if (editing == null && canEdit(target)) { editText = body; editing = target }
                     }
             }
             return
@@ -603,6 +612,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     fun startEdit(m: ChatMessage) {
         if (!canEdit(m)) return
         replyTo = null
+        editText = null
         editing = m
     }
 
@@ -874,6 +884,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     }
 
     override fun onCleared() {
+        closed = true
         // The view model's scope is gone; leave the typing channel from the app's side instead.
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { typingRoom.close() } }
         if (c.inbox.openConversation == groupId) c.inbox.openConversation = null

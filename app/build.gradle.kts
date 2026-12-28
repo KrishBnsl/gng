@@ -81,6 +81,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    // WorkManager reads its settings from the app's resources.
+    testOptions { unitTests { isIncludeAndroidResources = true } }
+
     buildFeatures {
         compose = true
         buildConfig = true
