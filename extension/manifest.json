@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "gng together",
+  "description": "Browse any site together with your gng chats: the same page, the same second of the video, and each other's pointers.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "116",
+  "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "permissions": ["alarms", "scripting", "sidePanel", "storage", "webNavigation"],
+  "host_permissions": ["https://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["https://krishbnsl.github.io/gng/*"], "js": ["bridge.js"], "run_at": "document_start" }],
+  "action": { "default_title": "gng together" },
+  "side_panel": { "default_path": "panel.html" }
+}

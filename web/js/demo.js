@@ -154,6 +154,7 @@ class DemoClient {
       client: this, name, listeners: [], sync,
       presenceState: () => Object.fromEntries(others().filter((c) => c.state).map((c) => [c.client.userId, [c.state]])),
       track: async (state) => { ch.state = structuredClone(state); sync(); },
+      untrack: async () => { delete ch.state; sync(); },
       on(type, filter, fn) { this.listeners.push({ type, filter, fn }); return this; },
       subscribe: (fn) => { this.server.channels.add(ch); setTimeout(() => fn?.("SUBSCRIBED")); return ch; },
       send: ({ event, payload }) => {
@@ -193,6 +194,7 @@ const named = (s, id) => s.table("profiles").find((p) => p.id === id).display_na
 const removal = (s, group, user) => s.table("group_removals").find((r) => r.group_id === group && r.user_id === user);
 const isAdmin = (s, group, user) => s.table("group_members").some((m) => m.group_id === group && m.user_id === user && m.role === "admin");
 const RPC = {
+  server_time: () => Date.now(),
   publish_epoch(s, me, { gid, p_epoch, p_wraps }) {
     const latest = Math.max(0, ...s.table("conversation_keys").filter((k) => k.group_id === gid).map((k) => k.epoch));
     if (p_epoch !== latest + 1) return false;

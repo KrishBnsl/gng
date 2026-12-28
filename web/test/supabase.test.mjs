@@ -223,6 +223,13 @@ test("files go to the right places", async () => {
   for (const bucket of ["chat-media", "avatars"]) assert.ok(sql.includes(`'${bucket}'`), bucket);
 });
 
+test("the clock for rooms", async () => {
+  const { b, requests } = await backend(() => Date.now() + 5000);
+  assert.ok(Math.abs(await b.clockOffset() - 5000) < 100);
+  assert.equal(check(requests.at(-1)), "rpc server_time");
+  assert.ok(sql.includes("'room:' || g.id || ':live'"), "the channel's name is the one the rules know");
+});
+
 test("live updates only ask for tables the database broadcasts", async () => {
   const { b } = await backend();
   const asked = [];

@@ -61,6 +61,7 @@ An Android app (Kotlin and Jetpack Compose) and a website (plain JavaScript, no 
 app/        Android app
 core/       Shared logic with unit tests: timetables, attendance, expenses, search
 web/        gng in the browser, and the invite page (on GitHub Pages)
+extension/  Browser extension for browsing any site together from a chat (see its README)
 supabase/   Database, security rules (0001 to 0024), push and web-login functions
 tools/      Icon and palette generators
 ```

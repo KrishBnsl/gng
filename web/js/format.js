@@ -63,6 +63,9 @@ export function preview(p) {
   }
 }
 
+/** "Asha", "Asha and Bilal", "Asha, Bilal and Chirag". */
+export const listed = (names) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
+
 const sameDay = (a, b) => a.toDateString() === b.toDateString();
 export const time = (d) => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export function day(d) {

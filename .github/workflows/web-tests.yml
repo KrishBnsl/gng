@@ -3,7 +3,7 @@ name: Web tests
 # On pull requests that touch the site or the database it talks to, and before publishing (pages.yml).
 on:
   pull_request:
-    paths: ["web/**", "supabase/migrations/**", ".github/workflows/pages.yml", ".github/workflows/web-tests.yml"]
+    paths: ["web/**", "extension/**", "supabase/migrations/**", ".github/workflows/pages.yml", ".github/workflows/web-tests.yml"]
   workflow_call:
 
 permissions:
@@ -22,3 +22,5 @@ jobs:
         run: node --test web/test/*.test.mjs
       - name: The site in Chrome
         run: node --test web/test/browser/*.test.mjs
+      - name: The browser extension in Chrome
+        run: node --test extension/test/*.test.mjs

@@ -193,6 +193,8 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - Only in the app: ringing, notifications and check-ins while gng is closed, updates, the home screen widget, scanning a browser's
   link code, making a recovery code, looking up link previews, sharing into gng from other apps, swiping to reply,
   cutting the background out of a sticker photo, following WhatsApp's sticker folder, and Material You colours
+- [x] Browsing together (website + `extension/`): a chat's room keeps everyone's own browser on the same page and second of the video.
+  Encrypted with the chat's key over private Realtime channels, stored nowhere (0025)
 - [x] Reminders 30 minutes before plans and the evening before exams (`pg_cron`)
 
 ## 6. Roadmap

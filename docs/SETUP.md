@@ -29,7 +29,8 @@ About 15 minutes, all free.
    Then `0020_hidden_and_spots.sql` (hidden chats on all your devices, and sharing your spot with one person).
    Then `0021_web_logins.sql` (logging in to a browser by QR code, see §3c),
    `0022_remove_and_block.sql` (removing someone from a gang, and blocking) and `0023_fixes.sql` (then deploy `push` once more).
-   Then `0024_chat_consistency.sql` (a message can't be pinned while it's being deleted, and expired browser links are cleared every minute).
+   Then `0024_chat_consistency.sql` (a message can't be pinned while it's being deleted, and expired browser links are cleared every minute)
+   and `0025_rooms.sql` (browsing together on the website, see §3c).
 
    Invite links point at `https://<you>.github.io/gng/join/?c=CODE`, a small page in `web/` that the
    **Website** workflow publishes to GitHub Pages (Settings › Pages › Source: GitHub Actions). It opens gng,
@@ -151,6 +152,9 @@ when the phone's battery saver is holding gng back (common on Xiaomi, Oppo, Vivo
 Calls in the browser connect directly, helped by Google's public STUN servers. Strict networks (some college Wi-Fi) also
 need the TURN relay from §3b's `TURN_*` values: `web/js/calls.js` uses `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL` if
 `web/js/config.js` exports them. The workflow doesn't, because anyone can read them on a public page.
+
+Browsing together needs `0025_rooms.sql` and, for each person, the extension in [`extension/`](../extension/README.md). Pointers use
+Realtime messages, and Supabase's free plan has a limit on those (100 a second, 2 million a month).
 
 To try it locally: `python3 -m http.server -d web 8787`, then open `http://localhost:8787/?demo` (made-up friends, nothing
 leaves the browser). After adding icons to the app, run `python3 tools/web_icons.py`.

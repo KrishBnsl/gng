@@ -74,9 +74,9 @@ export class Chat {
     this.moreButton.ariaExpanded = "false";
     this.about = h("section.about", { ariaLabel: "Profile" }, h("div"));
     const top = h("div.chat-top", h("i.handle", { ariaHidden: "true" }), h("header.chat-head", iconButton("expand_more", "Back to chats", () => this.app.closeChat(), "back"), this.title,
-        this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), iconButton("search", "Search this chat", () => this.openSearch()),
+        this.callButton = iconButton("call", "Call", (e) => this.call(e.currentTarget)), this.roomButton = iconButton("computer", "Browse together", () => attempt(() => this.app.rooms.join(this)), "roomy"), iconButton("search", "Search this chat", () => this.openSearch()),
         this.moreButton), this.strip = h("nav.channels", { ariaLabel: "Channels", hidden: true, class: `${this.app.colour(this.conv)}${before ? "" : " unfold"}`, onanimationend: (e) => { if (e.target === this.strip) this.strip.classList.remove("unfold"); } }), this.hub, this.about);
-    this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
+    this.el = h("section.chat", { ariaLabel: "Chat", class: this.app.colour(this.conv) }, top, h("div.paper", this.callBar = h("div"), this.roomBar = h("div"), this.bar, h("div.scroll-wrap", this.scroller, this.jumpButton), this.typingLine, this.context, this.composer));
     gestures(this, top, this.scroller);
     arrange(this.strip, (ids) => this.app.orderTabs(this.app.gangOf(this.conv).id, ids), () => this.renderChannels());
     this.el.addEventListener("dragover", (e) => { e.preventDefault(); this.el.classList.add("dropping"); });
@@ -93,6 +93,7 @@ export class Chat {
     });
     this.renderTitle();
     this.renderCall();
+    this.renderRoom();
     this.renderChannels();
     this.list.append(h("p.note.loading", "Loading messages…"), h("div.ghosts.loading", { ariaHidden: "true" }, h("i"), h("i"), h("i.mine"), h("i")));
     // Stay at the newest message when the space changes: the pinned bar, a taller composer, a picture loading.
@@ -111,6 +112,7 @@ export class Chat {
     await this.setAccess(members, group);
     this.renderChannels();
     this.renderCall();
+    this.renderRoom();
     this.renderTitle();
     if (could !== this.canSend || !this.composer.hasChildNodes()) this.renderComposer();
     await this.refresh();
@@ -118,6 +120,7 @@ export class Chat {
     this.settled = true; // from here on, new messages slide in
     // After the first messages are up, whatever is slower or may be missing on an older server.
     this.refreshPins();
+    this.app.rooms.watch(this);
     const editing = edits.get(this.id);
     if (editing && !this.edit) { edits.delete(this.id); this.setEdit(editing.message, editing.text); }
     this.renderNotUploaded();
@@ -155,7 +158,7 @@ export class Chat {
     await this.setAccess(members, group);
     Object.assign(this.conv, { name: group.name, emoji: group.emoji, photo_url: group.photo_url });
     this.renderTitle(); this.renderChannels(); this.render();
-    if (could !== this.canSend) { this.renderCall(); this.renderComposer(); }
+    if (could !== this.canSend) { this.renderCall(); this.renderRoom(); this.renderComposer(); }
   }
 
   fillAbout() {
@@ -206,6 +209,11 @@ export class Chat {
     this.callButton.hidden = this.isRequest || this.isBlocked || (this.conv.kind === "channel" && this.canSend === false);
     this.callBar.replaceChildren(...(going && current?.id !== going.id && !this.isRequest ? [h("div.going", icon(going.video ? "videocam" : "call"), h("span", `${going.video ? "Video" : "Voice"} call going on`),
       h("button.primary", { type: "button", disabled: !!current, onclick: () => this.call() }, "Join"))] : []));
+  }
+
+  renderRoom() {
+    this.roomButton.hidden = !this.app.rooms.allowed(this) || this.app.rooms.conv?.id === this.id;
+    this.roomBar.replaceChildren(...this.app.rooms.bar(this));
   }
 
   /**
