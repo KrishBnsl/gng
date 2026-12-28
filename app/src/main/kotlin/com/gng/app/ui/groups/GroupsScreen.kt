@@ -217,6 +217,13 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
                 delay(5_000)
             }
         }
+        // Removed from a gang: no message tells us, as we can't read that chat any more.
+        viewModelScope.launch {
+            while (true) {
+                runCatching { c.groups.removals(me.id).collect { refresh() } }
+                delay(5_000)
+            }
+        }
     }
 
     fun dismissError() { error = null }
@@ -305,7 +312,7 @@ class GroupsViewModel(private val c: AppContainer, private val me: Profile) : Vi
     fun joinCall(row: ConversationRow, onCallScreen: () -> Unit) = viewModelScope.launch {
         val call = row.parts.firstNotNullOfOrNull { c.calls.activeCalls.value[it.id] } ?: return@launch
         onCallScreen()
-        runCatching { c.calls.joinExisting(call, row.title) }.onFailure { error = it.friendly() }
+        runCatching { c.calls.joinExisting(call, row.title, isDm = row.parts.any { it.id == call.groupId && it.isDm }) }.onFailure { error = it.friendly() }
     }
 
     private suspend fun preview(conv: Conversation, members: Map<String, Profile>): String {
@@ -369,7 +376,7 @@ fun GroupsScreen(
     val c = context.container
     val scope = rememberCoroutineScope()
     val vm = gngViewModel { GroupsViewModel(it, me) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh(); vm.refreshToday() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.refresh(); vm.refreshToday(); scope.launch { runCatching { c.blocks.load() } } }
     // Whatever you just read isn't unread any more.
     LaunchedEffect(stage.current) { if (stage.current == null) vm.refresh() }
     val today by c.today.state.collectAsStateWithLifecycle()

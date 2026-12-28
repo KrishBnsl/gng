@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { extname, join, normalize } from "node:path";
+import { extname, join, posix } from "node:path";
 import test, { after, before } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -20,7 +20,7 @@ const waiting = new Map(), sessions = new Map();
 /** Serves web/, with [connected] standing in for a configured project (see world.js). */
 function serve(req, res) {
   const url = new URL(req.url, "http://x");
-  let path = normalize(decodeURIComponent(url.pathname));
+  let path = posix.normalize(decodeURIComponent(url.pathname));
   const connected = !/(^|; )unconfigured=1/.test(req.headers.cookie ?? "");
   if (path.endsWith("/")) path += "index.html";
   let body;
@@ -65,7 +65,8 @@ after(async () => {
   if (chrome) { const gone = new Promise((r) => chrome.once("exit", r)); chrome.kill(); await gone; }
   http?.closeAllConnections();
   http?.close();
-  if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  // On Windows, Chrome can hold on to its files a little longer. A folder left among the temporary files is no failed test.
+  try { if (profile) rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch (e) { console.warn("left behind:", profile, e.code); }
 });
 
 /** Finds things the way a person would: visible, by what they say. Runs in the page. */

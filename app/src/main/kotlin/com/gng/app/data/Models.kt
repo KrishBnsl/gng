@@ -2,6 +2,7 @@ package com.gng.app.data
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -43,6 +44,32 @@ data class PersonCard(
 data class CountRow(val count: Int)
 
 /** A gang seen through its invite code, before joining. */
+/** You were removed from a gang. A day later you can ask to come back, and then an admin decides. */
+@Serializable
+data class Removal(
+    @SerialName("group_id") val groupId: String,
+    @SerialName("removed_at") val removedAt: String,
+    @SerialName("asked_at") val askedAt: String? = null,
+) {
+    fun canAskFrom(): Instant = parseInstant(removedAt).plus(WAIT)
+
+    /** What to tell them. */
+    fun note(now: Instant): String {
+        if (askedAt != null) return "You've asked to come back. An admin still has to say yes."
+        val left = Duration.between(now, canAskFrom())
+        return when {
+            left <= Duration.ZERO -> "You can ask to come back. An admin decides."
+            left > Duration.ofHours(1) -> "You can ask to come back in ${left.plusMinutes(59).toHours()} hours."
+            else -> "You can ask to come back in ${left.plusSeconds(59).toMinutes().coerceAtLeast(1)} min."
+        }
+    }
+
+    fun canAsk(now: Instant) = askedAt == null && !now.isBefore(canAskFrom())
+
+    /** The same as in ask_to_rejoin() on the server, which decides. */
+    private companion object { val WAIT: Duration = Duration.ofHours(24) }
+}
+
 @Serializable
 data class GangPreview(
     val id: String,
@@ -256,6 +283,7 @@ data class Exam(
     val subject: String,
     val kind: String,
     @SerialName("exam_date") val examDate: String,
+    @SerialName("created_by") val createdBy: String? = null,
 ) {
     val date: LocalDate get() = LocalDate.parse(examDate)
 }

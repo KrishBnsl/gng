@@ -5,6 +5,7 @@ import com.gng.app.call.CallManager
 import com.gng.app.crypto.E2ee
 import com.gng.app.crypto.KeyBackup
 import com.gng.app.data.AuthRepository
+import com.gng.app.data.Blocks
 import com.gng.app.data.BoredRepository
 import com.gng.app.data.ChatCache
 import com.gng.app.data.ExpensesRepository
@@ -17,6 +18,7 @@ import com.gng.app.data.GroupRepository
 import com.gng.app.data.HiddenChats
 import com.gng.app.data.LinkPreviewer
 import com.gng.app.data.LocationRepository
+import com.gng.app.data.Logout
 import com.gng.app.data.Outbox
 import com.gng.app.data.MediaRepository
 import com.gng.app.data.PlansRepository
@@ -46,9 +48,11 @@ class AppContainer(context: Context) {
     val auth by lazy { AuthRepository(client) }
     val profiles by lazy { ProfileRepository(client) }
     val groups by lazy { GroupRepository(client) }
+    val blocks by lazy { Blocks(client) { auth.userId } }
     val cache by lazy { ChatCache(context) }
-    val e2ee by lazy { E2ee(context, client, cache) }
+    val e2ee by lazy { E2ee(context, client, cache) { auth.userId } }
     val backup by lazy { KeyBackup(client, e2ee) }
+    val logout by lazy { Logout(this) }
     val chat by lazy { ChatRepository(client, cache, e2ee) }
     val hidden: HiddenChats by lazy {
         HiddenChats(settings, client, gangOf = { chat.gangAndChannel(it).first }) { auth.userId }.also { it.onChanged = { TodayWidgetUpdate.redraw(appContext) } }

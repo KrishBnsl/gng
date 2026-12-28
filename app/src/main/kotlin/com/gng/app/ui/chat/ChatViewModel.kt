@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
@@ -15,6 +14,7 @@ import com.gng.app.data.ChatMessage
 import com.gng.app.data.ExtraEvent
 import com.gng.app.data.LiveEvent
 import com.gng.app.data.MediaRef
+import com.gng.app.data.OwnMessage
 import com.gng.app.data.Payload
 import com.gng.app.data.LinkInfo
 import com.gng.app.data.OnceInfo
@@ -28,6 +28,7 @@ import com.gng.app.data.SendState
 import com.gng.app.data.VoiceInfo
 import com.gng.app.data.parseInstant
 import com.gng.app.ui.friendly
+import com.gng.app.ui.people.card
 import com.gng.app.ui.group.GroupContext
 import com.gng.app.voice.VoiceClip
 import com.gng.app.voice.VoiceRecorder
@@ -37,6 +38,7 @@ import com.gng.core.TextSearch
 import com.gng.core.Waveform
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -74,8 +76,6 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     var loaded by mutableStateOf(false)
         private set
     var reachedStart by mutableStateOf(false)
-        private set
-    var uploads by mutableIntStateOf(0)
         private set
     /** A message request someone sent me: I can read it, and accept or decline. */
     var incomingRequest by mutableStateOf(ctx.group.isRequestFor(myId))
@@ -115,29 +115,24 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     private var searchJob: Job? = null
     /** Where "Search older" goes on from (null: from the newest message). */
     private var searchBefore: Long? = null
+    /** Reasons to catch up. One is done at a time, and any number that come up meanwhile make one more. */
+    private val catchUps = Channel<Unit>(Channel.CONFLATED)
+    private var caughtUpAt = 0L
 
     init {
         viewModelScope.launch {
             // 1. Whatever we have on the phone, immediately.
             hidden = c.chat.hiddenIds(groupId)
-            messages = sorted(c.chat.cached(groupId))
+            merge(c.chat.cached(groupId))
             reactions = c.chat.cachedReactions(groupId)
             votes = c.chat.cachedVotes(groupId)
             if (messages.isNotEmpty()) loaded = true
-            // 2. Catch up with the server.
-            runCatching {
-                merge(c.chat.syncNewer(groupId, myId))
-                // Edits and deletions that happened while we weren't looking.
-                merge(c.chat.syncChanges(groupId, myId))
-                receipts = c.chat.readStates(groupId).associateBy { it.userId }
-                val oldest = messages.firstOrNull { it.id > 0 }?.id ?: 0
-                reactions = c.chat.syncReactions(groupId, oldest, myId)
-                merge(c.chat.retryLocked(groupId, myId))
-            }.onFailure { if (messages.isEmpty()) error = it.friendly() }
+            // 2. Catch up with the server, now and whenever something may have been missed.
+            catchUp { if (messages.isEmpty()) error = it.friendly() }
             loaded = true
-            markSeen()
-            refreshVotes()
+            for (again in catchUps) catchUp()
         }
+        viewModelScope.launch { c.chat.own.collect { if (it.groupId == groupId) onOwn(it) } }
         viewModelScope.launch { listen() }
         viewModelScope.launch { listenExtras() }
         // A call needs the microphone and the speaker: stop recording (keeping it) and pause playback.
@@ -174,14 +169,34 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         viewModelScope.launch { runCatching { c.e2ee.shareHistory(myId) } }
         // Have the encryption key ready before you type, so the first message goes out instantly.
         viewModelScope.launch { runCatching { c.e2ee.sendingKey(groupId, myId) } }
-        // Anything sent between the first sync and the realtime channel coming up.
-        viewModelScope.launch {
-            delay(2_500)
-            runCatching { merge(c.chat.syncNewer(groupId, myId)) }
-            markSeen()
-            refreshVotes()
-            refreshPins()
+    }
+
+    // --- catching up -------------------------------------------------------------------
+
+    /** Everything that can have changed while nothing was listening. */
+    private suspend fun catchUp(onFailure: (Throwable) -> Unit = {}) {
+        caughtUpAt = System.currentTimeMillis()
+        runCatching {
+            var restarted = false
+            val newer = c.chat.syncNewer(groupId, myId) { restarted = true }
+            if (restarted) {
+                // Too much happened to fill in: what's on screen isn't next to it any more. Scrolling up loads it again.
+                messages = messages.filter { it.isPending }
+                reachedStart = false
+            }
+            merge(newer)
+            merge(c.chat.syncChanges(groupId, myId))
+            receipts = c.chat.readStates(groupId).associateBy { it.userId }
+            val oldest = messages.firstOrNull { it.id > 0 }?.id ?: 0
+            reactions = c.chat.syncReactions(groupId, oldest, myId)
+            merge(c.chat.retryLocked(groupId, myId))
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            onFailure(it)
         }
+        markSeen()
+        refreshVotes()
+        refreshPins()
     }
 
     private var keyRetry: Job? = null
@@ -195,6 +210,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                         is LiveEvent.NewMessage -> {
                             event.row.userId?.let { uid -> if (typingSeen.remove(uid) != null) typing = typingSeen.keys.toList() }
                             val m = c.chat.decrypt(event.row, myId)
+                            // Maybe someone was removed: the next message mustn't use a key they have.
+                            if (m.kind == "system") c.e2ee.invalidateAll()
                             merge(listOf(m))
                             // Into the cache too, so it's still there next time the chat opens.
                             c.chat.remember(m)
@@ -214,6 +231,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                             reactions = reactions + (row.messageId to forMessage)
                         }
                         is LiveEvent.Receipt -> receipts = receipts + (event.state.userId to event.state)
+                        LiveEvent.Connected -> catchUps.trySend(Unit)
                         LiveEvent.KeysChanged -> {
                             // One event per member of the new epoch; react once.
                             c.e2ee.invalidate(groupId)
@@ -232,9 +250,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                     }
                 }
             }
-            delay(3_000)
-            // Fill anything we missed while disconnected.
-            runCatching { merge(c.chat.syncNewer(groupId, myId)) }
+            delay(3_000) // then it connects again, and that catches up
         }
     }
 
@@ -294,23 +310,11 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         if (uri.authority == "${c.appContext.packageName}.fileprovider") runCatching { c.appContext.contentResolver.delete(uri, null, null) }
     }
 
-    /** A photo that couldn't be sent. One from the camera exists nowhere else, so it's shown again to retry. */
-    data class UnsentPhoto(val uri: Uri, val caption: String, val once: Boolean)
-    var unsentPhoto by mutableStateOf<UnsentPhoto?>(null)
-
     /** One photo from the camera or gallery, after looking at it. */
     fun sendPhoto(uri: Uri, caption: String, once: Boolean) {
-        val answering = replyTo
         val base = withReply(Payload("image"))
-        upload {
-            runCatching { photoPayload(base, uri, caption, once) }
-                .onSuccess { discardShot(uri) }
-                .onFailure { if (replyTo == null) replyTo = answering; unsentPhoto = UnsentPhoto(uri, caption, once) }
-                .getOrThrow()
-        }
+        c.outbox.send(groupId, listOf(uri to base), caption, once, onKept = { discardShot(uri) }) { error = it }
     }
-
-    private suspend fun photoPayload(base: Payload, uri: Uri, caption: String, once: Boolean): Payload = c.outbox.photo(groupId, uri, caption, once, base)
 
     private suspend fun onVote(row: PollVoteRow) {
         // An echo of my own vote while I'm still tapping would undo the newer tap.
@@ -368,6 +372,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         if (isVisible) {
             c.notifier.clearConversation(groupId)
             markSeen()
+            // Android may have cut the connection while gng was away.
+            if (caughtUpAt > 0 && System.currentTimeMillis() - caughtUpAt > 5_000) catchUps.trySend(Unit)
         } else {
             // Android mutes the microphone for apps in the background: keep what was said so far.
             finishRecording()
@@ -624,30 +630,14 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         pinned = pinned.filterNot { it.id == m.id }
     }
 
-    // Uploads take a while, so each of these takes the reply target when you hit send, not when the upload finishes.
+    /** Several photos at once: only the first one is the reply. */
+    fun sendImages(uris: List<Uri>) = c.outbox.send(groupId, uris.take(10).mapIndexed { i, uri -> uri to if (i == 0) withReply(Payload("image")) else Payload("image") }) { error = it }
 
-    fun sendImages(context: Context, uris: List<Uri>) = uris.take(10).forEachIndexed { i, uri ->
-        // Several photos at once: only the first one is the reply.
-        val base = if (i == 0) withReply(Payload("image")) else Payload("image")
-        upload {
-            if (context.contentResolver.getType(uri)?.startsWith("video/") == true) return@upload c.outbox.attachment(groupId, uri, base)
-            val picked = c.media.read(uri)
-            val image = c.media.prepareImage(picked.bytes)
-            base.copy(media = c.media.upload(groupId, image.bytes, "image/jpeg", picked.name, image.width, image.height, image.thumb))
-        }
-    }
-
-    fun sendFile(uri: Uri) {
-        val base = withReply(Payload("file"))
-        upload {
-            c.outbox.attachment(groupId, uri, base)
-        }
-    }
+    fun sendFile(uri: Uri) = c.outbox.send(groupId, listOf(uri to withReply(Payload("file")))) { error = it }
 
     /** Stickers can be replies too. */
     fun sendSticker(file: File) {
-        val base = withReply(Payload("sticker"))
-        upload { base.copy(media = c.media.uploadSticker(groupId, file.readBytes())) }
+        c.outbox.send(groupId, file, "image/webp", withReply(Payload("sticker")), sticker = true) { error = it }
         viewModelScope.launch { c.stickers.used(file) }
     }
 
@@ -716,32 +706,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             error = "Hold to record, or tap once to record hands-free"
             return
         }
-        val base = withReply(Payload("file"))
-        upload {
-            try {
-                val bytes = withContext(Dispatchers.IO) { clip.file.readBytes() }
-                val ref = c.media.upload(groupId, bytes, "audio/mp4", "Voice message.m4a")
-                clip.file.delete()
-                base.copy(media = ref, voice = VoiceInfo(clip.durationMs, Waveform.encode(clip.levels)))
-            } catch (e: Exception) {
-                // What you said shouldn't be lost to a bad connection: offer it again, unless you've started another.
-                if (recording == null) {
-                    recordedClip = clip
-                    recording = RecordingUi(elapsedMs = clip.durationMs, done = true)
-                }
-                throw e
-            }
-        }
-    }
-
-    private fun upload(build: suspend () -> Payload) {
-        uploads++
-        viewModelScope.launch {
-            runCatching { build() }
-                .onSuccess { send(it) }
-                .onFailure { error = it.friendly() }
-            uploads--
-        }
+        c.outbox.send(groupId, clip.file, "audio/mp4", withReply(Payload("file", voice = VoiceInfo(clip.durationMs, Waveform.encode(clip.levels))))) { error = it }
     }
 
     private fun withReply(p: Payload): Payload {
@@ -750,29 +715,23 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         return p.copy(replyTo = target.id, replyUser = target.userId, replyText = target.payload.preview().take(140))
     }
 
-    private fun send(payload: Payload) = viewModelScope.launch {
-        val draft = c.chat.draft(groupId, myId, payload)
-        merge(listOf(draft))
-        deliver(draft)
-    }
+    // Not from this screen's own scope: what I send goes out whether or not I stay here. See [Outbox].
+    private fun send(payload: Payload) = c.outbox.send(groupId, payload)
 
-    private suspend fun deliver(draft: ChatMessage) {
-        runCatching { c.chat.send(draft, myId) }
-            .onSuccess { merge(listOf(it)) }
-            .onFailure {
-                messages = messages.map { m -> if (m.id == draft.id) m.copy(state = SendState.Failed) else m }
-                error = it.friendly()
+    private fun onOwn(event: OwnMessage) {
+        when (event) {
+            is OwnMessage.Put -> merge(listOf(event.m))
+            is OwnMessage.Failed -> {
+                messages = messages.map { if (it.id == event.m.id) event.m else it }
+                event.why?.let { error = it }
             }
+        }
     }
 
-    fun retry(m: ChatMessage) = viewModelScope.launch {
-        val again = m.copy(state = SendState.Sending)
-        messages = messages.map { if (it.id == m.id) again else it }
-        deliver(again)
-    }
+    fun retry(m: ChatMessage) = c.outbox.retry(m)
 
     fun discard(m: ChatMessage) = viewModelScope.launch {
-        c.chat.discard(m)
+        c.outbox.discard(m)
         messages = messages.filterNot { it.id == m.id }
     }
 
@@ -813,6 +772,21 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                 onDone()
             }
             .onFailure { error = it.friendly() }
+    }
+
+    /** Takes the request away as well. */
+    fun blockRequest(onDone: () -> Unit) = viewModelScope.launch {
+        val other = ctx.other ?: return@launch
+        runCatching { c.blocks.set(other.card(), true) }
+            .onSuccess {
+                c.cache.clearGroup(groupId)
+                onDone()
+            }
+            .onFailure { error = it.friendly() }
+    }
+
+    fun unblock() = viewModelScope.launch {
+        ctx.other?.let { other -> runCatching { c.blocks.set(other.card(), false) }.onFailure { error = it.friendly() } }
     }
 
     // --- receipts ---------------------------------------------------------------------------
@@ -874,7 +848,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
             row.endedAt != null -> error = "That call's already over"
             else -> {
                 onCallScreen()
-                runCatching { c.calls.joinExisting(row, ctx.title) }.onFailure { error = it.friendly() }
+                runCatching { c.calls.joinExisting(row, ctx.title, ctx.isDm) }.onFailure { error = it.friendly() }
             }
         }
     }
@@ -884,7 +858,7 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     fun cachedMedia(ref: MediaRef): File? = c.media.cachedFile(ref)
 
     fun saveMedia(ref: MediaRef) = viewModelScope.launch {
-        runCatching { c.media.saveToGallery(ref) }.onSuccess { error = null }.onFailure { error = it.friendly() }
+        runCatching { c.media.saveToGallery(ref) }.onSuccess { error = "Saved to your gallery" }.onFailure { error = it.friendly() }
     }
 
     fun openFile(context: Context, ref: MediaRef) = viewModelScope.launch {

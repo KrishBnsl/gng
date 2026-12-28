@@ -1,5 +1,6 @@
 package com.gng.app.ui.chat
 
+import com.gng.app.ui.people.BlockDialog
 import com.gng.app.ui.theme.LocalTide
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -79,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -161,7 +163,6 @@ data class ChatUiState(
     val reactions: Map<Long, Map<String, String>> = emptyMap(),
     val loaded: Boolean = true,
     val reachedStart: Boolean = false,
-    val uploads: Int = 0,
     val replyTo: ChatMessage? = null,
     /** Someone you don't share a gang with wants to message you. */
     val incomingRequest: Boolean = false,
@@ -171,6 +172,8 @@ data class ChatUiState(
     val editing: ChatMessage? = null,
     /** User ids of people typing right now. */
     val typing: List<String> = emptyList(),
+    /** A DM with someone I've blocked. */
+    val blocked: Boolean = false,
     /** What you'd typed here last time and didn't send (null while loading). */
     val initialDraft: String? = null,
     /** Pinned messages, newest pin first. */
@@ -216,6 +219,8 @@ data class ChatActions(
     val detailsFor: (ChatMessage) -> List<Pair<String, String>> = { emptyList() },
     val onAcceptRequest: () -> Unit = {},
     val onDeclineRequest: () -> Unit = {},
+    val onBlockRequest: () -> Unit = {},
+    val onUnblock: () -> Unit = {},
     val canEdit: (ChatMessage) -> Boolean = { false },
     val onEdit: (ChatMessage) -> Unit = {},
     val onCancelEdit: () -> Unit = {},
@@ -271,7 +276,7 @@ fun ChatScreen(
     }
 
     val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-        if (uris.isNotEmpty()) vm.sendImages(context, uris)
+        if (uris.isNotEmpty()) vm.sendImages(uris)
     }
     // The camera's photo (or one picked to be seen once) is looked at before it's sent.
     var review by rememberSaveable { mutableStateOf<String?>(null) }
@@ -287,17 +292,13 @@ fun ChatScreen(
         )
     }
     val pickOnce = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) { reviewOnce = true; review = uri.toString() } }
-    var reviewCaption by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(vm.unsentPhoto) {
-        val back = vm.unsentPhoto ?: return@LaunchedEffect
-        reviewOnce = back.once; reviewCaption = back.caption; review = back.uri.toString()
-        vm.unsentPhoto = null
-    }
     review?.let { photo ->
         val uri = android.net.Uri.parse(photo)
-        PhotoReview(uri, startOnce = reviewOnce, startCaption = reviewCaption, onDismiss = { review = null; reviewCaption = ""; vm.discardShot(uri) }) { caption, once -> review = null; reviewCaption = ""; vm.sendPhoto(uri, caption, once) }
+        PhotoReview(uri, startOnce = reviewOnce, onDismiss = { review = null; vm.discardShot(uri) }) { caption, once -> review = null; vm.sendPhoto(uri, caption, once) }
     }
     val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::sendFile) }
+
+    val saveMedia = rememberGallerySaver(say = { vm.error = it }) { vm.saveMedia(it) }
 
     // "Tap to join" on a call: needs the mic, then opens the call screen.
     var callToJoin by remember { mutableStateOf<String?>(null) }
@@ -319,13 +320,15 @@ fun ChatScreen(
         }
     }
 
+    val blocked by c.blocks.people.collectAsStateWithLifecycle()
     ChatContent(
         ctx = ctx,
         state = ChatUiState(
-            vm.messages, vm.reactions, vm.loaded, vm.reachedStart, vm.uploads, vm.replyTo,
+            vm.messages, vm.reactions, vm.loaded, vm.reachedStart, vm.replyTo,
             incomingRequest = vm.incomingRequest, outgoingRequest = vm.outgoingRequest,
             editing = vm.editing,
             typing = vm.typing,
+            blocked = ctx.other?.let { o -> blocked.any { it.id == o.id } } == true,
             initialDraft = vm.initialDraft,
             pinned = vm.pinned,
             votes = vm.votes,
@@ -356,7 +359,7 @@ fun ChatScreen(
             onSticker = vm::sendSticker,
             onGif = { vm.sendGif(it) },
             onOpenFile = { stepOut(); vm.openFile(context, it) },
-            onSaveMedia = { vm.saveMedia(it) },
+            onSaveMedia = saveMedia,
             onSaveSticker = { vm.saveSticker(it) },
             onForward = vm::forward,
             onRemoveLink = vm::removeLink,
@@ -374,6 +377,8 @@ fun ChatScreen(
             detailsFor = vm::detailsFor,
             onAcceptRequest = vm::acceptRequest,
             onDeclineRequest = { vm.declineRequest(onClosed) },
+            onBlockRequest = { vm.blockRequest(onClosed) },
+            onUnblock = vm::unblock,
             canEdit = vm::canEdit,
             onEdit = vm::startEdit,
             onCancelEdit = vm::cancelEdit,
@@ -638,13 +643,7 @@ fun ChatContent(
             }
         }
 
-        if (state.uploads > 0) {
-            Text(
-                "Encrypting and uploading ${state.uploads}…", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
-            )
-        }
-        if (state.typing.isNotEmpty()) TypingLine(state.typing.map { ctx.nameOf(it).substringBefore(' ') }, ctx.isDm)
+        if (state.typing.isNotEmpty() && !state.blocked) TypingLine(state.typing.map { ctx.nameOf(it).substringBefore(' ') }, ctx.isDm)
         state.link?.takeIf { ctx.canSendMessages && state.editing == null }?.let { LinkDraft(it, actions.onRemoveLink) }
         state.replyTo?.let { target -> ReplyBanner(target, ctx, onClose = { actions.onReply(null) }) }
         state.editing?.let { target ->
@@ -655,7 +654,9 @@ fun ChatContent(
         }
         if (state.outgoingRequest) RequestNote("Message request sent. ${ctx.title.substringBefore(' ')} sees your messages and can accept.")
         if (state.incomingRequest) {
-            RequestBar(ctx, actions.onAcceptRequest, actions.onDeclineRequest)
+            RequestBar(ctx, actions.onAcceptRequest, actions.onDeclineRequest, actions.onBlockRequest)
+        } else if (state.blocked) {
+            BlockedBar(ctx.title.substringBefore(' '), actions.onUnblock)
         } else if (ctx.canSendMessages) {
             // "@ar" right before the cursor: suggest people to tag (gangs only).
             val query = if (ctx.isDm) null else mentionQuery(draft)
@@ -855,7 +856,9 @@ private fun RequestNote(text: String) {
 
 /** Instead of the input on a message request: who it's from, and accept or decline. */
 @Composable
-private fun RequestBar(ctx: GroupContext, onAccept: () -> Unit, onDecline: () -> Unit) {
+private fun RequestBar(ctx: GroupContext, onAccept: () -> Unit, onDecline: () -> Unit, onBlock: () -> Unit) {
+    var blocking by remember { mutableStateOf(false) }
+    if (blocking) BlockDialog(ctx.title, onDismiss = { blocking = false }) { blocking = false; onBlock() }
     val scheme = MaterialTheme.colorScheme
     val other = ctx.other
     Surface(color = scheme.surfaceContainerHigh, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth().padding(12.dp)) {
@@ -872,6 +875,20 @@ private fun RequestBar(ctx: GroupContext, onAccept: () -> Unit, onDecline: () ->
                 OutlinedButton(onClick = onDecline, modifier = Modifier.weight(1f)) { Text("Decline") }
                 Button(onClick = onAccept, modifier = Modifier.weight(1f)) { Text("Accept") }
             }
+            TextButton(onClick = { blocking = true }, modifier = Modifier.padding(top = 4.dp)) { Text("Block", color = scheme.error) }
+        }
+    }
+}
+
+/** Instead of the input in a DM with someone I've blocked. */
+@Composable
+private fun BlockedBar(name: String, onUnblock: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(color = scheme.surfaceContainerHigh, shape = RoundedCornerShape(28.dp), modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            GngIcon(GngIcons.Block, null, tint = scheme.onSurfaceVariant, size = 20.dp)
+            Text("You blocked $name", style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+            TextButton(onClick = onUnblock) { Text("Unblock") }
         }
     }
 }

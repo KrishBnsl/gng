@@ -21,10 +21,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -46,9 +48,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.gng.app.call.CallActivity
 import com.gng.app.container
+import com.gng.app.data.PersonCard
 import com.gng.app.data.Profile
 import com.gng.app.ui.components.Avatar
 import com.gng.app.ui.components.GngIcon
@@ -76,13 +80,18 @@ fun PersonSheet(profile: Profile, isMe: Boolean, onDismiss: () -> Unit, onMessag
     var viewing by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingVideo by remember { mutableStateOf<Boolean?>(null) }
+    val blocks by c.blocks.people.collectAsStateWithLifecycle()
+    val blocked = blocks.any { it.id == profile.id }
+    var confirmBlock by remember { mutableStateOf(false) }
+    fun setBlocked(on: Boolean) = scope.launch { runCatching { c.blocks.set(profile.card(), on) }.onSuccess { error = null }.onFailure { error = it.friendly() } }
+    if (confirmBlock) BlockDialog(profile.displayName, onDismiss = { confirmBlock = false }) { confirmBlock = false; setBlocked(true) }
 
     fun call(video: Boolean) {
         scope.launch {
             runCatching {
                 val dm = c.chat.openDm(profile.id)
                 context.startActivity(CallActivity.intent(context, "", CallActivity.ACTION_SHOW))
-                c.calls.start(dm.id, profile.displayName, video)
+                c.calls.start(dm.id, profile.displayName, video, isDm = true)
             }.onFailure { error = it.friendly() }
             onDismiss()
         }
@@ -125,15 +134,36 @@ fun PersonSheet(profile: Profile, isMe: Boolean, onDismiss: () -> Unit, onMessag
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp)) }
             if (!isMe) {
                 Spacer(Modifier.height(20.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+                if (blocked) Text("You blocked them", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
                     ActionButton(GngIcons.ChatBubble, "Message", Modifier.weight(1f)) { onDismiss(); onMessage(profile.id) }
                     ActionButton(GngIcons.Call, "Voice", Modifier.weight(1f)) { startCall(video = false) }
                     ActionButton(GngIcons.Videocam, "Video", Modifier.weight(1f)) { startCall(video = true) }
+                }
+                TextButton(onClick = { if (blocked) setBlocked(false) else confirmBlock = true }, modifier = Modifier.padding(top = 8.dp)) {
+                    GngIcon(GngIcons.Block, null, size = 18.dp, tint = MaterialTheme.colorScheme.error)
+                    Text(if (blocked) "Unblock" else "Block", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 8.dp))
                 }
             }
         }
     }
     if (viewing) PhotoViewer(profile.avatarUrl, profile.displayName, profile.id, onDismiss = { viewing = false })
+}
+
+fun Profile.card() = PersonCard(id, displayName, username, avatarUrl, college)
+
+/** Asks before blocking, and says what it does. */
+@Composable
+fun BlockDialog(name: String, onDismiss: () -> Unit, onBlock: () -> Unit) {
+    val first = name.substringBefore(' ')
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { GngIcon(GngIcons.Block, null) },
+        title = { Text("Block $first?") },
+        text = { Text("You two can't message or call each other in a DM. In gangs you're both in, nothing changes. $first isn't told.") },
+        confirmButton = { TextButton(onClick = onBlock) { Text("Block", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable

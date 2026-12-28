@@ -3,6 +3,7 @@ package com.gng.app.data
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.auth.status.SessionStatus
+import io.github.jan.supabase.auth.user.UserSession
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
@@ -17,15 +18,19 @@ import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -98,6 +103,12 @@ class AuthRepository(private val client: SupabaseClient) {
     suspend fun confirm(password: String) = signIn(client.auth.currentUserOrNull()?.email ?: error("Not logged in"), password)
 
     suspend fun signOut() = client.auth.signOut()
+
+    /** The login as it's kept on this phone, also when it can't be renewed right now. */
+    suspend fun session(): UserSession? = client.auth.currentSessionOrNull() ?: runCatching { client.auth.sessionManager.loadSession() }.getOrNull()
+
+    /** Logs out on this phone only, without the server. */
+    suspend fun forget() = client.auth.clearSession()
 }
 
 class ProfileRepository(private val client: SupabaseClient) {
@@ -205,6 +216,37 @@ class GroupRepository(private val client: SupabaseClient) {
         })
     }
 
+    /** Admins only. Takes them out of the gang's channels too. */
+    suspend fun remove(groupId: String, userId: String) {
+        client.postgrest.rpc("remove_member", buildJsonObject {
+            put("p_group", groupId)
+            put("p_user", userId)
+        })
+    }
+
+    /** Whether an admin removed me from this gang. */
+    suspend fun removal(groupId: String, myId: String): Removal? =
+        client.from("group_removals").select { filter { eq("group_id", groupId); eq("user_id", myId) } }.decodeSingleOrNull()
+
+    /** Fires when I'm removed from a gang. */
+    fun removals(myId: String): Flow<Unit> = rowChanges(client, "group_removals", "user_id", myId)
+
+    suspend fun askToRejoin(code: String) {
+        client.postgrest.rpc("ask_to_rejoin", buildJsonObject { put("p_code", code) })
+    }
+
+    /** People who were removed and would like to come back, for admins. */
+    suspend fun rejoinRequests(groupId: String): List<PersonCard> =
+        client.postgrest.rpc("rejoin_requests", buildJsonObject { put("p_group", groupId) }).decodeList<RejoinRow>().map { PersonCard(it.id, it.displayName, it.username, it.avatarUrl) }
+
+    suspend fun answerRejoin(groupId: String, userId: String, accept: Boolean) {
+        client.postgrest.rpc("answer_rejoin", buildJsonObject {
+            put("p_group", groupId)
+            put("p_user", userId)
+            put("p_accept", accept)
+        })
+    }
+
     /** Uploads a square JPEG to the group's folder and returns its public URL. */
     suspend fun uploadPhoto(groupId: String, jpeg: ByteArray): String {
         val path = "$groupId/${UUID.randomUUID()}.jpg"
@@ -227,6 +269,39 @@ class GroupRepository(private val client: SupabaseClient) {
 
 }
 
+@Serializable
+private data class RejoinRow(
+    @SerialName("user_id") val id: String,
+    @SerialName("display_name") val displayName: String,
+    val username: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+)
+
+/**
+ * The people I've blocked: we can't message or call each other in a DM. Gangs we're both in stay as they are. The
+ * server enforces it, and only tells me.
+ */
+class Blocks(private val client: SupabaseClient, private val myId: () -> String?) {
+    private val _people = MutableStateFlow<List<PersonCard>>(emptyList())
+    val people: StateFlow<List<PersonCard>> = _people
+
+    suspend fun load() {
+        val me = myId()
+        val now = client.postgrest.rpc("my_blocks").decodeList<PersonCard>()
+        if (me == myId()) _people.value = now
+    }
+
+    suspend fun set(person: PersonCard, blocked: Boolean) {
+        client.postgrest.rpc("set_blocked", buildJsonObject {
+            put("p_user", person.id)
+            put("p_blocked", blocked)
+        })
+        _people.update { all -> all.filterNot { it.id == person.id }.let { if (blocked) listOf(person) + it else it } }
+    }
+
+    fun forget() { _people.value = emptyList() }
+}
+
 class PlansRepository(private val client: SupabaseClient) {
     suspend fun upcoming(groupId: String): List<Plan> =
         client.from("plans").select {
@@ -247,6 +322,17 @@ class PlansRepository(private val client: SupabaseClient) {
 
     suspend fun delete(planId: String) {
         client.from("plans").delete { filter { eq("id", planId) } }
+    }
+
+    /** Everyone's answers stay. The database only lets whoever made it do this. */
+    suspend fun update(planId: String, to: NewPlan) {
+        // Built by hand so an emptied place or note is sent too.
+        client.from("plans").update(buildJsonObject {
+            put("title", to.title)
+            put("place", to.place)
+            put("starts_at", to.startsAt)
+            put("note", to.note)
+        }) { filter { eq("id", planId) } }
     }
 
     suspend fun rsvp(plan: Plan, answer: String) {
@@ -333,6 +419,15 @@ class StudyRepository(private val client: SupabaseClient) {
 
     suspend fun addExam(exam: NewExam) {
         client.from("exams").insert(exam)
+    }
+
+    suspend fun deleteExam(id: String) {
+        client.from("exams").delete { filter { eq("id", id) } }
+    }
+
+    suspend fun deleteMaterial(m: Material) {
+        client.from("materials").delete { filter { eq("id", m.id) } }
+        m.storagePath?.let { client.storage.from("materials").delete(it) }
     }
 
     suspend fun materials(groupId: String): List<Material> =

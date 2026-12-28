@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,12 +40,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextMotion
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -101,11 +105,12 @@ fun ChatCard(
     val back = if (kind == CardKind.Person) tide.person else color.color
     val ink = if (kind == CardKind.Person) tide.ink else color.ink
     var at by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var written by remember { mutableStateOf(row.title) }
+    var name by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val spot by rememberUpdatedState<() -> CardSpot?> {
         at?.takeIf { it.isAttached }?.let { c ->
-            val x = with(density) { (if (kind == CardKind.Person) 78.dp else 22.dp).toPx() }
-            val y = with(density) { (if (kind == CardKind.Person) 15.dp else 18.dp).toPx() }
-            CardSpot(Rect(c.positionInWindow(), androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat())), back, ink, Offset(x, y), with(density) { nameSize(kind, row.title).sp.toPx() }, row.title)
+            val title = name?.takeIf { it.isAttached }?.let { c.localPositionOf(it, Offset.Zero) } ?: Offset.Zero
+            CardSpot(Rect(c.positionInWindow(), androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat())), back, ink, title, with(density) { nameSize(kind, row.title).sp.toPx() }, row.title, written)
         }
     }
     if (stage != null) {
@@ -128,15 +133,18 @@ fun ChatCard(
             .combinedClickable(press, null, onClick = onClick, onLongClickLabel = "Options", onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onHold() }),
     ) {
         Column {
-            CardBody(row, kind, color, pinned, inCall, onJoinCall)
+            CardBody(row, kind, color, pinned, inCall, onJoinCall, onName = { written = it }, onNamePlaced = { name = it })
             if (!last) Spacer(Modifier.height(CARD_TUCK))
         }
     }
 }
 
-/** What's written on a card. [named] false leaves a gap for the name, which flies into the chat on its own. */
+/** A line of text the way it was drawn: with "…" where it was cut short. */
+internal fun TextLayoutResult.written(): String = layoutInput.text.text.let { if (isLineEllipsized(0)) it.take(getLineEnd(0, visibleEnd = true)) + "…" else it }
+
+/** What's written on a card. [named] false leaves a gap for the name, which flies into the chat on its own; [onName] hears what fitted of it, [onNamePlaced] where it is. */
 @Composable
-fun CardBody(row: ConversationRow, kind: CardKind, color: ChatColor, pinned: Boolean, inCall: Boolean, onJoinCall: () -> Unit, named: Boolean = true) {
+fun CardBody(row: ConversationRow, kind: CardKind, color: ChatColor, pinned: Boolean, inCall: Boolean, onJoinCall: () -> Unit, named: Boolean = true, onName: (String) -> Unit = {}, onNamePlaced: (LayoutCoordinates) -> Unit = {}) {
     val tide = LocalTide.current
     val conv = row.conversation
     val unread = conv.unreadCount > 0
@@ -144,7 +152,8 @@ fun CardBody(row: ConversationRow, kind: CardKind, color: ChatColor, pinned: Boo
         val size = nameSize(kind, row.title)
         Text(
             row.title, fontFamily = NameFont, fontWeight = FontWeight.ExtraBold, fontSize = size.sp, lineHeight = (size * 1.08f).sp, letterSpacing = (-0.03).em,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (named) LocalContentColor.current else Color.Transparent, modifier = modifier,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (named) LocalContentColor.current else Color.Transparent, modifier = modifier.onPlaced(onNamePlaced),
+            style = LocalTextStyle.current.copy(textMotion = TextMotion.Animated), onTextLayout = { onName(it.written()) },
         )
     }
     val marks = @Composable {

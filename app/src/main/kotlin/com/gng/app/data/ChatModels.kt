@@ -1,8 +1,10 @@
 package com.gng.app.data
 
+import android.net.Uri
 import com.gng.core.Waveform
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.io.File
 import java.time.Instant
 
 // --- rows as they live in Postgres -----------------------------------------
@@ -183,6 +185,7 @@ data class CallRow(
     val video: Boolean = false,
     @SerialName("started_at") val startedAt: String,
     @SerialName("ended_at") val endedAt: String? = null,
+    @SerialName("answered_at") val answeredAt: String? = null,
 )
 
 // --- what's inside the encryption -------------------------------------------
@@ -261,6 +264,24 @@ fun onceDone(m: ChatMessage, members: Collection<String>, votes: Set<String>, no
     return (others.isNotEmpty() && others.all { it in votes }) || m.createdAt.isBefore(now.minusSeconds(OnceInfo.DAYS * 86_400))
 }
 
+/** A copy of a file I'm sending, kept by gng until it's uploaded: [path] on this phone. */
+@Serializable
+data class Outgoing(
+    val path: String, val name: String, val mime: String, val caption: String? = null, val once: Boolean = false, val sticker: Boolean = false,
+    /** One to send as it is, even if it's a picture. */
+    val asFile: Boolean = false,
+    val w: Int? = null, val h: Int? = null,
+) {
+    /** A big video stays where it is: then this is its address in the gallery. */
+    val uri: Uri get() = if (path.startsWith("content:")) Uri.parse(path) else Uri.fromFile(File(path))
+    val isImage get() = mime.startsWith("image/")
+    val isVideo get() = mime.startsWith("video/")
+    /** Kinds of picture that are more than a photo, and are sent as they are. */
+    private val isMoving get() = "gif" in mime || "svg" in mime
+    /** Whether it arrives as a photo in the chat. */
+    val asPhoto get() = isImage && (!asFile || !isMoving)
+}
+
 @Serializable
 data class Payload(
     /** text | image | file | sticker | reaction, or locally: event | locked | legacy */
@@ -290,6 +311,8 @@ data class Payload(
     val link: LinkInfo? = null,
     /** Sent on from another chat. */
     @SerialName("fwd") val forwarded: Boolean? = null,
+    /** Only on this phone, never sent: the file of a message I'm sending, until it's uploaded. */
+    val outgoing: Outgoing? = null,
 ) {
     val isDeleted get() = t == "deleted"
     fun mentions(userId: String) = mentions?.contains(userId) == true
@@ -302,9 +325,9 @@ data class Payload(
     }
 
     /** One line for previews, notifications and reply quotes. */
-    fun preview(): String = when (t) {
+    fun preview(): String = if (outgoing?.once == true) "📷 View-once photo" else when (t) {
         "image" -> "📷 Photo" + (text?.let { " · $it" } ?: "")
-        "file" -> if (voice != null) "🎤 Voice message (${Waveform.clock(voice.durationMs)})" else if (video != null) "🎥 Video (${Waveform.clock(video.durationMs)})" else "📎 ${media?.name ?: "File"}"
+        "file" -> if (voice != null) "🎤 Voice message (${Waveform.clock(voice.durationMs)})" else if (video != null) "🎥 Video (${Waveform.clock(video.durationMs)})" else "📎 ${media?.name ?: outgoing?.name ?: "File"}"
         "sticker" -> "Sticker"
         "locked" -> "🔒 Message (waiting to unlock)"
         "deleted" -> "This message was deleted"

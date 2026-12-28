@@ -1,0 +1,8 @@
+# The same line endings everywhere: some tests compare text exactly, and the scripts have to run in a Unix shell.
+* text=auto eol=lf
+*.bat -text
+*.jar binary
+*.png binary
+*.webp binary
+*.ttf binary
+*.woff2 binary

@@ -4,6 +4,7 @@ import { inBrowser } from "./driver.mjs";
 
 const C = "Chai Club";
 const profile = (p, name, change) => p.run((n, c) => { Object.assign(T.find(n), c); }, name, change);
+const gangId = (p) => p.run((c) => T.chat(c).id, C);
 const choose = (p, sel, name = "me.png", w = 900, h = 300) => p.run(async (s, n, a, b) => {
   const c = Object.assign(document.createElement("canvas"), { width: a, height: b }), d = new DataTransfer();
   c.getContext("2d").fillRect(0, 0, a, b);
@@ -156,4 +157,43 @@ inBrowser("notes for an exam: added to it, counted, and shown on their own", asy
   await p.fill(".sheet input[placeholder^='Unit 3']", "OSI layers"); await p.fill(".sheet input[type=url]", "https://example.com/osi"); await p.click(".sheet .primary");
   await p.see(".note-row", "OSI layers"); await p.see(".exam", "1 note"); await p.gone(".note-row", "Normal forms");
   await p.click(".showing button", "Show all"); await p.see(".note-row", "Normal forms"); await p.see(".note-row", "OSI layers");
+});
+
+inBrowser("a plan can be changed: answers stay, the chat hears about a new time, and only its maker may", async (p) => {
+  await p.start();
+  const id = await p.run(async (g) => {
+    const a = await T.friend("Asha Rao"), at = new Date(); at.setDate(at.getDate() + 1); at.setHours(13, 0, 0, 0);
+    await a.addPlan({ group_id: g, kind: "outing", title: "Asha's trip", place: null, starts_at: at.toISOString() });
+    T.server.write("plans", { group_id: g, kind: "lunch", title: "Lunch together?", place: "Mic Mac", note: "bring cash", starts_at: at.toISOString() }, "me-id");
+    const mine = T.server.table("plans").find((x) => x.created_by === "me-id");
+    await a.rsvp(mine, "in");
+    return mine.id;
+  }, await gangId(p));
+  await p.open(C); await p.tool("Plans and exams");
+  await p.see(".plan", "1 going: Asha");
+  assert.equal(await p.run(() => document.querySelectorAll(".plan [aria-label='Change plan']").length), 1, "not Asha's");
+  const g = await gangId(p), change = () => p.click(".plan [aria-label='Change plan']"), messages = () => p.run((g) => T.server.table("messages").filter((m) => m.group_id === g && m.user_id === "me-id" && m.kind === "text").length, g);
+  const before = await messages();
+  // Another title: nobody has to be told.
+  await change(); await p.see(".sheet h2", "Change plan"); await p.fill(".sheet [name=title]", "Big lunch"); await p.click(".sheet .primary"); await p.see(".plan", "Big lunch");
+  assert.equal(await messages(), before);
+  await change(); await p.run(() => { const e = $t(".sheet [name=when]"); e.value = e.value.slice(0, 11) + "14:30"; }); await p.fill(".sheet [name=place]", "Nescafe"); await p.fill(".sheet [name=note]", ""); await p.click(".sheet .primary");
+  await p.see(".plan", "Nescafe"); await p.see(".plan", "1 going: Asha");
+  await p.see(".messages", "Changed plan: Big lunch");
+  const now = await p.run((id) => { const x = T.server.table("plans").find((r) => r.id === id); return [x.title, x.place, x.note, new Date(x.starts_at).getHours(), new Date(x.starts_at).getMinutes()]; }, id);
+  assert.deepEqual(now, ["Big lunch", "Nescafe", null, 14, 30]);
+});
+
+inBrowser("your own exams can be deleted, after asking", async (p) => {
+  await p.start();
+  await p.run(async (g) => {
+    const { campusDate } = await import("./js/format.js"), exam_date = campusDate(new Date(Date.now() + 5 * 86400_000)), a = await T.friend("Asha Rao");
+    await a.addExam({ group_id: g, subject: "Networks", kind: "quiz", exam_date });
+    T.server.write("exams", { group_id: g, subject: "Wrong one", kind: "quiz", exam_date }, "me-id");
+  }, await gangId(p));
+  await p.open(C); await p.tool("Plans and exams");
+  await p.see(".exam", "Networks"); await p.gone("[aria-label='Delete Networks']");
+  await p.click("[aria-label='Delete Wrong one']"); await p.see(".sheet", "It disappears for everyone"); await p.click(".sheet button", "Delete");
+  await p.gone(".exam", "Wrong one"); await p.see(".exam", "Networks");
+  assert.deepEqual(await p.run(() => T.server.table("exams").map((x) => x.subject)), ["Networks"]);
 });

@@ -63,6 +63,13 @@ private data class NeededShare(
 /** A conversation key that's ready to encrypt with. */
 class EpochKey(val epoch: Int, val key: ByteArray)
 
+/** The keys a chat is encrypted with. */
+interface ChatKeys {
+    /** The key for [epoch] in [groupId], or null if it wasn't wrapped for this device. */
+    suspend fun keyFor(groupId: String, epoch: Int, myId: String): ByteArray?
+    suspend fun sendingKey(groupId: String, myId: String): EpochKey
+}
+
 /**
  * End-to-end encryption for conversations.
  *
@@ -78,9 +85,21 @@ class EpochKey(val epoch: Int, val key: ByteArray)
  * Opened epoch keys are kept in [ChatCache] (app-private, like the decrypted messages), so a
  * notification can be decrypted without a network round trip.
  */
-class E2ee(private val context: Context, private val client: SupabaseClient, private val cache: ChatCache) {
-    @Volatile private var loadedIdentity: IdentityKeys? = null
-    private val identity: IdentityKeys get() = loadedIdentity ?: synchronized(this) { loadedIdentity ?: IdentityKeys(context).also { loadedIdentity = it } }
+class E2ee(private val context: Context, private val client: SupabaseClient, private val cache: ChatCache, private val account: () -> String?) : ChatKeys {
+    /** Whose it is, and the key. */
+    @Volatile private var loadedIdentity: Pair<String, IdentityKeys>? = null
+    private val identity: IdentityKeys get() {
+        val now = loadedIdentity
+        val who = account() ?: now?.first ?: error("Not logged in")
+        if (now?.first == who) return now.second
+        return synchronized(this) {
+            loadedIdentity?.takeIf { it.first == who }?.second ?: IdentityKeys(context, who).also {
+                // Someone else's chats.
+                if (loadedIdentity != null) { keys.clear(); sendKeys.clear() }
+                loadedIdentity = who to it
+            }
+        }
+    }
     private val keys = ConcurrentHashMap<String, ByteArray>()
     private val sendKeys = ConcurrentHashMap<String, Pair<Long, EpochKey>>()
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -94,7 +113,8 @@ class E2ee(private val context: Context, private val client: SupabaseClient, pri
 
     /** Becomes the phone the backup is from. */
     suspend fun replaceIdentity(exported: String, keyId: String) = withContext(Dispatchers.IO) {
-        synchronized(this@E2ee) { loadedIdentity = IdentityKeys.replace(context, exported, keyId) }
+        val who = account() ?: error("Not logged in")
+        synchronized(this@E2ee) { loadedIdentity = who to IdentityKeys.replace(context, who, exported, keyId) }
         keys.clear()
         sendKeys.clear()
     }
@@ -153,8 +173,7 @@ class E2ee(private val context: Context, private val client: SupabaseClient, pri
     suspend fun publicKeyOf(userId: String): UserKey? =
         client.from("user_keys").select { filter { eq("user_id", userId) } }.decodeSingleOrNull()
 
-    /** The key for [epoch] in [groupId], or null if it wasn't wrapped for this device. */
-    suspend fun keyFor(groupId: String, epoch: Int, myId: String): ByteArray? {
+    override suspend fun keyFor(groupId: String, epoch: Int, myId: String): ByteArray? {
         keys["$groupId:$epoch"]?.let { return it }
         cache.getRaw(diskKey(groupId, epoch))?.let { saved ->
             return runCatching { saved.unb64() }.getOrNull()?.also { keys["$groupId:$epoch"] = it }
@@ -218,7 +237,7 @@ class E2ee(private val context: Context, private val client: SupabaseClient, pri
      * Fast path: with a key already in hand, sending never waits; if it hasn't been checked for a
      * while, the check (a few queries) runs in the background and the next message uses its result.
      */
-    suspend fun sendingKey(groupId: String, myId: String): EpochKey {
+    override suspend fun sendingKey(groupId: String, myId: String): EpochKey {
         sendKeys[groupId]?.let { (checkedAt, key) ->
             if (System.currentTimeMillis() - checkedAt > RECHECK_MS) background.launch { runCatching { recheck(groupId, myId) } }
             return key
@@ -241,6 +260,9 @@ class E2ee(private val context: Context, private val client: SupabaseClient, pri
     fun invalidate(groupId: String) {
         sendKeys.remove(groupId)
     }
+
+    /** Someone left or was removed: from the gang's channels too, so every chat looks again before its next message. */
+    fun invalidateAll() = sendKeys.clear()
 
     private suspend fun resolveSendingKey(groupId: String, myId: String): EpochKey {
         repeat(4) {

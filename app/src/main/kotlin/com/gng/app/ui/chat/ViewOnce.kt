@@ -52,8 +52,8 @@ import kotlinx.coroutines.withContext
 
 /** The photo you just took (or picked), before it goes out: a caption, and whether it can only be opened once. */
 @Composable
-fun PhotoReview(photo: Uri, startOnce: Boolean, startCaption: String, onDismiss: () -> Unit, onSend: (caption: String, once: Boolean) -> Unit) {
-    var caption by rememberSaveable { mutableStateOf(startCaption) }
+fun PhotoReview(photo: Uri, startOnce: Boolean, onDismiss: () -> Unit, onSend: (caption: String, once: Boolean) -> Unit) {
+    var caption by rememberSaveable { mutableStateOf("") }
     var once by rememberSaveable { mutableStateOf(startOnce) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding().imePadding()) {

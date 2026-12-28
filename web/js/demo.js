@@ -10,6 +10,7 @@ const DEFAULT_KEYS = {
   plan_rsvps: ["plan_id", "user_id"], message_pins: ["message_id"], web_links: ["user_id", "id"],
   material_votes: ["material_id", "user_id"], lunch_logs: ["user_id", "day"], locations: ["user_id"], hidden_chats: ["user_id", "group_id"], sticker_keys: ["user_id"], stickers: ["user_id", "id"],
   key_backups: ["user_id"], attendance: ["user_id", "day", "starts", "subject"], attendance_subjects: ["user_id", "subject"], bored: ["user_id", "group_id"],
+  group_removals: ["group_id", "user_id"], blocks: ["blocker", "blocked"],
 };
 const MINE = ["user_keys", "messages", "reactions", "poll_votes", "plan_rsvps", "web_links", "material_votes", "locations", "timetable_slots", "lunch_logs", "sticker_keys", "stickers", "attendance", "attendance_subjects", "hidden_chats"]; // user_id defaults to the caller
 
@@ -33,6 +34,10 @@ export class DemoServer {
   write(table, row, userId, upsert) {
     const rows = this.table(table);
     if (MINE.includes(table)) row = { user_id: userId, ...row };
+    if (["messages", "reactions", "poll_votes", "calls"].includes(table)) {
+      const key = this.table("groups").find((g) => g.id === row.group_id)?.dm_key;
+      if (key && this.table("blocks").some((b) => key.includes(b.blocker) && key.includes(b.blocked))) throw new Error("This can't be sent");
+    }
     if (["plans", "exams", "zones"].includes(table)) row = { created_by: userId, ...row };
     if (table === "materials") row = { uploaded_by: userId, ...row };
     if (table === "stickers") row = { ...row, updated_at: new Date().toISOString(), deleted_at: row.deleted_at && new Date().toISOString() };
@@ -129,6 +134,7 @@ class DemoClient {
   canSee(table, row) {
     if (["web_links", "key_backups"].includes(table)) return row.user_id === this.userId;
     if (table === "groups") return this.member(row.id);
+    if (table === "group_removals") return row.user_id === this.userId || isAdmin(this.server, row.group_id, this.userId);
     if (["locations", "stickers", "sticker_keys", "attendance", "attendance_subjects", "hidden_chats"].includes(table)) return row.user_id === this.userId;
     return row.group_id == null || this.member(row.group_id);
   }
@@ -183,6 +189,8 @@ function addChannel(s, me, parent_id, name, adminsOnly, announcements) {
   for (const m of s.table("group_members").filter((x) => x.group_id === parent_id)) s.write("group_members", { ...m, group_id: c.id }, me, true);
   return c;
 }
+const named = (s, id) => s.table("profiles").find((p) => p.id === id).display_name;
+const removal = (s, group, user) => s.table("group_removals").find((r) => r.group_id === group && r.user_id === user);
 const isAdmin = (s, group, user) => s.table("group_members").some((m) => m.group_id === group && m.user_id === user && m.role === "admin");
 const RPC = {
   publish_epoch(s, me, { gid, p_epoch, p_wraps }) {
@@ -296,9 +304,41 @@ const RPC = {
   join_group(s, me, { p_code }) {
     const g = s.table("groups").find((x) => x.invite_code === p_code);
     if (!g) throw new Error("no group with that code");
+    if (removal(s, g.id, me)) throw new Error("You were removed from this gang. An admin has to let you back in.");
     s.write("group_members", { group_id: g.id, user_id: me, role: "member" }, me, true);
     s.write("messages", { group_id: g.id, user_id: null, kind: "system", body: `${s.table("profiles").find((p) => p.id === me).display_name} joined the gang` }, me);
     return g;
+  },
+  remove_member(s, me, { p_group, p_user }) {
+    if (!isAdmin(s, p_group, me)) throw new Error("Only admins can remove people");
+    const all = [p_group, ...s.table("groups").filter((g) => g.parent_id === p_group).map((g) => g.id)];
+    s.tables.group_members = s.table("group_members").filter((m) => m.user_id !== p_user || !all.includes(m.group_id));
+    s.write("group_removals", { group_id: p_group, user_id: p_user, removed_at: now(), asked_at: null }, me, true);
+    s.write("messages", { group_id: p_group, user_id: me, kind: "system", body: `${named(s, me)} removed ${named(s, p_user)}` }, me);
+  },
+  ask_to_rejoin(s, me, { p_code }) {
+    const r = removal(s, s.table("groups").find((x) => x.invite_code === p_code)?.id, me);
+    if (!r) throw new Error("You can just join this gang");
+    if (!f.rejoin(r).canAsk) throw new Error("You can't ask yet. Try again later.");
+    s.write("group_removals", { ...r, asked_at: now() }, me, true);
+    s.write("messages", { group_id: r.group_id, user_id: null, kind: "system", body: `${named(s, me)} wants to come back. Admins can answer in the gang's settings.` }, me);
+  },
+  rejoin_requests: (s, me, { p_group }) => (isAdmin(s, p_group, me) ? s.table("group_removals").filter((r) => r.group_id === p_group && r.asked_at) : [])
+    .map((r) => { const p = s.table("profiles").find((x) => x.id === r.user_id); return { user_id: p.id, display_name: p.display_name, username: p.username, avatar_url: p.avatar_url, asked_at: r.asked_at }; }),
+  answer_rejoin(s, me, { p_group, p_user, p_accept }) {
+    if (!isAdmin(s, p_group, me)) throw new Error("Only admins can do that");
+    if (!p_accept) return void s.write("group_removals", { group_id: p_group, user_id: p_user, removed_at: now(), asked_at: null }, me, true);
+    s.tables.group_removals = s.table("group_removals").filter((r) => r.group_id !== p_group || r.user_id !== p_user);
+    s.write("group_members", { group_id: p_group, user_id: p_user, role: "member" }, me, true);
+    s.write("messages", { group_id: p_group, user_id: me, kind: "system", body: `${named(s, me)} let ${named(s, p_user)} back in` }, me);
+  },
+  my_blocks: (s, me) => s.table("blocks").filter((b) => b.blocker === me).map((b) => { const p = s.table("profiles").find((x) => x.id === b.blocked); return { id: p.id, display_name: p.display_name, username: p.username, avatar_url: p.avatar_url }; }),
+  set_blocked(s, me, { p_user, p_blocked }) {
+    s.tables.blocks = s.table("blocks").filter((b) => b.blocker !== me || b.blocked !== p_user);
+    if (!p_blocked) return;
+    const g = s.table("groups").find((x) => x.dm_key?.includes(me) && x.dm_key.includes(p_user));
+    if (g?.dm_status === "pending" && g.requested_by === p_user) RPC.respond_dm_request(s, me, { gid: g.id, p_accept: false });
+    s.write("blocks", { blocker: me, blocked: p_user }, me);
   },
   request_direct_chat(s, me, { p_other }) {
     const dm_key = [me, p_other].sort().join(":");

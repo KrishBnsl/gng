@@ -50,7 +50,7 @@ Android (Kotlin + Jetpack Compose) on a Supabase backend. Multiple gangs with gr
 ```
 app/        Android app (Compose UI, encryption, calls, push, Supabase repositories, location check-ins)
 core/       Pure Kotlin logic with unit tests (zones, timetables, birthdays, exams, polls, search)
-supabase/   Database schema, security policies, RPCs, triggers (migrations 0001 to 0021), and the `push` and `web-login` Edge Functions
+supabase/   Database schema, security policies, RPCs, triggers (migrations 0001 to 0022), and the `push` and `web-login` Edge Functions
 web/        gng in the browser, and the invite page (published to GitHub Pages)
 tools/      Icon and palette generators for the design system
 ```

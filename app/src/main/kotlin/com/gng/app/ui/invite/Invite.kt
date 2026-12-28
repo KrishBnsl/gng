@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.gng.app.container
 import com.gng.app.data.GangPreview
+import com.gng.app.data.Removal
 import com.gng.app.data.Group
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.components.GngSheet
@@ -60,6 +61,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import java.time.Instant
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 
@@ -161,10 +163,15 @@ fun JoinGangDialog(code: String, onDismiss: () -> Unit, onJoined: (Group) -> Uni
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var joining by remember { mutableStateOf(false) }
+    // An admin removed you from it: then you ask instead.
+    var removal by remember { mutableStateOf<Removal?>(null) }
     LaunchedEffect(code) {
         loading = true
         runCatching { c.groups.preview(code) }
-            .onSuccess { preview = it; if (it == null) error = "No gang has the code $code. It may have changed." }
+            .onSuccess {
+                removal = if (it == null || it.alreadyMember) null else runCatching { c.groups.removal(it.id, c.auth.userId!!) }.getOrNull()
+                preview = it; if (it == null) error = "No gang has the code $code. It may have changed."
+            }
             .onFailure { error = it.friendly() }
         loading = false
     }
@@ -180,6 +187,7 @@ fun JoinGangDialog(code: String, onDismiss: () -> Unit, onJoined: (Group) -> Uni
                     loading -> "Finding the gang…"
                     p == null -> "Can't find that gang"
                     p.alreadyMember -> "You're already in ${p.name}"
+                    removal != null -> "You were removed from ${p.name}"
                     else -> "Join ${p.name}?"
                 },
                 textAlign = TextAlign.Center,
@@ -190,6 +198,7 @@ fun JoinGangDialog(code: String, onDismiss: () -> Unit, onJoined: (Group) -> Uni
                 when {
                     loading -> CircularProgressIndicator(Modifier.size(28.dp))
                     p == null -> Text(error.orEmpty(), textAlign = TextAlign.Center)
+                    removal != null -> Text(error ?: removal!!.note(Instant.now()), textAlign = TextAlign.Center)
                     else -> Text(
                         (if (p.memberCount == 1) "1 member" else "${p.memberCount} members") +
                             if (error != null) "\n$error" else "",
@@ -202,6 +211,18 @@ fun JoinGangDialog(code: String, onDismiss: () -> Unit, onJoined: (Group) -> Uni
             when {
                 p == null -> TextButton(onClick = onDismiss) { Text("OK") }
                 p.alreadyMember -> FilledTonalButton(onClick = { onOpenExisting(p.id) }) { Text("Open") }
+                removal != null -> if (removal!!.canAsk(Instant.now())) Button(
+                    enabled = !joining,
+                    onClick = {
+                        joining = true
+                        scope.launch {
+                            runCatching { c.groups.askToRejoin(code) }
+                                .onSuccess { error = null; removal = removal?.copy(askedAt = Instant.now().toString()) }
+                                .onFailure { error = it.friendly() }
+                            joining = false
+                        }
+                    },
+                ) { Text(if (joining) "Asking…" else "Ask to come back") } else TextButton(onClick = onDismiss) { Text("OK") }
                 else -> Button(
                     enabled = !joining,
                     onClick = {
@@ -215,6 +236,6 @@ fun JoinGangDialog(code: String, onDismiss: () -> Unit, onJoined: (Group) -> Uni
                 ) { Text(if (joining) "Joining…" else "Join") }
             }
         },
-        dismissButton = { if (p != null) TextButton(onClick = onDismiss) { Text("Not now") } },
+        dismissButton = { if (p != null && removal?.canAsk(Instant.now()) != false) TextButton(onClick = onDismiss) { Text("Not now") } },
     )
 }

@@ -38,6 +38,8 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,7 +76,7 @@ fun ramp(p: Float, from: Float, to: Float): Float = ((p - from) / (to - from)).c
 fun mix(a: Float, b: Float, p: Float): Float = a + (b - a) * p
 
 /** Home steps back a little behind an open chat. */
-private fun homeScale(p: Float) = mix(1f, 0.95f, p.coerceIn(0f, 1f))
+internal fun homeScale(p: Float) = mix(1f, 0.95f, p.coerceIn(0f, 1f))
 
 /** The card a chat grows out of: where it is on screen, and where its name is written. */
 data class CardSpot(
@@ -85,6 +87,10 @@ data class CardSpot(
     val title: Offset,
     val titleSize: Float,
     val name: String,
+    /** The name the way the card has it: with "…" if it didn't fit. */
+    val written: String = name,
+    /** The top of the card after it, which lies over the bottom of this one. */
+    val next: Float? = null,
 )
 
 /** A chat to show: a gang, DM or channel id, the gang or DM it belongs to, "voice"/"video" to start a call, and a tool (a GroupTab) to open on. */
@@ -125,7 +131,23 @@ class StageState(private val scope: CoroutineScope, start: List<OpenChat>) {
     private fun spotOf(card: String): CardSpot? = cards[card]?.invoke()?.let { s ->
         val k = homeScale(progress.value)
         val mid = Offset(size.width / 2, size.height / 2)
-        s.copy(bounds = Rect(mid + (s.bounds.topLeft - mid) / k, s.bounds.size))
+        fun still(at: Offset) = mid + (at - mid) / k
+        val bounds = Rect(still(s.bounds.topLeft), s.bounds.size)
+        val next = cards.filterKeys { it != card }.values.mapNotNull { it()?.bounds?.topLeft?.let(::still)?.y }.filter { it > bounds.top && it < bounds.bottom }.minOrNull()
+        s.copy(bounds = bounds, next = next)
+    }
+
+    /**
+     * Where the card after this one starts to lie over the chat, or null when it doesn't. In the list each card is
+     * tucked under the next, but an open chat is on top of them all: it slides out from under it, and back in.
+     */
+    internal fun tuckedAt(): Float? {
+        val spot = spot ?: return null
+        val next = spot.next ?: return null
+        val out = ramp(progress.value, 0f, 0.2f)
+        if (out >= 1f) return null
+        val top = size.height / 2 + (next - size.height / 2) * homeScale(progress.value)
+        return maxOf(top, bounds.value.bottom - (spot.bounds.bottom - next) * (1f - out))
     }
 
     /** How much of the bottom of the screen the chat covers: the dock is gone when its message box is there. */
@@ -269,10 +291,15 @@ fun Modifier.pullsChatDown(): Modifier {
     )
 }
 
-/** A rounded rectangle somewhere inside the thing it clips. */
-private class PartOf(private val bounds: Rect, private val radius: Float) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density) =
-        Outline.Rounded(RoundRect(bounds, CornerRadius(radius.coerceAtLeast(0f))))
+/** A rounded rectangle somewhere inside the thing it clips, less what the next card covers from [tucked] down. */
+private class PartOf(private val bounds: Rect, private val radius: Float, private val tucked: Float?) : Shape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+        val corner = CornerRadius(radius.coerceAtLeast(0f))
+        val whole = RoundRect(bounds, corner)
+        if (tucked == null || tucked >= bounds.bottom) return Outline.Rounded(whole)
+        val next = Path().apply { addRoundRect(RoundRect(bounds.left, tucked, bounds.right, bounds.bottom + 2 * corner.y, corner)) }
+        return Outline.Generic(Path.combine(PathOperation.Difference, Path().apply { addRoundRect(whole) }, next))
+    }
 }
 
 @Composable
@@ -322,7 +349,7 @@ fun Stage(
                     val b = state.bounds.value
                     clip = true
                     // Square corners once it fills the screen.
-                    shape = PartOf(if (b.width <= 0f) Rect(Offset.Zero, this.size) else b, corner * (1f - ramp(state.progress.value, 0.985f, 1f)))
+                    shape = PartOf(if (b.width <= 0f) Rect(Offset.Zero, this.size) else b, corner * (1f - ramp(state.progress.value, 0.985f, 1f)), state.tuckedAt())
                 }.drawBehind {
                     val p = state.progress.value
                     val from = state.spot?.color ?: color.color

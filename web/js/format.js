@@ -43,6 +43,14 @@ export function searchText(p) {
   return p.text ?? "";
 }
 
+/** For someone who was removed from a gang: when they can ask to come back. The server decides; this says the same. */
+export function rejoin({ removed_at, asked_at }, now = Date.now()) {
+  if (asked_at) return { canAsk: false, note: "You've asked to come back. An admin still has to say yes." };
+  const left = Date.parse(removed_at) + 24 * 3600_000 - now, hours = Math.ceil(left / 3600_000);
+  if (left <= 0) return { canAsk: true, note: "You can ask to come back. An admin decides." };
+  return { canAsk: false, note: `You can ask to come back in ${hours > 1 ? `${hours} hours` : `${Math.ceil(left / 60_000)} min`}.` };
+}
+
 /** One line for previews, notifications and quotes. */
 export function preview(p) {
   switch (p.t) {

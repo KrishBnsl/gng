@@ -60,6 +60,8 @@ class RootViewModel(private val c: AppContainer) : ViewModel() {
                     is SessionStatus.NotAuthenticated -> {
                         session?.cancel()
                         _state.value = RootState.SignedOut
+                        // However it ended: logging out, or a login that ran out or was taken back.
+                        c.logout.clearPhone()
                     }
                     is SessionStatus.RefreshFailure ->
                         if (_state.value !is RootState.Ready && _state.value !is RootState.Restore) _state.value = RootState.Offline
@@ -90,7 +92,8 @@ class RootViewModel(private val c: AppContainer) : ViewModel() {
         _state.value = runCatching { c.profiles.get(uid) }.fold(
             onSuccess = {
                 if (it == null) RootState.NeedsProfile(uid)
-                else if (runCatching { c.backup.canRestore(uid) }.getOrDefault(false)) RootState.Restore(it) else RootState.Ready(it)
+                // Not knowing isn't the same as no backup: going on would replace the account's key, and make the backup useless.
+                else runCatching { c.backup.canRestore(uid) }.fold({ yes -> if (yes) RootState.Restore(it) else RootState.Ready(it) }, { RootState.Offline })
             },
             onFailure = { RootState.Offline },
         )

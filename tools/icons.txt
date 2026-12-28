@@ -194,3 +194,7 @@ backspace
 flash_on
 flash_off
 lock_open
+
+# removing and blocking
+person_remove
+block

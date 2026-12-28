@@ -87,6 +87,24 @@ inBrowser("a gang call: three people, joining one that's going on, and it lasts 
   await p.gone(".going");
 });
 
+inBrowser("one person losing their connection leaves a gang call, and the others talk on", async (p) => {
+  await p.start(C);
+  await friend(p, "Asha Rao"); await friend(p, "Bilal Khan");
+  await p.run((c) => { phones.Asha.start(T.chat(c).id, c, false); }, C);
+  await p.click(".call.ringing [aria-label=Answer]");
+  await answered(p);
+  await p.run(() => { phones.Bilal.join(T.server.table("calls")[0], "x"); });
+  await p.until(() => ["Asha", "Bilal"].every((n) => [...phones[n].current?.people.values() ?? []].filter((x) => x.connected).length === 2) && document.querySelectorAll(".tile").length === 2);
+  // Asha gives up on both of them, as after a dead network, while the server still sees everyone.
+  const reason = await p.run(() => { const call = phones.Asha.current; for (const id of [...call.people.keys()]) call.drop(id, true); return call.reason; });
+  assert.equal(reason, "Connection lost");
+  await p.until(() => !phones.Asha.current && document.querySelectorAll(".tile").length === 1);
+  assert.ok(!await p.run(() => T.server.table("calls")[0].ended_at), "still going on for the others");
+  await p.see(".tile", "Bilal Khan");
+  await p.click(".call [aria-label='Hang up']");
+  await p.until(() => T.server.table("calls")[0].ended_at && !phones.Bilal.current);
+});
+
 inBrowser("calls that don't work out: no microphone, muted chats, requests and old calls don't ring", async (p) => {
   p.expect(/call:|microphone/);
   await p.early(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("no", "NotAllowedError"); }; });

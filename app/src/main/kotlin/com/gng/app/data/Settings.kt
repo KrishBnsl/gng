@@ -34,6 +34,8 @@ class SettingsStore(private val context: Context) {
     private val liveUntilKey = longPreferencesKey("live_until")
     private val dmSpotsKey = stringPreferencesKey("dm_spots")
     private val dmSpotsUsedKey = booleanPreferencesKey("dm_spots_used")
+    private val sharingToldKey = booleanPreferencesKey("sharing_told")
+    private val farewellKey = stringPreferencesKey("farewell")
     private val pushKey = booleanPreferencesKey("push")
     private val linkPreviewsKey = booleanPreferencesKey("link_previews")
     private val previewsKey = booleanPreferencesKey("previews")
@@ -85,6 +87,14 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun currentSharing(): SharingState = sharing.first()
+
+    /** Whether the server has taken off what I stopped sharing. Until then the others may still see it. */
+    val sharingTold: Flow<Boolean> = context.dataStore.data.map { it[sharingToldKey] ?: true }
+    suspend fun setSharingTold(told: Boolean) { context.dataStore.edit { it[sharingToldKey] = told } }
+
+    /** What's left to do on the server for an account that was logged out offline (see [com.gng.app.data.Logout]). */
+    suspend fun farewell(): String? = context.dataStore.data.first()[farewellKey]
+    suspend fun setFarewell(json: String?) { context.dataStore.edit { if (json == null) it.remove(farewellKey) else it[farewellKey] = json } }
 
     suspend fun setTheme(mode: ThemeMode) {
         context.dataStore.edit { it[themeKey] = mode.name }

@@ -57,13 +57,17 @@ class PushRegistry(private val context: Context, private val client: SupabaseCli
         }
     }
 
+    suspend fun token(): String? = if (available) withTimeoutOrNull(2_000) { runCatching { FirebaseMessaging.getInstance().token.await() }.getOrNull() } else null
+
+    /** Throws if the server couldn't be told. */
     suspend fun unregister() {
         if (!available) return
-        runCatching {
-            val token = FirebaseMessaging.getInstance().token.await()
-            client.from("device_tokens").delete { filter { eq("token", token) } }
-            FirebaseMessaging.getInstance().deleteToken().await()
-        }
+        remove(client, FirebaseMessaging.getInstance().token.await())
+        runCatching { FirebaseMessaging.getInstance().deleteToken().await() }
+    }
+
+    companion object {
+        suspend fun remove(client: SupabaseClient, token: String) { client.from("device_tokens").delete { filter { eq("token", token) } } }
     }
 
     @Serializable
@@ -267,7 +271,9 @@ class Inbox(private val c: AppContainer) {
         // Rings for them, not here: a ringing phone with a name on it isn't hidden.
         if (hush == Hush.Silent && !c.hidden.unlocked.value) return
         if (hush == Hush.Nameless && !c.hidden.unlocked.value) {
-            if (!c.calls.ring(call, "gng", "Someone on gng", isDm = true)) return
+            // Declining or leaving a gang's call mustn't end it for the others, so that has to be right even here.
+            val twoOfUs = isDm ?: (c.chat.cachedConversations()?.firstOrNull { it.id == call.groupId }?.isDm == true)
+            if (!c.calls.ring(call, "gng", "Someone on gng", isDm = twoOfUs)) return
             if (c.foreground) c.appContext.startActivity(CallActivity.intent(c.appContext, call.id, CallActivity.ACTION_SHOW))
             else c.notifier.showIncomingCall(call.id, "Someone on gng", "Someone on gng", call.video)
             return
@@ -372,12 +378,18 @@ class NotificationActions : BroadcastReceiver() {
         val me = c.auth.awaitUserId() ?: return
         val lastId = intent.getLongExtra(EXTRA_LAST_ID, 0)
         val draft = c.chat.draft(groupId, me, Payload("text", text = text))
-        runCatching { c.chat.send(draft, me) }
-        runCatching { c.chat.markRead(groupId, lastId, c.settings.readReceipts.first()) }
+        // Android gives this about ten seconds.
+        val sent = withTimeoutOrNull(7_000) { c.outbox.deliver(draft, me) } == true
+        if (sent) withTimeoutOrNull(2_000) { runCatching { c.chat.markRead(groupId, lastId, c.settings.readReceipts.first()) } }
+        else SendLater.enqueue(c.appContext, draft.id)
+        // Hidden since that notification: it's gone, and its name with it.
+        if (c.hidden.hush(groupId) != Hush.None) return
         val conversation = c.chat.cachedConversations()?.firstOrNull { it.id == groupId }
-        val myName = c.chat.cachedMembers(groupId)?.firstOrNull { it.userId == me }?.profiles?.displayName ?: "You"
-        val title = conversation?.let { if (it.isDm) "Direct message" else it.name } ?: "gng"
-        c.notifier.appendMyReply(groupId, title, conversation?.isDm == true, myName, text)
+        val members = c.chat.cachedMembers(groupId).orEmpty()
+        val myName = members.firstOrNull { it.userId == me }?.profiles?.displayName ?: "You"
+        val isDm = conversation?.isDm == true
+        val title = conversation?.let { v -> if (isDm) members.firstOrNull { it.userId != me }?.profiles?.displayName ?: "Direct message" else v.name } ?: "gng"
+        c.notifier.appendMyReply(groupId, title, isDm, myName, if (sent) text else "Not sent yet, waiting for a connection: $text")
     }
 
     companion object {

@@ -221,11 +221,11 @@ Friends get gng from GitHub Releases, so the app updates itself from there (see 
 - The seeded "DTU campus" spot has its centre in the middle of campus, so anyone in spot mode who isn't at a more specific pinned spot is drawn there.
 - Map tiles use OpenStreetMap's free public servers (fair use, no key).
 
-- Android limits background checks to about every 15 minutes, and only with "Allow all the time" location permission. Without it, check-ins happen when you open the app or tap **Check in**.
+- Android limits background checks to about every 15 minutes, and only with "Allow all the time" location permission. Without it, check-ins happen when you open the app or tap **Check in**. In **Live** mode your position also follows you while the app is open (every 30 seconds, if you've moved 25 m), but not with the screen off.
 - Realtime can't filter DELETE events, so un-reacting and un-RSVPing by *other* people show up on the next refresh rather than instantly.
 - A zone pinned in one gang can appear by name to another gang you're in, if you're standing in it.
 - Lunch board is per-person per-day and visible to all your gangs.
-- **One phone per account** for encryption. Logging in on a new phone (or reinstalling) creates a new key: chats continue,
+- **One phone per account** for encryption. Logging in on a new phone (or reinstalling) creates a new key, unless you restore a chat backup: chats continue,
   and older messages show as 🔒 until another member's phone has shared the old keys, which it does in the background.
 - Versions from before polls and voice notes show a poll as text (without voting) and a voice note as an audio file.
 - In a gang, any member holds the conversation key, so a malicious *member* could forge a message that looks like it's

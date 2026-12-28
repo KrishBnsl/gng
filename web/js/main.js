@@ -219,6 +219,7 @@ class App {
     this.tabsKey = `gng:tabs:${isDemo ? "demo" : be.me}`; // the order I dragged channels into, on this computer
     this.tabOrder = JSON.parse(localStorage.getItem(this.tabsKey) ?? "{}");
     this.people = new Map([[profile.id, profile]]);
+    this.blocked = new Map(); // people I've blocked, by id
     this.pinnedKey = `gng:pinned:${isDemo ? "demo" : be.me}`; // chats kept at the top, on this computer
     this.pinned = new Set(JSON.parse(localStorage.getItem(this.pinnedKey) ?? "[]"));
     this.filter = "all";
@@ -301,8 +302,10 @@ class App {
   // --- the chat list ---------------------------------------------------------------------------------------------
 
   async refreshChats() {
-    const [convs, people] = await Promise.all([this.be.conversations(), this.be.people()]);
+    const [convs, people, blocks] = await Promise.all([this.be.conversations(), this.be.people(), this.be.blocks()]);
     people.forEach((p) => this.people.set(p.id, p));
+    this.blocked = new Map(blocks.map((p) => [p.id, p]));
+    const open = this.chat?.conv, gang = open && this.gangOf(open).name;
     this.convs = convs;
     this.colours = colours(convs);
     this.channelOrder = new Map(convs.filter((v) => v.parent_id).map((v, i) => [v.id, i]));
@@ -311,10 +314,13 @@ class App {
       for (const m of await this.be.members(v.id).catch(() => [])) if (!this.people.has(m.user_id)) this.people.set(m.user_id, m.profiles);
     }));
     this.drawChats();
-    // The open channel was deleted: back to its gang.
-    const open = this.chat?.conv;
-    if (open?.parent_id && !convs.some((v) => v.id === open.id)) {
-      if (convs.some((v) => v.id === open.parent_id)) this.open(open.parent_id); else this.closeChat();
+    // The open channel was deleted: back to its gang. Or I'm not in there at all any more.
+    if (open && this.chat?.conv === open && !convs.some((v) => v.id === open.id)) {
+      if (convs.some((v) => v.id === open.parent_id)) this.open(open.parent_id);
+      else {
+        this.closeChat();
+        if (open.kind !== "dm" && await this.be.removal(open.parent_id ?? open.id).catch(() => null)) toast(`You were removed from ${gang}`);
+      }
     }
     const stale = convs.filter((v) => v.last_message_id && this.last.get(v.id)?.id !== v.last_message_id).map((v) => v.last_message_id);
     for (const m of await this.be.messagesById(stale).catch(() => [])) this.last.set(m.groupId, m);
@@ -532,6 +538,21 @@ class App {
   }
   /** [known] is what the open chat's member list says: newer, and all there is for people I share no gang with. */
   openPerson(id, known) { const p = { ...this.person(id), ...known, id }; if (p.display_name) personCard(this, p); }
+  /** Asks first, and says what it does. Resolves to whether they're blocked now. */
+  block(p) {
+    const first = p.display_name.split(" ")[0];
+    return new Promise((done) => confirmSheet(`Block ${first}?`, `You two can't message or call each other in a DM. In gangs you're both in, nothing changes. ${first} isn't told.`, "Block", async () => done(await this.setBlocked(p, true))));
+  }
+  async setBlocked(p, on) {
+    return await attempt(async () => {
+      await this.be.setBlocked(p.id, on);
+      if (on) this.blocked.set(p.id, p); else this.blocked.delete(p.id);
+      await this.refreshChats();
+      await this.chat?.refreshAccess();
+      this.chat?.renderTitle();
+      return on;
+    }) ?? false;
+  }
   async afterRequest(id, accepted) {
     await this.refreshChats();
     this.closeChat();
@@ -553,7 +574,7 @@ class App {
     this.callScreen = import("./call-view.js").then(({ callView }) => { this.closeCallScreen = this.stopped.signal.aborted ? null : callView(this, this.calls); });
     await attempt(() => this.callScreen);
   }
-  call(v, video) { return this.calls.start(v.id, this.fullName(v), video); }
+  call(v, video) { return this.calls.start(v.id, this.fullName(v), video, v.kind === "dm"); }
   onCallRow(row) {
     const v = this.convs.find((x) => x.id === row.group_id);
     const secret = v && this.concealed(v);
@@ -586,7 +607,7 @@ class App {
       this.convs = [v, ...this.convs.filter((x) => x !== v)];
       this.drawChats();
       this.notify(v, m, row);
-      if (m.kind === "system") this.refreshSoon();
+      if (m.kind === "system") { this.be.sendKeys.clear(); this.refreshSoon(); } // someone may have been removed: no more messages with a key they have
     });
     on("changed", async (row) => {
       const m = await this.be.decrypt(row);
@@ -603,6 +624,7 @@ class App {
     on("receipt", (row) => { here(row)?.onReceipt(row); if (row.user_id === this.be.me && !here(row)) this.refreshSoon(); });
     on("pin", (row) => here(row)?.refreshPins());
     on("group", (row) => { this.refreshSoon(); if (row.id && [this.chat?.id, this.chat?.gangId].includes(row.id)) return this.chat.refreshAccess(); });
+    on("removal", (row) => { if (row.user_id === this.be.me) return this.refreshSoon(); if (row.group_id === this.chat?.id) return this.chat.refreshAccess(); });
     on("plan", (row) => { this.plannedAt = 0; if (this.chat?.gangId === row.group_id && this.panel === "plans") this.refreshPanel(); });
     on("note", (row) => { if (this.chat?.gangId === row.group_id && this.panel === "notes") this.refreshPanel(); });
     on("call", (row) => this.onCallRow(row));
@@ -822,8 +844,26 @@ class App {
     if (g === undefined) return;
     if (!g) return toast("No gang has that code");
     if (g.already_member) return this.open(g.id);
+    const removal = await attempt(() => this.be.removal(g.id));
+    if (removal === undefined) return;
+    if (removal) {
+      const { canAsk, note } = f.rejoin(removal);
+      return sheet("You were removed", (close) => [h("div.hero", gangAvatar(g), h("h3", g.name), h("p.muted", note)),
+        h("div.actions", h(canAsk ? "button.text" : "button.primary", { type: "button", onclick: close }, canAsk ? "Not now" : "OK"),
+          canAsk && busyButton("button.primary", "Ask to come back", async () => { await this.be.askToRejoin(code); close(); toast("Asked. An admin has to say yes."); }))]);
+    }
     sheet("Join this gang?", (close) => [h("div.hero", gangAvatar(g), h("h3", g.name), h("p.muted", g.member_count === 1 ? "1 member" : `${g.member_count} members`)),
       h("div.actions", h("button.text", { type: "button", onclick: close }, "Not now"), busyButton("button.primary", "Join", async () => { await this.be.joinGang(code); close(); await this.refreshChats(); this.open(g.id); }))]);
+  }
+
+  blockedSheet() {
+    sheet("Blocked people", () => {
+      const list = h("div");
+      const draw = () => list.replaceChildren(h("p.muted", this.blocked.size ? "You can't message or call each other in a DM. In gangs you're both in, nothing changes." : "Nobody. To block someone, open their profile."),
+        ...[...this.blocked.values()].map((p) => h("div.answer-row", avatar(p.display_name, p.avatar_url, p.id), h("strong", p.display_name), busyButton("button.tonal", "Unblock", async () => { await this.setBlocked(p, false); draw(); }))));
+      draw();
+      return list;
+    });
   }
 
   // --- settings ------------------------------------------------------------------------------------------------------------------------------
@@ -859,6 +899,7 @@ class App {
         toggle("Plan and exam reminders", "Before plans you're in on, and the evening before exams. Needs notifications on", "reminders"),
         toggle("Send read receipts", "When off, people see Delivered but not Read", "receipts"),
         h("button.list-item", { type: "button", onclick: () => { close(); unlockSheet(this); } }, icon("visibility_off"), "Hidden chats"),
+        h("button.list-item", { type: "button", onclick: () => { close(); this.blockedSheet(); } }, icon("block"), "Blocked people"),
         h("h3", "About"),
         h("p.muted", "Messages, photos, votes and reactions are end-to-end encrypted: only the people in a chat can read them. Plans, notes, classes, lunches and profiles aren't, but only your gangs see them."),
         h("p.muted", "On your phone, gng also rings and notifies you when it's closed. ", h("a", { href: DOWNLOAD, target: "_blank", rel: "noopener" }, "Get gng for Android")),

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.gng.app.container
 import com.gng.app.data.ChatMessage
 import com.gng.app.data.MediaRef
+import com.gng.app.ui.chat.rememberGallerySaver
 import com.gng.app.ui.chat.EncryptedImage
 import com.gng.app.ui.chat.ImageViewer
 import com.gng.app.ui.chat.MediaAccess
@@ -71,9 +72,11 @@ fun PhotosTab(ids: List<String>) {
             }
         }
     }
+    val say: (String) -> Unit = { scope.launch { snackbar.showSnackbar(it) } }
+    val saver = rememberGallerySaver(say) { ref -> scope.launch { snackbar.showSnackbar(runCatching { c.media.saveToGallery(ref); "Saved to your gallery" }.getOrElse { it.friendly() }) } }
     viewing?.let { m ->
         val ref = m.payload.media ?: return@let
-        fun save() { scope.launch { snackbar.showSnackbar(runCatching { c.media.saveToGallery(ref); "Saved to your gallery" }.getOrElse { it.friendly() }) } }
+        fun save() = saver(ref)
         if (m.payload.video != null) VideoPlayer(ref, media, onSave = ::save, onFailed = { scope.launch { snackbar.showSnackbar(it) } }, onDismiss = { viewing = null })
         else ImageViewer(ref, media, onSave = ::save, onDismiss = { viewing = null })
     }

@@ -85,6 +85,12 @@ android {
         compose = true
         buildConfig = true
     }
+
+    lint {
+        // What was there when this was switched on (December 2026). Only new problems fail the check.
+        baseline = file("lint-baseline.xml")
+        checkDependencies = false
+    }
 }
 
 kotlin {
@@ -151,4 +157,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(kotlin("test-junit"))
+    // The message database, on a computer, and a made-up server.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.ktor.client.mock)
 }
