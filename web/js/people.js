@@ -24,8 +24,9 @@ export function personCard(app, p) {
       h("div.hero.card", photo ? h("button.face", { type: "button", ariaLabel: `Open ${p.display_name}'s photo`, onclick: () => viewPhoto(p.display_name, h("img", { src: p.avatar_url, alt: p.display_name })) }, face) : face,
         h("h3", p.display_name), p.username && h("p.muted", "@" + p.username), facts && h("p", facts), p.status_text && h("p.quoted", `“${p.status_text}”`),
         p.birthday && h("p.muted.with-icon", icon("cake"), "Birthday " + f.dateLabel(p.birthday, { day: "numeric", month: "long" }))),
-      h("div.reach", me ? go("edit", "Edit profile", () => app.openSettings())
+      h("div.reach", app.blocked.has(p.id) ? h("p.muted", "You blocked them") : me ? go("edit", "Edit profile", () => app.openSettings())
         : [go("chat_bubble", "Message", () => app.message(p)), go("call", "Voice", () => app.callPerson(p, false)), go("videocam", "Video", () => app.callPerson(p, true))]),
+      !me && h("div.actions", h("button.text", { type: "button", onclick: () => { close(); if (app.blocked.has(p.id)) app.setBlocked(p, false); else app.block(p); } }, icon("block"), app.blocked.has(p.id) ? "Unblock" : "Block")),
     ];
   });
 }

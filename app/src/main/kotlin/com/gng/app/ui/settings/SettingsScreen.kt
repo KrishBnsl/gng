@@ -57,6 +57,8 @@ import com.gng.app.ui.components.Choice
 import com.gng.app.ui.components.GngIcon
 import com.gng.app.ui.components.SectionHeader
 import com.gng.app.ui.components.SegmentedChoice
+import com.gng.app.data.PersonCard
+import com.gng.app.ui.components.GngSheet
 import com.gng.app.ui.friendly
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.invite.scanQr
@@ -134,7 +136,14 @@ fun SettingsScreen(me: Profile, onEditProfile: () -> Unit, onTimetable: () -> Un
     var showBackup by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { backup = runCatching { c.backup.state() }.getOrNull() }
     if (showBackup) BackupSheet(me.id, backup ?: BackupState.Off, onChanged = { backup = it }, onDismiss = { showBackup = false })
+    val blocked by c.blocks.people.collectAsStateWithLifecycle()
+    var showBlocked by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { c.blocks.load() } }
+    if (showBlocked) BlockedSheet(blocked, onDismiss = { showBlocked = false }) { p ->
+        scope.launch { runCatching { c.blocks.set(p, false) }.onFailure { Toast.makeText(context, it.friendly(), Toast.LENGTH_LONG).show() } }
+    }
     SettingsContent(
+        blocked = blocked.size, onBlocked = { showBlocked = true },
         backup = backup, onBackup = { showBackup = true },
         privacy = PrivacySettings(
             pushAvailable = c.push.available, push = push, previews = previews, readReceipts = receipts,
@@ -195,6 +204,9 @@ fun SettingsContent(
     /** Null while it isn't known (or offline). */
     backup: BackupState? = null,
     onBackup: () -> Unit = {},
+    /** How many people I've blocked. */
+    blocked: Int = 0,
+    onBlocked: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     Scaffold(
@@ -320,6 +332,15 @@ fun SettingsContent(
                 },
             )
 
+            ListItem(
+                colors = clear,
+                modifier = Modifier.clickable(onClick = onBlocked),
+                leadingContent = { GngIcon(GngIcons.Block, null) },
+                headlineContent = { Text("Blocked people") },
+                supportingContent = { Text(if (blocked == 0) "Nobody" else if (blocked == 1) "1 person" else "$blocked people") },
+                trailingContent = { GngIcon(GngIcons.ChevronRight, null) },
+            )
+
             if (backup != null) ListItem(
                 colors = clear,
                 modifier = Modifier.clickable(onClick = onBackup),
@@ -392,6 +413,27 @@ fun SettingsContent(
                 )
             }
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+fun BlockedSheet(people: List<PersonCard>, onDismiss: () -> Unit, onUnblock: (PersonCard) -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    GngSheet(title = "Blocked people", onDismiss = onDismiss) {
+        Text(
+            if (people.isEmpty()) "Nobody. To block someone, tap their photo in a chat." else "You can't message or call each other in a DM. In gangs you're both in, nothing changes.",
+            style = MaterialTheme.typography.bodyMedium, color = muted,
+        )
+        people.forEach { p ->
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(p.displayName, p.avatarUrl, size = 44.dp, colorKey = p.id)
+                Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+                    Text(p.displayName, style = MaterialTheme.typography.titleSmall)
+                    p.username?.let { Text("@$it", style = MaterialTheme.typography.bodySmall, color = muted) }
+                }
+                FilledTonalButton(onClick = { onUnblock(p) }) { Text("Unblock") }
+            }
         }
     }
 }

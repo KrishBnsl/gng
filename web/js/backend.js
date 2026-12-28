@@ -452,6 +452,16 @@ export class Backend extends EventTarget {
   }
   setPermissions(id, { edit, message }) { return must(this.db.rpc("update_group_permissions", { p_group: id, ...(edit && { p_edit: edit }), ...(message && { p_message: message }) })); }
   setRole(id, user, role) { return must(this.db.rpc("set_member_role", { p_group: id, p_user: user, p_role: role })); }
+  async removeMember(id, user) { await must(this.db.rpc("remove_member", { p_group: id, p_user: user })); this.sendKeys.clear(); }
+  /** Set if an admin removed me from this gang. Then I ask to come back instead of joining. */
+  removal(id) { return must(this.db.from("group_removals").select("*").eq("group_id", id).eq("user_id", this.me).maybeSingle()).catch((e) => { if (/group_removals/.test(e.message)) return null; throw e; }); }
+  askToRejoin(code) { return must(this.db.rpc("ask_to_rejoin", { p_code: code })); }
+  /** Who was removed and would like to come back, for admins. */
+  rejoinRequests(id) { return must(this.db.rpc("rejoin_requests", { p_group: id })).catch((e) => { console.warn("requests:", e.message); return []; }); }
+  answerRejoin(id, user, accept) { return must(this.db.rpc("answer_rejoin", { p_group: id, p_user: user, p_accept: accept })); }
+  /** The people I've blocked. Only I can see this. */
+  blocks() { return must(this.db.rpc("my_blocks")).catch((e) => { console.warn("blocks:", e.message); return []; }); }
+  setBlocked(user, blocked) { return must(this.db.rpc("set_blocked", { p_user: user, p_blocked: blocked })); }
   deleteChannel(id) { return must(this.db.rpc("delete_channel", { p_channel: id })); }
   members(group) { return must(this.db.rpc("group_member_profiles", { gid: group })); }
   people() { return must(this.db.from("profiles").select("*").neq("id", this.me)); }
@@ -651,6 +661,7 @@ export class Backend extends EventTarget {
     // Newer tables on their own channel: on a server without them only this one fails.
     listen("extras", [["message_pins", "*", "pin"], ["poll_votes", "*", "vote"]]);
     listen("plans", [["plans", "*", "plan"], ["plan_rsvps", "*", "plan"], ["materials", "*", "note"], ["groups", "*", "group"]]);
+    listen("removals", [["group_removals", "*", "removal"]]);
     listen("everyday", [["expenses", "*", "plan"], ["bored", "*", "plan"]]);
     listen("calls", [["calls", "*", "call"]]);
   }

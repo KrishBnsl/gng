@@ -84,7 +84,9 @@ import com.gng.app.ui.groups.OngoingCallBar
 import com.gng.app.ui.icons.GngIcons
 import com.gng.app.ui.invite.InviteSheet
 import com.gng.app.ui.people.LocalOpenPerson
+import com.gng.app.ui.people.BlockDialog
 import com.gng.app.ui.people.PersonSheet
+import com.gng.app.ui.people.card
 import com.gng.app.ui.theme.LocalChatColor
 import com.gng.app.ui.tide.ChatFrame
 import com.gng.app.ui.tide.Hub
@@ -140,6 +142,12 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
         watching = true
         viewModelScope.launch {
             runCatching { c.groups.changes(groupId).collect { load(me).join() } }
+        }
+        viewModelScope.launch {
+            while (true) {
+                runCatching { c.groups.removals(me.id).collect { refreshChannels() } }
+                delay(5_000)
+            }
         }
         // Unread counts on the channels, and channels that come and go (both post a message).
         viewModelScope.launch {
@@ -201,8 +209,22 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
     }
 
     suspend fun refreshChannels() {
-        runCatching { c.chat.conversations() }.onSuccess { show(it); channelsLoaded = true }
+        val before = channels
+        runCatching { c.chat.conversations() }.onSuccess {
+            show(it)
+            channelsLoaded = true
+            if (gang == null && !leaving && gone == null) {
+                val removed = runCatching { c.groups.removal(groupId, c.auth.userId!!) }.getOrNull() != null
+                (before.map { ch -> ch.id } + groupId).forEach { id -> c.cache.clearGroup(id) }
+                gone = if (removed) "You were removed from ${ctx?.group?.name ?: "this gang"}" else ""
+            }
+        }
     }
+
+    /** Not null once I'm not in here any more, with what to say about it (nothing if I left on another device). */
+    var gone by mutableStateOf<String?>(null)
+        private set
+    private var leaving = false
 
     fun createChannel(name: String, adminsOnly: Boolean, onMade: (String) -> Unit) = act { c.chat.createChannel(groupId, name, adminsOnly).id.also { refreshChannels(); onMade(it) } }
     fun renameChannel(channel: Conversation, name: String) = act { c.groups.updateInfo(channel.id, name = name.trimStart('#').trim()) }
@@ -245,13 +267,16 @@ class GroupHomeViewModel(private val c: AppContainer, private val groupId: Strin
     }
 
     fun leave(onLeft: () -> Unit) = viewModelScope.launch {
+        leaving = true
         runCatching { c.groups.leave(groupId, c.auth.userId!!) }
             .onSuccess {
                 (channels.map { it.id } + groupId).forEach { c.cache.clearGroup(it) }
                 onLeft()
             }
-            .onFailure { error = it.friendly() }
+            .onFailure { leaving = false; error = it.friendly() }
     }
+
+    fun setBlocked(blocked: Boolean) = act { ctx?.other?.let { c.blocks.set(it.card(), blocked) } }
 
     fun mute(forHow: Duration?) = viewModelScope.launch {
         val until = forHow?.let { Instant.now().plus(it) }
@@ -381,6 +406,12 @@ private fun GangScreen(
         vm.load(me)
         vm.watch(me)
     }
+    val appContext = LocalContext.current.applicationContext
+    LaunchedEffect(vm.gone) {
+        val why = vm.gone ?: return@LaunchedEffect
+        if (why.isNotEmpty()) android.widget.Toast.makeText(appContext, why, android.widget.Toast.LENGTH_LONG).show()
+        onBack()
+    }
     // Coming back from group settings: pick up whatever changed.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { vm.load(me) }
     var tab by rememberSaveable { mutableIntStateOf(startTab.ordinal) }
@@ -394,6 +425,8 @@ private fun GangScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ctx = vm.ctx
+    val blocked by context.container.blocks.people.collectAsStateWithLifecycle()
+    val isBlocked = ctx?.other?.let { o -> blocked.any { it.id == o.id } } == true
 
     fun startCall(video: Boolean) {
         // Announcements are for reading: a call from there is in the gang's main chat.
@@ -448,7 +481,8 @@ private fun GangScreen(
         onLeave = { vm.leave(onBack) },
         mutedUntil = vm.mutedUntil,
         onMute = vm::mute,
-        onCall = ::requestCall,
+        onCall = if (isBlocked) null else ::requestCall,
+        blocked = isBlocked, onBlock = { vm.setBlocked(it) },
         onVerify = {
             scope.launch { safetyCode = vm.safetyCode() ?: "They haven't opened the new version of gng yet, so there's no key to check." }
         },
@@ -531,6 +565,9 @@ fun GroupScaffold(
     onMute: (Duration?) -> Unit = {},
     onCall: ((video: Boolean) -> Unit)? = null,
     onVerify: () -> Unit = {},
+    /** In a DM: whether I've blocked them. */
+    blocked: Boolean = false,
+    onBlock: (Boolean) -> Unit = {},
     onSearch: (() -> Unit)? = null,
     /** The gang's channels. */
     strip: (@Composable () -> Unit)? = null,
@@ -547,6 +584,7 @@ fun GroupScaffold(
     var menu by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
     var inviting by remember { mutableStateOf(false) }
+    var confirmBlock by remember { mutableStateOf(false) }
     val openPerson = LocalOpenPerson.current
     val color = LocalChatColor.current
     if (inviting && ctx != null) InviteSheet(ctx.group, onDismiss = { inviting = false })
@@ -566,7 +604,8 @@ fun GroupScaffold(
                     GngIcon(GngIcons.NotificationsOff, "Muted", size = 14.dp)
                     Spacer(Modifier.width(4.dp))
                 }
-                if (ctx != null) Text(if (dm) "End-to-end encrypted" else if (ctx.members.size == 1) "Just you" else "${ctx.members.size} people", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                // An empty line until it has loaded, so the name above doesn't move.
+                Text(if (ctx == null) "" else if (dm) "End-to-end encrypted" else if (ctx.members.size == 1) "Just you" else "${ctx.members.size} people", style = MaterialTheme.typography.bodySmall, maxLines = 1)
             }
         },
         // A gang's name opens its settings; a DM's opens the other person's profile.
@@ -597,7 +636,10 @@ fun GroupScaffold(
                         if (!dm) {
                             entry(GngIcons.PersonAdd, "Invite people") { inviting = true }
                             entry(GngIcons.Settings, "Gang settings", onSettings)
-                        } else entry(GngIcons.VerifiedUser, "Verify encryption", onVerify)
+                        } else {
+                            entry(GngIcons.VerifiedUser, "Verify encryption", onVerify)
+                            if (ctx.other != null) entry(GngIcons.Block, if (blocked) "Unblock" else "Block") { if (blocked) onBlock(false) else confirmBlock = true }
+                        }
                         entry(GngIcons.CalendarMonth, "My classes", onTimetable)
                         entry(if (dm) GngIcons.Delete else GngIcons.Logout, if (dm) "Delete chat" else "Leave gang") { confirmLeave = true }
                     }
@@ -627,6 +669,7 @@ fun GroupScaffold(
         }
     }
 
+    if (confirmBlock) BlockDialog(ctx?.title.orEmpty(), onDismiss = { confirmBlock = false }) { confirmBlock = false; onBlock(true) }
     if (confirmLeave) {
         AlertDialog(
             onDismissRequest = { confirmLeave = false },
@@ -634,7 +677,7 @@ fun GroupScaffold(
             title = { Text(if (dm) "Delete this chat?" else "Leave ${ctx?.group?.name ?: "this gang"}?") },
             text = {
                 Text(
-                    if (dm) "It disappears from your list. If either of you messages again it comes back, without the old messages."
+                    if (dm) "It disappears from your list. If they want to message you again, they have to ask first."
                     else "You can rejoin later with the invite code. You won't be able to read messages from before you rejoin.",
                 )
             },

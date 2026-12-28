@@ -46,6 +46,8 @@ export class Chat {
   }
 
   get isRequest() { return this.conv.kind === "dm" && this.conv.dm_status === "pending" && this.conv.requested_by !== this.be.me; }
+  /** Only that I blocked them. If they blocked me, nobody tells me. */
+  get isBlocked() { return this.conv.kind === "dm" && this.app.blocked.has(this.conv.other_user_id); }
   /** Plans, notes, classes and the map belong to the gang, whichever of its channels you're in. */
   get gangId() { return this.conv.parent_id ?? this.id; }
   get isAdmin() { return this.member(this.be.me)?.role === "admin"; }
@@ -133,7 +135,9 @@ export class Chat {
     const gang = this.conv.parent_id ? await this.be.group(this.conv.parent_id) : group;
     this.members = members;
     this.group = group;
-    this.canSend = !this.isRequest && (group.message_permission !== "admins" || this.isAdmin);
+    this.canSend = !this.isRequest && !this.isBlocked && (group.message_permission !== "admins" || this.isAdmin);
+    if (this.conv.kind !== "gang" || !this.isAdmin) this.requests = [];
+    else this.be.rejoinRequests(this.id).then((all) => { this.requests = all; if (!this.closed) this.renderTitle(); }); // nothing waits for this
     if (this.conv.kind !== "dm") this.canMake = this.isAdmin || gang?.edit_permission !== "admins";
   }
   /** After an admin changed something. The message box is only redrawn if I may write now, or no longer. */
@@ -192,7 +196,7 @@ export class Chat {
   }
   renderCall() {
     const { active, current } = this.app.calls, going = active.get(this.id);
-    this.callButton.hidden = this.isRequest || (this.conv.kind === "channel" && this.canSend === false);
+    this.callButton.hidden = this.isRequest || this.isBlocked || (this.conv.kind === "channel" && this.canSend === false);
     this.callBar.replaceChildren(...(going && current?.id !== going.id && !this.isRequest ? [h("div.going", icon(going.video ? "videocam" : "call"), h("span", `${going.video ? "Video" : "Voice"} call going on`),
       h("button.primary", { type: "button", disabled: !!current, onclick: () => this.call() }, "Join"))] : []));
   }
@@ -333,7 +337,7 @@ export class Chat {
   }
   onReceipt(r) { this.receipts.set(r.user_id, r); this.render(); }
   onTyping(id) {
-    if (id === this.be.me) return;
+    if (id === this.be.me || this.isBlocked) return;
     clearTimeout(this.typers.get(id));
     this.typers.set(id, setTimeout(() => { this.typers.delete(id); this.renderTyping(); }, 5000));
     this.renderTyping();
@@ -734,10 +738,12 @@ export class Chat {
 
   renderComposer() {
     if (this.isRequest) {
+      const stop = async () => { if (await this.app.block({ ...this.member(this.conv.other_user_id)?.profiles, ...this.app.person(this.conv.other_user_id), id: this.conv.other_user_id })) await this.app.afterRequest(this.id, false); };
       const answer = (accept) => attempt(async () => { await this.be.respond(this.id, accept); await this.app.afterRequest(this.id, accept); });
       return this.composer.replaceChildren(h("div.request", h("p", `${this.app.convName(this.conv)} wants to message you. They won't know you've seen this until you accept.`),
-        h("div.actions", h("button.text", { type: "button", onclick: () => answer(false) }, "Decline"), h("button.primary", { type: "button", onclick: () => answer(true) }, "Accept"))));
+        h("div.actions", h("button.text", { type: "button", onclick: stop }, "Block"), h("button.text", { type: "button", onclick: () => answer(false) }, "Decline"), h("button.primary", { type: "button", onclick: () => answer(true) }, "Accept"))));
     }
+    if (this.isBlocked) return this.composer.replaceChildren(h("p.note.blocked", `You blocked ${this.app.convName(this.conv).split(" ")[0]}.`, h("button.text", { type: "button", onclick: () => this.app.setBlocked(this.app.blocked.get(this.conv.other_user_id), false) }, "Unblock")));
     if (!this.canSend) return this.composer.replaceChildren(h("p.note", this.conv.announcements ? "Only admins can post announcements." : "Only admins can send messages here."));
     this.sendButton = iconButton("send", "Send", () => (this.input.value.trim() ? this.submit() : this.startRecording()), "send");
     this.files = h("input", { type: "file", multiple: true, hidden: true, onchange: () => { this.sendFiles([...this.files.files]); this.files.value = ""; } });

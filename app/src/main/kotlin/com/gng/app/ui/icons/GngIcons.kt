@@ -173,4 +173,6 @@ object GngIcons {
     @DrawableRes val FlashOn = R.drawable.ic_flash_on
     @DrawableRes val FlashOff = R.drawable.ic_flash_off
     @DrawableRes val LockOpen = R.drawable.ic_lock_open
+    @DrawableRes val PersonRemove = R.drawable.ic_person_remove
+    @DrawableRes val Block = R.drawable.ic_block
 }

@@ -18,15 +18,19 @@ import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -212,6 +216,37 @@ class GroupRepository(private val client: SupabaseClient) {
         })
     }
 
+    /** Admins only. Takes them out of the gang's channels too. */
+    suspend fun remove(groupId: String, userId: String) {
+        client.postgrest.rpc("remove_member", buildJsonObject {
+            put("p_group", groupId)
+            put("p_user", userId)
+        })
+    }
+
+    /** Whether an admin removed me from this gang. */
+    suspend fun removal(groupId: String, myId: String): Removal? =
+        client.from("group_removals").select { filter { eq("group_id", groupId); eq("user_id", myId) } }.decodeSingleOrNull()
+
+    /** Fires when I'm removed from a gang. */
+    fun removals(myId: String): Flow<Unit> = rowChanges(client, "group_removals", "user_id", myId)
+
+    suspend fun askToRejoin(code: String) {
+        client.postgrest.rpc("ask_to_rejoin", buildJsonObject { put("p_code", code) })
+    }
+
+    /** People who were removed and would like to come back, for admins. */
+    suspend fun rejoinRequests(groupId: String): List<PersonCard> =
+        client.postgrest.rpc("rejoin_requests", buildJsonObject { put("p_group", groupId) }).decodeList<RejoinRow>().map { PersonCard(it.id, it.displayName, it.username, it.avatarUrl) }
+
+    suspend fun answerRejoin(groupId: String, userId: String, accept: Boolean) {
+        client.postgrest.rpc("answer_rejoin", buildJsonObject {
+            put("p_group", groupId)
+            put("p_user", userId)
+            put("p_accept", accept)
+        })
+    }
+
     /** Uploads a square JPEG to the group's folder and returns its public URL. */
     suspend fun uploadPhoto(groupId: String, jpeg: ByteArray): String {
         val path = "$groupId/${UUID.randomUUID()}.jpg"
@@ -232,6 +267,39 @@ class GroupRepository(private val client: SupabaseClient) {
         }
     }
 
+}
+
+@Serializable
+private data class RejoinRow(
+    @SerialName("user_id") val id: String,
+    @SerialName("display_name") val displayName: String,
+    val username: String? = null,
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+)
+
+/**
+ * The people I've blocked: we can't message or call each other in a DM. Gangs we're both in stay as they are. The
+ * server enforces it, and only tells me.
+ */
+class Blocks(private val client: SupabaseClient, private val myId: () -> String?) {
+    private val _people = MutableStateFlow<List<PersonCard>>(emptyList())
+    val people: StateFlow<List<PersonCard>> = _people
+
+    suspend fun load() {
+        val me = myId()
+        val now = client.postgrest.rpc("my_blocks").decodeList<PersonCard>()
+        if (me == myId()) _people.value = now
+    }
+
+    suspend fun set(person: PersonCard, blocked: Boolean) {
+        client.postgrest.rpc("set_blocked", buildJsonObject {
+            put("p_user", person.id)
+            put("p_blocked", blocked)
+        })
+        _people.update { all -> all.filterNot { it.id == person.id }.let { if (blocked) listOf(person) + it else it } }
+    }
+
+    fun forget() { _people.value = emptyList() }
 }
 
 class PlansRepository(private val client: SupabaseClient) {

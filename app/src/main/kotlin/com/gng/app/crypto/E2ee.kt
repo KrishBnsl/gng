@@ -261,6 +261,9 @@ class E2ee(private val context: Context, private val client: SupabaseClient, pri
         sendKeys.remove(groupId)
     }
 
+    /** Someone left or was removed: from the gang's channels too, so every chat looks again before its next message. */
+    fun invalidateAll() = sendKeys.clear()
+
     private suspend fun resolveSendingKey(groupId: String, myId: String): EpochKey {
         repeat(4) {
             val memberIds = client.from("group_members")

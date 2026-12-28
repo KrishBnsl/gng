@@ -10,13 +10,18 @@ export function aboutChat(chat) {
   const muted = app.isMuted(v), admin = members.some((m) => m.user_id === be.me && m.role === "admin");
   const action = (i, label, run) => iconButton(i, label, run, "about-button");
   const setRole = (m, role) => attempt(async () => { await be.setRole(v.id, m.user_id, role); toast(role === "admin" ? `${m.profiles.display_name} is an admin now` : `${m.profiles.display_name} isn't an admin any more`); await chat.refreshAccess(); });
+  const remove = (m) => {
+    const first = m.profiles.display_name.split(" ")[0];
+    confirmSheet(`Remove ${first}?`, `${first} can't read or write here any more. After 24 hours they can ask to come back with the invite code, and an admin decides.`, "Remove", () => attempt(async () => { await be.removeMember(v.id, m.user_id); await chat.refreshAccess(); }));
+  };
+  const answer = (p, accept) => attempt(async () => { await be.answerRejoin(v.id, p.user_id, accept); await chat.refreshAccess(); });
   const mute = muted ? action("notifications", "Unmute", () => app.setMute(v, null)) : action("notifications_off", "Mute", (e) => app.muteMenu(e.currentTarget, (until) => app.setMute(v, until)));
   if (v.kind === "dm") {
     const p = { ...app.person(v.other_user_id), ...chat.member(v.other_user_id)?.profiles, id: v.other_user_id };
     const facts = [p.college, p.branch, p.year && `Year ${p.year}`].filter(Boolean).join(" · ");
     return [app.convAvatar(v), h("div.about-text", p.username && p.status_text && h("span", "@" + p.username), facts && h("span", facts),
       p.birthday && h("span", "Birthday " + f.dateLabel(p.birthday, { day: "numeric", month: "long" }))),
-    h("div.about-buttons", p.display_name && action("badge", "Full profile", () => app.openPerson(p.id, p)), mute, action("verified_user", "Verify encryption", async () => {
+    h("div.about-buttons", p.display_name && action("badge", "Full profile", () => app.openPerson(p.id, p)), mute, p.display_name && (chat.isBlocked ? action("block", "Unblock", () => app.setBlocked(p, false)) : action("block", "Block", () => app.block(p))), action("verified_user", "Verify encryption", async () => {
       const code = await attempt(() => be.safetyCode(v.other_user_id));
       sheet("Safety code", () => code ? [h("p", `Compare this with ${app.convName(v)}, in person or on a call. If it matches on both sides, nobody is listening in.`), h("p.code", code)] : [h("p", "They haven't opened gng since encryption came in, so there's no code yet.")]);
     }))];
@@ -24,7 +29,8 @@ export function aboutChat(chat) {
   const person = (m) => {
     const mine = m.user_id === be.me, name = m.profiles.display_name, card = () => app.openPerson(m.user_id, chat.member(m.user_id)?.profiles), options = admin && !mine && v.kind === "gang";
     return h("button.about-person", { type: "button", ariaLabel: options ? `Options for ${name}` : `About ${mine ? "you" : name}`, onclick: (e) => options ? menu(e.currentTarget, [["badge", "Profile", card], ["chat_bubble", "Message", () => app.message({ ...m.profiles, id: m.user_id })],
-      m.role === "admin" ? ["admin_panel_settings", "Remove as admin", () => setRole(m, "member")] : ["admin_panel_settings", "Make admin", () => setRole(m, "admin")]]) : card() },
+      m.role === "admin" ? ["admin_panel_settings", "Remove as admin", () => setRole(m, "member")] : ["admin_panel_settings", "Make admin", () => setRole(m, "admin")],
+      ["person_remove", "Remove from gang", () => remove(m)]]) : card() },
     avatar(name, m.profiles.avatar_url, m.user_id), h("strong", mine ? "You" : name.split(" ")[0]), m.role === "admin" && h("small", "Admin"));
   };
   /** One of the gang's two rules. Everyone sees them; admins change them. */
@@ -35,7 +41,9 @@ export function aboutChat(chat) {
     }) }, text))));
   };
   const channel = v.kind === "channel";
-  return [h("div.about-people", members.map(person)),
+  return [chat.requests?.length > 0 && h("div.about-requests", chat.requests.map((p) => h("div.answer-row", avatar(p.display_name, p.avatar_url, p.user_id), h("span", h("strong", p.display_name), h("small", "Wants to come back")),
+    h("button.text", { type: "button", onclick: () => answer(p, false) }, "No"), h("button.tonal", { type: "button", onclick: () => answer(p, true) }, "Let in")))),
+  h("div.about-people", members.map(person)),
     h("div.about-buttons", !channel && action("person_add", "Invite people", () => app.inviteSheet(v)), mute,
       !channel && chat.canMake && group && action("edit", "Edit gang", () => editGang(app, chat, chat.group)), channel && !v.announcements && chat.canMake && action("edit", "Rename", () => app.channelSheet(chat, v)),
       channel ? chat.isAdmin && !v.announcements && action("delete", "Delete channel", () => confirmSheet(`Delete #${v.name}?`, "Its messages are gone for everyone, for good.", "Delete",

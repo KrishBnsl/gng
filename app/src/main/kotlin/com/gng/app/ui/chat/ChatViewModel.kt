@@ -28,6 +28,7 @@ import com.gng.app.data.SendState
 import com.gng.app.data.VoiceInfo
 import com.gng.app.data.parseInstant
 import com.gng.app.ui.friendly
+import com.gng.app.ui.people.card
 import com.gng.app.ui.group.GroupContext
 import com.gng.app.voice.VoiceClip
 import com.gng.app.voice.VoiceRecorder
@@ -209,6 +210,8 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                         is LiveEvent.NewMessage -> {
                             event.row.userId?.let { uid -> if (typingSeen.remove(uid) != null) typing = typingSeen.keys.toList() }
                             val m = c.chat.decrypt(event.row, myId)
+                            // Maybe someone was removed: the next message mustn't use a key they have.
+                            if (m.kind == "system") c.e2ee.invalidateAll()
                             merge(listOf(m))
                             // Into the cache too, so it's still there next time the chat opens.
                             c.chat.remember(m)
@@ -769,6 +772,21 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
                 onDone()
             }
             .onFailure { error = it.friendly() }
+    }
+
+    /** Takes the request away as well. */
+    fun blockRequest(onDone: () -> Unit) = viewModelScope.launch {
+        val other = ctx.other ?: return@launch
+        runCatching { c.blocks.set(other.card(), true) }
+            .onSuccess {
+                c.cache.clearGroup(groupId)
+                onDone()
+            }
+            .onFailure { error = it.friendly() }
+    }
+
+    fun unblock() = viewModelScope.launch {
+        ctx.other?.let { other -> runCatching { c.blocks.set(other.card(), false) }.onFailure { error = it.friendly() } }
     }
 
     // --- receipts ---------------------------------------------------------------------------

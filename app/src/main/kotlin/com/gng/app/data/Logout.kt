@@ -53,6 +53,7 @@ class Logout(private val c: AppContainer) {
         runCatching { c.media.wipe() }
         runCatching { c.cache.wipe() }
         runCatching { c.today.forget() }
+        c.blocks.forget()
     }
 }
 

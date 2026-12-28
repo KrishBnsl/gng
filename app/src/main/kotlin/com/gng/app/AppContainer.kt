@@ -5,6 +5,7 @@ import com.gng.app.call.CallManager
 import com.gng.app.crypto.E2ee
 import com.gng.app.crypto.KeyBackup
 import com.gng.app.data.AuthRepository
+import com.gng.app.data.Blocks
 import com.gng.app.data.BoredRepository
 import com.gng.app.data.ChatCache
 import com.gng.app.data.ExpensesRepository
@@ -47,6 +48,7 @@ class AppContainer(context: Context) {
     val auth by lazy { AuthRepository(client) }
     val profiles by lazy { ProfileRepository(client) }
     val groups by lazy { GroupRepository(client) }
+    val blocks by lazy { Blocks(client) { auth.userId } }
     val cache by lazy { ChatCache(context) }
     val e2ee by lazy { E2ee(context, client, cache) { auth.userId } }
     val backup by lazy { KeyBackup(client, e2ee) }

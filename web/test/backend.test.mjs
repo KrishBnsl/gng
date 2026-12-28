@@ -146,7 +146,7 @@ test("logging out forgets the key and stops listening", async () => {
   const { server, people: [a] } = await gangOf("a");
   const id = a.me;
   a.start();
-  assert.equal(server.channels.size, 5);
+  assert.equal(server.channels.size, 6);
   await a.signOut();
   assert.equal(await a.keystore.get(id), undefined);
   assert.equal(server.channels.size, 0);

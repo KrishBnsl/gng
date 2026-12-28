@@ -288,3 +288,5 @@ small.free { display: block; padding: 0; color: var(--good); } .class-row { disp
   .boot { padding: 0; } .boot i { border: 0; border-radius: 0; background: var(--canvas); }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after, ::backdrop { transition: none !important; animation: none !important; } }
+.answer-row { display: flex; align-items: center; gap: 12px; padding: 8px 2px; } .answer-row > strong, .answer-row > span:not(.avatar) { flex: 1; min-width: 0; overflow-wrap: anywhere; } .answer-row small { display: block; } .answer-row > button { flex: none; }
+.about-requests { flex: 1 0 100%; } .about-requests .answer-row small, .about-requests button.text { color: inherit; } .note.blocked { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 12px; font-size: 14px; }

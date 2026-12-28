@@ -67,6 +67,7 @@ import androidx.lifecycle.viewModelScope
 import com.gng.app.AppContainer
 import com.gng.app.data.GroupPermission
 import com.gng.app.data.GroupRole
+import com.gng.app.data.PersonCard
 import com.gng.app.data.Profile
 import com.gng.app.ui.components.Avatar
 import com.gng.app.ui.components.Choice
@@ -107,8 +108,19 @@ class GroupSettingsViewModel(private val c: AppContainer, private val groupId: S
             val group = c.groups.get(groupId)
             val rows = c.groups.members(groupId)
             GroupContext(group, me, rows.associate { it.userId to it.profiles }, rows.associate { it.userId to it.role })
-        }.onSuccess { ctx = it }.onFailure { error = it.friendly() }
+        }.onSuccess {
+            ctx = it
+            requests = if (it.isAdmin) runCatching { c.groups.rejoinRequests(groupId) }.getOrDefault(emptyList()) else emptyList()
+        }.onFailure { error = it.friendly() }
     }
+
+    /** People who were removed and would like to come back. */
+    var requests by mutableStateOf<List<PersonCard>>(emptyList())
+        private set
+
+    fun remove(userId: String) = act { c.groups.remove(groupId, userId); c.e2ee.invalidateAll() }
+
+    fun answer(userId: String, accept: Boolean) = act { c.groups.answerRejoin(groupId, userId, accept) }
 
     private fun act(block: suspend () -> Unit) {
         if (busy) return
@@ -157,7 +169,8 @@ fun GroupSettingsScreen(groupId: String, me: Profile, onBack: () -> Unit, onLeft
         onPhoto = { vm.changePhoto(context, it) }, onRemovePhoto = vm::removePhoto,
         onSaveInfo = vm::saveInfo,
         onEditPermission = vm::setEditPermission, onMessagePermission = vm::setMessagePermission,
-        onRole = vm::setRole,
+        onRole = vm::setRole, onRemove = vm::remove,
+        requests = vm.requests, onAnswer = vm::answer,
         onLeave = { vm.leave(onLeft) },
         onMessage = onMessage,
     )
@@ -179,6 +192,9 @@ fun GroupSettingsContent(
     onRole: (userId: String, role: String) -> Unit,
     onLeave: () -> Unit,
     onMessage: (userId: String) -> Unit = {},
+    onRemove: (userId: String) -> Unit = {},
+    requests: List<PersonCard> = emptyList(),
+    onAnswer: (userId: String, accept: Boolean) -> Unit = { _, _ -> },
 ) {
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -187,6 +203,7 @@ fun GroupSettingsContent(
     val snackbar = remember { SnackbarHostState() }
     var editInfo by remember { mutableStateOf(false) }
     var confirmLeave by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<Profile?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onPhoto(uri)
@@ -332,6 +349,10 @@ fun GroupSettingsContent(
                 }
 
                 // Members
+                if (requests.isNotEmpty()) {
+                    SectionHeader("Want to come back")
+                    requests.forEach { p -> RequestRow(p, enabled = !busy) { onAnswer(p.id, it) } }
+                }
                 SectionHeader("Members")
                 val members = ctx.members.values.sortedWith(
                     compareByDescending<Profile> { ctx.isAdmin(it.id) }.thenBy { it.displayName.lowercase() },
@@ -339,7 +360,7 @@ fun GroupSettingsContent(
                 members.forEach { p ->
                     MemberRow(
                         profile = p, isMe = p.id == ctx.me.id, isAdmin = ctx.isAdmin(p.id), canManage = ctx.isAdmin && !busy,
-                        onRole = { onRole(p.id, it) }, onMessage = { onMessage(p.id) },
+                        onRole = { onRole(p.id, it) }, onMessage = { onMessage(p.id) }, onRemove = { removing = p },
                     )
                 }
 
@@ -358,6 +379,17 @@ fun GroupSettingsContent(
     if (editInfo && ctx != null) EditGroupSheet(ctx.group.name, ctx.group.icon, onDismiss = { editInfo = false }) { name, icon ->
         onSaveInfo(name, icon)
         editInfo = false
+    }
+    removing?.let { p ->
+        val first = p.displayName.substringBefore(' ')
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            icon = { GngIcon(GngIcons.PersonRemove, null) },
+            title = { Text("Remove $first?") },
+            text = { Text("$first can't read or write here any more. After 24 hours they can ask to come back with the invite code, and an admin decides.") },
+            confirmButton = { TextButton(onClick = { removing = null; onRemove(p.id) }) { Text("Remove", color = scheme.error) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
     }
     if (confirmLeave) {
         AlertDialog(
@@ -388,10 +420,24 @@ private fun PermissionRow(
     }
 }
 
+/** Someone who was removed and would like to come back. */
+@Composable
+private fun RequestRow(person: PersonCard, enabled: Boolean, onAnswer: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Avatar(person.displayName, person.avatarUrl, size = 44.dp, colorKey = person.id)
+        Column(Modifier.padding(horizontal = 14.dp).weight(1f)) {
+            Text(person.displayName, style = MaterialTheme.typography.titleSmall)
+            person.username?.let { Text("@$it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        TextButton(onClick = { onAnswer(false) }, enabled = enabled) { Text("No") }
+        FilledTonalButton(onClick = { onAnswer(true) }, enabled = enabled) { Text("Let in") }
+    }
+}
+
 @Composable
 private fun MemberRow(
     profile: Profile, isMe: Boolean, isAdmin: Boolean, canManage: Boolean,
-    onRole: (String) -> Unit, onMessage: () -> Unit,
+    onRole: (String) -> Unit, onMessage: () -> Unit, onRemove: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
@@ -438,6 +484,11 @@ private fun MemberRow(
                             onClick = { menu = false; onRole(GroupRole.ADMIN) },
                         )
                     }
+                    if (!isMe) DropdownMenuItem(
+                        text = { Text("Remove from gang", color = scheme.error) },
+                        leadingIcon = { GngIcon(GngIcons.PersonRemove, null, tint = scheme.error) },
+                        onClick = { menu = false; onRemove() },
+                    )
                 }
             }
         }
