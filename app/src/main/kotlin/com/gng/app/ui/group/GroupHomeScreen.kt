@@ -1,12 +1,13 @@
 package com.gng.app.ui.group
 
 import com.gng.app.data.balances
+import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,6 +40,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,7 +52,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -98,6 +102,7 @@ import com.gng.app.ui.tide.VeilButton
 import java.time.Duration
 import java.time.Instant
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.debounce
@@ -312,6 +317,10 @@ enum class GroupTab(val label: String, val icon: Int, val iconSelected: Int) {
     Photos("Photos", GngIcons.PhotoLibrary, GngIcons.PhotoLibrary),
 }
 
+/** Large text on a small screen: controls that sit side by side need room to wrap. */
+@Composable
+internal fun compactGroupControls() = LocalConfiguration.current.screenWidthDp / LocalDensity.current.fontScale < 240
+
 /** A gang or DM. [groupId] can also be one of a gang's channels (from a notification): then it opens on that. */
 @Composable
 fun GroupHomeScreen(
@@ -354,37 +363,46 @@ private fun ToolStrip(name: String, onChat: () -> Unit) {
 
 /** Swipe the messages sideways for the next channel. (To the right, a message itself is a reply.) */
 @Composable
-private fun ChannelSwipe(all: List<String?>, current: String?, onSelect: (String?) -> Unit, content: @Composable () -> Unit) {
+internal fun ChannelSwipe(all: List<String?>, current: String?, onSelect: (String?) -> Unit, content: @Composable () -> Unit) {
     if (all.size < 2) return content()
     val scope = rememberCoroutineScope()
-    val dx = remember { Animatable(0f) }
+    // Set right as the finger moves. Doing that in a coroutine puts the last bit of a swipe after letting go, where it
+    // would stop the chat on its way to the next channel, or back.
+    var dx by remember { mutableFloatStateOf(0f) }
+    var settling by remember { mutableStateOf<Job?>(null) }
     val at = all.indexOf(current)
     val latest by rememberUpdatedState(at)
+    val channels by rememberUpdatedState(all)
     BoxWithConstraints {
         val width = constraints.maxWidth.toFloat()
+        val flick = with(LocalDensity.current) { 300.dp.toPx() } // a second
         Box(
             Modifier.fillMaxSize().draggable(
                 rememberDraggableState { d ->
                     // Nothing that way: it gives a little and comes back.
-                    val stuck = (latest == 0 && dx.value + d > 0) || (latest == all.lastIndex && dx.value + d < 0)
-                    scope.launch { dx.snapTo(dx.value + if (stuck) d * 0.25f else d) }
+                    val stuck = (latest == 0 && dx + d > 0) || (latest == channels.lastIndex && dx + d < 0)
+                    dx = (dx + if (stuck) d * 0.25f else d).coerceIn(-width, width)
                 },
                 Orientation.Horizontal,
+                onDragStarted = { settling?.cancel() },
                 onDragStopped = { velocity ->
                     val step = when {
-                        dx.value < -width * 0.22f || (velocity < -1200f && dx.value < 0) -> 1
-                        dx.value > width * 0.22f || (velocity > 1200f && dx.value > 0) -> -1
+                        dx < -width * 0.22f || (velocity < -flick && dx < 0) -> 1
+                        dx > width * 0.22f || (velocity > flick && dx > 0) -> -1
                         else -> 0
                     }
                     val next = latest + step
-                    if (step != 0 && next in all.indices) {
-                        dx.animateTo(-step * width, Motion.snap(4f), velocity)
-                        onSelect(all[next])
-                        dx.snapTo(step * width * 0.35f)
+                    settling?.cancel()
+                    settling = scope.launch {
+                        if (step != 0 && next in channels.indices) {
+                            animate(dx, -step * width, velocity, Motion.snap(4f)) { to, _ -> dx = to }
+                            onSelect(channels[next])
+                            dx = step * width * 0.35f
+                        }
+                        animate(dx, 0f, 0f, Motion.travel(0.5f)) { to, _ -> dx = to }
                     }
-                    dx.animateTo(0f, Motion.travel(0.5f))
                 },
-            ).graphicsLayer { translationX = dx.value; alpha = 1f - 0.5f * (kotlin.math.abs(dx.value) / width).coerceIn(0f, 1f) },
+            ).graphicsLayer { translationX = dx; alpha = 1f - 0.5f * (kotlin.math.abs(dx) / width).coerceIn(0f, 1f) },
         ) { content() }
     }
 }
@@ -421,7 +439,7 @@ private fun GangScreen(
     // Deleted by an admin: back to the main chat.
     LaunchedEffect(channelId, vm.channels, vm.channelsLoaded) { if (channelId != null && channel == null && vm.channelsLoaded) channelId = null }
     var safetyCode by remember { mutableStateOf<String?>(null) }
-    var pendingCall by remember { mutableStateOf<Boolean?>(null) }
+    var pendingCall by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ctx = vm.ctx
@@ -433,10 +451,12 @@ private fun GangScreen(
         vm.call(video, channel?.takeIf { !it.announcements })
         context.startActivity(CallActivity.intent(context, "", CallActivity.ACTION_SHOW))
     }
-    val askCallPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+    val askCallPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         val video = pendingCall ?: return@rememberLauncherForActivityResult
         pendingCall = null
-        if (granted[android.Manifest.permission.RECORD_AUDIO] == true) startCall(video)
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startCall(video)
+        }
     }
     fun requestCall(video: Boolean) {
         val missing = callPermissions(video).filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }

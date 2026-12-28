@@ -142,6 +142,22 @@ test("if the phone publishes its key at the same moment, the phone wins", async 
   assert.equal(server.table("user_keys")[0].key_id, phone.keyId);
 });
 
+test("a failed first key write reports the error and can be retried", async () => {
+  const server = new DemoServer();
+  const a = await person(server, "a");
+  const write = server.write;
+  server.write = function (table, ...args) {
+    if (table !== "user_keys") return write.call(this, table, ...args);
+    server.write = write;
+    throw new Error("Failed to fetch");
+  };
+  await assert.rejects(a.unlock(), /Failed to fetch/);
+  const generated = await a.keystore.get(a.me);
+  assert.equal(server.table("user_keys").length, 0);
+  assert.equal(await a.unlock(), true);
+  assert.equal(a.identity.keyId, generated.keyId);
+});
+
 test("logging out forgets the key and stops listening", async () => {
   const { server, people: [a] } = await gangOf("a");
   const id = a.me;
@@ -233,7 +249,7 @@ test("reactions and votes can't be moved to another message or person", async ()
     assert.deepEqual(await b.openVote({ ...v, ...change }), []);
   }
   await a.react(g.id, m.id, null);
-  assert.equal((await b.reactions(g.id, 0)).size, 0);
+  assert.equal((await b.reactions(g.id, 0)).get(m.id).size, 0);
   assert.equal(server.table("reactions").length, 1, "one row per person, cleared");
 });
 
@@ -381,7 +397,7 @@ test("reactions, votes, edits, deletes and attachments", async () => {
   assert.equal((await a.reactions(g.id, 0)).get(m.id).get(b.me), "🔥");
   assert.deepEqual((await a.votes(g.id, 0)).get(m.id).get(b.me), [0, 2]);
   await b.vote(g.id, m.id, []);
-  assert.equal((await a.votes(g.id, 0)).size, 0);
+  assert.equal((await a.votes(g.id, 0)).get(m.id).size, 0);
   await a.edit(m, "hello", []);
   assert.deepEqual((await b.messagesById([m.id]))[0].payload, { t: "text", text: "hello", edited: true });
   const ref = await a.upload(g.id, c.utf8("file body"), "text/html", { name: "x.html" });

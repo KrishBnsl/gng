@@ -208,6 +208,9 @@ data class ChatActions(
     val onSticker: (File) -> Unit = {},
     val onGif: (Payload) -> Unit = {},
     val onOpenFile: (MediaRef) -> Unit = {},
+    /** Every photo in this chat that's on the phone, oldest first, and then the ones from before, some at a time. */
+    val photos: suspend () -> List<MediaRef> = { emptyList() },
+    val olderPhotos: suspend () -> List<MediaRef> = { emptyList() },
     val onSaveMedia: (MediaRef) -> Unit = {},
     val onSaveSticker: (MediaRef) -> Unit = {},
     val onForward: (ChatMessage, List<String>) -> Unit = { _, _ -> },
@@ -253,8 +256,11 @@ fun ChatScreen(
     val c = LocalContext.current.container
     val vm = gngViewModel(key = "chat-${ctx.group.id}") { ChatViewModel(it, ctx) }
     val context = LocalContext.current
+    val incomingRequest = ctx.group.isRequestFor(ctx.me.id)
     MessageEffect(vm.error, vm::dismissError)
     val stepOut = c.hidden::stepOut
+    // Accepted here, by them, or on another device.
+    LaunchedEffect(incomingRequest) { vm.updateIncomingRequest(incomingRequest) }
     LaunchedEffect(searching) { if (searching) vm.openSearch() else vm.closeSearch() }
 
     // Read receipts follow whether you can actually see the chat.
@@ -325,7 +331,7 @@ fun ChatScreen(
         ctx = ctx,
         state = ChatUiState(
             vm.messages, vm.reactions, vm.loaded, vm.reachedStart, vm.replyTo,
-            incomingRequest = vm.incomingRequest, outgoingRequest = vm.outgoingRequest,
+            incomingRequest = vm.incomingRequest, outgoingRequest = ctx.group.isRequest && ctx.group.requestedBy == ctx.me.id,
             editing = vm.editing,
             typing = vm.typing,
             blocked = ctx.other?.let { o -> blocked.any { it.id == o.id } } == true,
@@ -375,6 +381,7 @@ fun ChatScreen(
             onNotice = { vm.error = it },
             receiptFor = vm::receiptFor,
             detailsFor = vm::detailsFor,
+            photos = vm::photos, olderPhotos = vm::olderPhotos,
             onAcceptRequest = vm::acceptRequest,
             onDeclineRequest = { vm.declineRequest(onClosed) },
             onBlockRequest = { vm.blockRequest(onClosed) },
@@ -824,7 +831,7 @@ fun ChatContent(
             onSend = null,
         )
     }
-    viewing?.let { ref -> ImageViewer(ref, state.messages.photoRefs(), media, onSave = actions.onSaveMedia, onDismiss = { viewing = null }) }
+    viewing?.let { ref -> ImageViewer(ref, actions.photos, media, onSave = actions.onSaveMedia, onDismiss = { viewing = null }, older = actions.olderPhotos) }
 }
 
 @Composable

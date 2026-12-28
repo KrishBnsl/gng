@@ -3,13 +3,19 @@ package com.gng.app.ui.update
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -66,6 +72,7 @@ fun formatSize(bytes: Long): String = when {
 }
 
 /** Shows nothing for states that don't need attention (idle, checking, up to date). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun UpdateCard(state: UpdateState, actions: UpdateActions, modifier: Modifier = Modifier) {
     val scheme = MaterialTheme.colorScheme
@@ -111,11 +118,19 @@ fun UpdateCard(state: UpdateState, actions: UpdateActions, modifier: Modifier = 
                     Button(onClick = actions.onAllow) { Text("Open settings") }
                 }
             }
-            is UpdateState.Failed -> Shell(scheme.errorContainer, scheme.onErrorContainer) {
-                Header(GngIcons.Info, "Update didn't work", s.message, scheme.error, scheme.onError)
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = actions.onLater) { Text("Dismiss") }
-                    Button(onClick = actions.onRetry) { Text("Try again") }
+            is UpdateState.Failed -> BoxWithConstraints {
+                val bounded = constraints.hasBoundedHeight
+                Shell(scheme.errorContainer, scheme.onErrorContainer) {
+                    val details = if (bounded) {
+                        Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    }
+                    Header(GngIcons.Info, "Update didn't work", s.message, scheme.error, scheme.onError, details)
+                    FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = actions.onLater) { Text("Dismiss") }
+                        Button(onClick = actions.onRetry) { Text("Try again") }
+                    }
                 }
             }
             else -> Unit
@@ -126,20 +141,21 @@ fun UpdateCard(state: UpdateState, actions: UpdateActions, modifier: Modifier = 
 private fun sizeSuffix(info: UpdateInfo) = formatSize(info.sizeBytes).takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""
 
 @Composable
-private fun Shell(container: androidx.compose.ui.graphics.Color, content: androidx.compose.ui.graphics.Color, body: @Composable () -> Unit) {
+private fun Shell(container: androidx.compose.ui.graphics.Color, content: androidx.compose.ui.graphics.Color, body: @Composable ColumnScope.() -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = container, contentColor = content),
         shape = MaterialTheme.shapes.large,
         modifier = Modifier.fillMaxWidth(),
-    ) { Column(Modifier.padding(16.dp)) { body() } }
+    ) { Column(Modifier.padding(16.dp), content = body) }
 }
 
 @Composable
 private fun Header(
     icon: Int, title: String, subtitle: String,
     iconContainer: androidx.compose.ui.graphics.Color, iconContent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         TonalIcon(icon, container = iconContainer, content = iconContent)
         Column(Modifier.padding(start = 14.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)

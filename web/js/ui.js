@@ -101,7 +101,7 @@ export function menu(anchor, items, top) {
   document.querySelector(".menu")?.remove();
   const back = anchor;
   const el = h("div.menu", { role: "menu" }, top, items.filter(Boolean).map(([i, label, action, danger]) =>
-    h("button", { type: "button", role: "menuitem", class: danger ? "bad" : "", onclick: () => { close(); action(); } }, icon(i), label)));
+    h("button", { type: "button", role: "menuitem", class: danger ? "bad" : "", onclick: () => { close(); back.focus?.({ preventScroll: true }); action(); } }, icon(i), label)));
   function close() { el.remove(); removeEventListener("pointerdown", outside, true); removeEventListener("keydown", key, true); }
   const outside = (e) => { if (!el.contains(e.target)) close(); };
   const key = (e) => {

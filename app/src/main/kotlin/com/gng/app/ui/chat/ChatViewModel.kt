@@ -84,8 +84,6 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
     /** A message request someone sent me: I can read it, and accept or decline. */
     var incomingRequest by mutableStateOf(ctx.group.isRequestFor(myId))
         private set
-    /** A request I sent that they haven't accepted yet. */
-    val outgoingRequest = ctx.group.isRequest && ctx.group.requestedBy == myId
     /** Who's typing right now (user ids), each forgotten a few seconds after their last ping. */
     var typing by mutableStateOf<List<String>>(emptyList())
         private set
@@ -484,6 +482,27 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
         }
     }
 
+    /** Where [olderPhotos] goes on from. Null once there's nothing before it. */
+    private var photosBefore: Long? = null
+
+    /** What's loaded here is only the end of the chat, so this looks at everything the phone has. */
+    suspend fun photos(): List<MediaRef> {
+        val all = (c.cache.photos(listOf(groupId)) + messages.filterNot { it.isPending }).filterNot { it.id in hidden }.distinctBy { it.id }.sortedBy { it.id }
+        photosBefore = listOfNotNull(c.cache.oldestId(groupId), messages.firstOrNull { it.id > 0 }?.id).minOrNull()
+        return all.photoRefs()
+    }
+
+    /** The next photos back in time, from the server. Which messages are photos only shows once they're decrypted, so that can take a few pages. */
+    suspend fun olderPhotos(): List<MediaRef> {
+        repeat(MAX_JUMP_PAGES) {
+            val before = photosBefore ?: return emptyList()
+            val page = runCatching { c.chat.older(groupId, before, myId) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else return emptyList() }
+            photosBefore = page.firstOrNull()?.id
+            page.filterNot { it.id in hidden }.photoRefs().let { if (it.isNotEmpty()) return it }
+        }
+        return emptyList()
+    }
+
     /** Loads history back to message [id], so the chat can jump to it. False if it can't be shown. */
     suspend fun loadUntil(id: Long): Boolean {
         repeat(MAX_JUMP_PAGES) {
@@ -766,12 +785,15 @@ class ChatViewModel(private val c: AppContainer, private val ctx: GroupContext) 
 
     // --- message requests -----------------------------------------------------------
 
+    fun updateIncomingRequest(waiting: Boolean) {
+        if (incomingRequest == waiting) return
+        incomingRequest = waiting
+        if (!waiting) markSeen()
+    }
+
     fun acceptRequest() = viewModelScope.launch {
         runCatching { c.chat.respondToRequest(groupId, accept = true) }
-            .onSuccess {
-                incomingRequest = false
-                markSeen()
-            }
+            .onSuccess { updateIncomingRequest(false) }
             .onFailure { error = it.friendly() }
     }
 

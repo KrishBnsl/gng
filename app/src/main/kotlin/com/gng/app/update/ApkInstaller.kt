@@ -15,6 +15,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
 
 /** Downloads an APK, checks it really is a newer build of this app, and installs it. */
 class ApkInstaller(private val context: Context) {
@@ -23,8 +26,12 @@ class ApkInstaller(private val context: Context) {
     /** Deletes downloads that aren't newer than [current] (they've been installed, or were superseded). */
     fun clearOldDownloads(current: String) {
         dir.listFiles().orEmpty().forEach { f ->
-            val version = f.name.removePrefix("gng-").removeSuffix(".part").removeSuffix(".apk")
-            if (f.name.endsWith(".part") || !AppVersions.isNewer(version, current)) f.delete()
+            if (f.name.endsWith(".part")) {
+                // A download in the worker may still be using this file.
+                if (System.currentTimeMillis() - f.lastModified() > TimeUnit.DAYS.toMillis(1)) f.delete()
+            } else if (!AppVersions.isNewer(f.name.removePrefix("gng-").removeSuffix(".apk"), current)) {
+                f.delete()
+            }
         }
     }
 
@@ -39,13 +46,13 @@ class ApkInstaller(private val context: Context) {
         val target = File(dir, "gng-${info.version}.apk")
         // Downloaded earlier (e.g. while you were using the app): no need to fetch it again.
         if (target.exists() && runCatching { verify(target) }.isSuccess) return@withContext target
-        val partial = File(dir, "gng-${info.version}.apk.part")
         val connection = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
             setRequestProperty("User-Agent", "gng-android")
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true // GitHub hands the file off to its CDN
         }
+        val partial = File.createTempFile("gng-", ".part", dir)
         try {
             if (connection.responseCode != 200) throw IllegalStateException("Download failed (${connection.responseCode})")
             val total = connection.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes
@@ -67,8 +74,7 @@ class ApkInstaller(private val context: Context) {
                     }
                 }
             }
-            target.delete()
-            check(partial.renameTo(target)) { "Couldn't save the download" }
+            Files.move(partial.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             target
         } catch (e: Exception) {
             partial.delete()

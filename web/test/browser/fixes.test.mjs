@@ -76,6 +76,24 @@ inBrowser("photos: the buttons, the arrow keys and a swipe go to the others", as
   await p.click("[aria-label='Zoom in']"); await drag(600, 300); await p.see(".zoom-bar .count", "2 of 3"); // looking around in it
 });
 
+inBrowser("photos far apart in the chat: the ones that aren't loaded are found too", async (p) => {
+  p.expect(/Not found/); // the made-up server forgets files when the page is reloaded
+  await p.start(C);
+  await p.run(async (c) => {
+    const b = await T.friend("Asha Rao"), g = T.chat(c).id;
+    const photo = async () => { const x = Object.assign(document.createElement("canvas"), { width: 300, height: 200 }); x.getContext("2d").fillRect(0, 0, 300, 200); const media = await b.upload(g, new Uint8Array(await (await new Promise((r) => x.toBlob(r))).arrayBuffer()), "image/png", { w: 300, h: 200 }); await b.send(b.draft(g, { t: "image", media })); };
+    for (const texts of [70, 250, 0]) { await photo(); for (let i = 0; i < texts; i++) await b.send(b.draft(g, { t: "text", text: "m" + i })); }
+  }, C);
+  await p.reload(); await p.see(".bubble .photo"); await p.still();
+  assert.equal(await p.run(() => document.querySelectorAll(".bubble .photo").length), 1, "just the last one is loaded");
+  await p.run(() => { document.querySelector(".bubble .photo").click(); });
+  await p.see(".zoom-bar .count", "3 of 3");
+  await p.click("[aria-label='Previous photo']"); await p.click("[aria-label='Previous photo']"); await p.see(".zoom-bar .count", "1 of 3");
+  assert.ok(await p.run(() => document.querySelector("[aria-label='Previous photo']").disabled));
+  await p.click(".sheet.wide [aria-label=Close]"); await p.gone(".sheet.wide");
+  assert.equal(await p.run(() => document.querySelectorAll(".bubble .photo").length), 1, "and the chat is where it was");
+});
+
 inBrowser("settling up with someone who left the gang", async (p) => {
   await p.start(C);
   await p.run(async (c) => {

@@ -3,6 +3,8 @@ package com.gng.app.ui.chat
 import com.gng.app.ui.theme.LocalChatColor
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,16 +38,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -91,9 +102,18 @@ internal fun VoiceBody(ref: MediaRef, voice: VoiceInfo, media: MediaAccess, onLo
     }.collectAsState(null)
     var loading by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    var waveformFocused by remember { mutableStateOf(false) }
     val bars = remember(voice.wave) { Waveform.decode(voice.wave).ifEmpty { List(Waveform.BARS) { 0f } } }
     val progress = now?.progress ?: 0f
+    val canSeek = (now?.durationMs ?: 0) > 0
     val longPress by rememberUpdatedState(onLongPress)
+
+    fun seek(fraction: Float): Boolean {
+        val playback = player?.state?.value ?: return false
+        if (playback.key != ref.sha256 || playback.durationMs <= 0) return false
+        player.seek(fraction)
+        return true
+    }
 
     Row(Modifier.width(256.dp).padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(
@@ -114,12 +134,34 @@ internal fun VoiceBody(ref: MediaRef, voice: VoiceInfo, media: MediaAccess, onLo
         }
         Column(Modifier.weight(1f)) {
             Canvas(
-                Modifier.fillMaxWidth().height(30.dp).pointerInput(ref.sha256) {
-                    detectTapGestures(
-                        onLongPress = { longPress() },
-                        onTap = { at -> if (now?.key == ref.sha256) player?.seek(at.x / size.width) },
-                    )
-                },
+                Modifier.fillMaxWidth().height(30.dp)
+                    .then(if (canSeek && waveformFocused) Modifier.border(1.dp, content, RoundedCornerShape(6.dp)) else Modifier)
+                    .semantics(mergeDescendants = canSeek) {
+                        if (canSeek) {
+                            contentDescription = "Voice message playback position"
+                            progressBarRangeInfo = ProgressBarRangeInfo(progress, 0f..1f)
+                            setProgress { seek(it) }
+                        }
+                    }
+                    .onKeyEvent { event ->
+                        if (!canSeek || event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                        val position = player?.state?.value?.progress ?: return@onKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> seek(position - 0.05f)
+                            Key.DirectionRight -> seek(position + 0.05f)
+                            Key.MoveHome -> seek(0f)
+                            Key.MoveEnd -> seek(1f)
+                            else -> false
+                        }
+                    }
+                    .onFocusChanged { waveformFocused = it.isFocused }
+                    .focusable(enabled = canSeek)
+                    .pointerInput(ref.sha256, player) {
+                        detectTapGestures(
+                            onLongPress = { longPress() },
+                            onTap = { at -> seek(at.x / size.width) },
+                        )
+                    },
             ) {
                 val slot = size.width / bars.size
                 val thick = slot * 0.6f

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -206,6 +208,7 @@ fun StudyContent(
     onDeleteMaterial: (Material) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
+    val largeText = LocalDensity.current.fontScale >= 1.5f
     val shown = materials
         .filter { filterExam == null || it.examId == filterExam }
         .sortedByDescending { m -> votes.count { it.materialId == m.id } }
@@ -233,6 +236,7 @@ fun StudyContent(
                             notes = materials.count { it.examId == e.id },
                             onClick = { onFilter(if (filterExam == e.id) null else e.id) },
                             onDelete = { onDeleteExam(e) }.takeIf { e.createdBy == ctx.me.id },
+                            modifier = if (largeText) Modifier.fillParentMaxWidth(0.9f) else Modifier.width(176.dp),
                         )
                     }
                 }
@@ -261,22 +265,22 @@ fun StudyContent(
     }
 }
 
-private data class UrgencyStyle(val container: Color, val content: Color, val accent: Color, val icon: Int)
+private data class UrgencyStyle(val container: Color, val content: Color, val icon: Int)
 
 @Composable
 private fun urgencyStyle(u: Urgency): UrgencyStyle {
     val s = MaterialTheme.colorScheme
     return when (u) {
-        Urgency.Today, Urgency.Critical -> UrgencyStyle(s.errorContainer, s.onErrorContainer, s.error, GngIcons.LocalFireDepartmentFill)
-        Urgency.Soon -> UrgencyStyle(s.tertiaryContainer, s.onTertiaryContainer, s.tertiary, GngIcons.LocalFireDepartmentFill)
-        Urgency.Upcoming -> UrgencyStyle(s.secondaryContainer, s.onSecondaryContainer, s.secondary, GngIcons.HourglassTop)
-        Urgency.Relaxed -> UrgencyStyle(s.surfaceContainer, s.onSurface, s.onSurfaceVariant, GngIcons.HourglassTop)
-        Urgency.Done -> UrgencyStyle(s.surfaceContainerLow, s.onSurfaceVariant, s.onSurfaceVariant, GngIcons.CheckCircleFill)
+        Urgency.Today, Urgency.Critical -> UrgencyStyle(s.errorContainer, s.onErrorContainer, GngIcons.LocalFireDepartmentFill)
+        Urgency.Soon -> UrgencyStyle(s.tertiaryContainer, s.onTertiaryContainer, GngIcons.LocalFireDepartmentFill)
+        Urgency.Upcoming -> UrgencyStyle(s.secondaryContainer, s.onSecondaryContainer, GngIcons.HourglassTop)
+        Urgency.Relaxed -> UrgencyStyle(s.surfaceContainer, s.onSurface, GngIcons.HourglassTop)
+        Urgency.Done -> UrgencyStyle(s.surfaceContainerLow, s.onSurfaceVariant, GngIcons.CheckCircleFill)
     }
 }
 
 @Composable
-private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, onClick: () -> Unit, onDelete: (() -> Unit)?) {
+private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, onClick: () -> Unit, onDelete: (() -> Unit)?, modifier: Modifier) {
     val left = Exams.daysLeft(e.date, today)
     val style = urgencyStyle(Exams.urgency(left))
     Card(
@@ -284,23 +288,22 @@ private fun ExamCard(e: Exam, today: LocalDate, selected: Boolean, notes: Int, o
         colors = CardDefaults.cardColors(containerColor = style.container, contentColor = style.content),
         shape = MaterialTheme.shapes.large,
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
-        modifier = Modifier.width(176.dp),
+        modifier = modifier,
     ) {
         Column(Modifier.padding(16.dp)) {
-            Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                GngIcon(style.icon, null, tint = style.accent, size = 20.dp)
+            Row(Modifier.heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+                GngIcon(style.icon, null, size = 20.dp)
                 Spacer(Modifier.width(6.dp))
                 Text(
                     Exams.countdownLabel(left).replaceFirstChar { it.uppercase() },
                     style = MaterialTheme.typography.labelLarge,
-                    color = style.accent,
                     modifier = Modifier.weight(1f),
                 )
                 // Yours to take back. The button may be small to look at, but not to hit.
                 if (onDelete != null) IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) { GngIcon(GngIcons.Delete, "Delete ${e.subject}", size = 18.dp) }
             }
             Spacer(Modifier.height(10.dp))
-            Text(e.subject, style = MaterialTheme.typography.titleMedium, maxLines = 2, minLines = 2)
+            Text(e.subject, style = MaterialTheme.typography.titleMedium, minLines = 2)
             Spacer(Modifier.height(6.dp))
             Text(
                 "${ExamKind.of(e.kind).label} · ${e.date.format(EXAM_DATE)}",

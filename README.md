@@ -61,7 +61,7 @@ An Android app (Kotlin and Jetpack Compose) and a website (plain JavaScript, no 
 app/        Android app
 core/       Shared logic with unit tests: timetables, attendance, expenses, search
 web/        gng in the browser, and the invite page (on GitHub Pages)
-supabase/   Database, security rules (0001 to 0023), push and web-login functions
+supabase/   Database, security rules (0001 to 0024), push and web-login functions
 tools/      Icon and palette generators
 ```
 
